@@ -1,3 +1,4 @@
+import { gateName } from "../core/flow.ts";
 import type { ChannelMessage, SlipKind, SlipMessage, TraceInput } from "../core/wire.ts";
 import { relativeTo } from "../std/files.ts";
 import { decimals } from "../std/text.ts";
@@ -246,6 +247,9 @@ function chatSlip(ask: SlipMessage, options: { isCommandFenced: boolean }): stri
   return unmark(`**${head}**${shown === "" ? "" : `\n${shown}`}`);
 }
 
+export const gateOfSlip = (ask: SlipMessage): string =>
+  gateName(ask.gate ?? "", ask.data?.squad === "research" ? "research" : "software");
+
 export const SLIP: Record<SlipKind, SlipFacts> = {
   gate: {
     verbs: ["approve", "reject"],
@@ -253,7 +257,7 @@ export const SLIP: Record<SlipKind, SlipFacts> = {
     kept: true,
     text: (ask: SlipMessage): string => {
       const task: string = ask.taskId ? ` · task ${ask.taskId}` : "";
-      return unmark(`**Gate \`${ask.gate}\` · ${ask.channel}${task}**\n${ask.text}`);
+      return unmark(`**Gate \`${gateOfSlip(ask)}\` · ${ask.channel}${task}**\n${ask.text}`);
     },
     reply: ({ channel }: SlipMessage): string =>
       `Reply here to approve it or say what to change, or \`/approve ${channel}\` · \`/reject ${channel} <what to change>\`.`,
@@ -272,16 +276,25 @@ export const SLIP: Record<SlipKind, SlipFacts> = {
     verbs: ["approve", "chat", "deny"],
     named: false,
     kept: false,
-    text: (ask: SlipMessage): string => chatSlip(ask, { isCommandFenced: true }),
-    reply: (): string => "`/approve` lets it run · `/reject <why>` denies it.",
+    text: (ask: SlipMessage): string => chatSlip(ask, { isCommandFenced: !isDefinition(ask) }),
+    reply: (ask: SlipMessage): string =>
+      isDefinition(ask)
+        ? "`/approve` keeps it · `/reject <why>` does not."
+        : "`/approve` lets it run · `/reject <why>` denies it.",
     still: (): string => "tool call still waiting: `/approve` or `/reject <why>`",
   },
 };
 
-export const verbs = (ask: SlipMessage): readonly Verb[] => SLIP[ask.kind].verbs;
+const isDefinition = (ask: SlipMessage): boolean =>
+  ask.kind === "tool" && ask.data?.definition !== undefined;
+
+const DEFINITION_VERBS: readonly Verb[] = ["approve", "deny"];
+
+export const verbs = (ask: SlipMessage): readonly Verb[] =>
+  isDefinition(ask) ? DEFINITION_VERBS : SLIP[ask.kind].verbs;
 
 export const rejectTarget = (ask: SlipMessage | undefined): string =>
-  `the ${ask?.gate ?? "change"}`;
+  `the ${ask?.gate ? gateOfSlip(ask) : "change"}`;
 
 export const rejectWhat = (ask: SlipMessage): string =>
   SLIP[ask.kind].named ? `${rejectTarget(ask)} of feature ${ask.channel}` : rejectTarget(ask);

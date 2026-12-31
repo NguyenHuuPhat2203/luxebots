@@ -7,10 +7,12 @@ import { type Brain, Shaped, UnsupportedRequestError } from "../brains/brain.ts"
 import type { ClaudeModels } from "../brains/claude_models.ts";
 import type { Meter } from "../brains/meter.ts";
 import { JsonSessionStore } from "../brains/sessions.ts";
+import { AgentPicks } from "../chat/agent_picks.ts";
 import { Analyses } from "../chat/analyses.ts";
 import { Approvals } from "../chat/approvals.ts";
 import { AutoResearch } from "../chat/autoresearch.ts";
 import { Canvas } from "../chat/canvas.ts";
+import { Challenges } from "../chat/challenge.ts";
 import { Changes } from "../chat/changes.ts";
 import { Context } from "../chat/context.ts";
 import { Copies } from "../chat/copies.ts";
@@ -18,6 +20,7 @@ import { Fleet } from "../chat/fleet.ts";
 import { FollowUpQueue, type QueueItem } from "../chat/follow_up_queue.ts";
 import { type ChatSlipKind, watchdogLine } from "../chat/humans.ts";
 import { Lobby, type SayOptions } from "../chat/lobby.ts";
+import { Metrics } from "../chat/metrics.ts";
 import { Originals } from "../chat/originals.ts";
 import { Rewinds } from "../chat/rewinds.ts";
 import type { Seat } from "../chat/seats.ts";
@@ -347,7 +350,9 @@ export interface Project {
   readonly log: UiLog;
   readonly changes: Changes;
   readonly canvas: Canvas;
+  readonly metrics: Metrics;
   readonly analyses: Analyses;
+  readonly picks: AgentPicks;
   readonly copies: Copies | null;
   readonly channels: Channels;
   readonly user: string;
@@ -430,12 +435,14 @@ const FORK_SHARES_COPY_NOTE: string =
   "this chat works in the same copy of the code as the one it was forked from";
 
 export async function fork(
-  project: Pick<Project, "analyses" | "context" | "changes" | "channels" | "copies">,
+  project: Pick<Project, "analyses" | "picks" | "context" | "changes" | "channels" | "copies">,
   chat: string,
   row: number,
 ): Promise<ForkBody> {
   const forked: ForkBody = project.context.fork(chat, row);
   if (project.analyses.has(chat)) project.analyses.add(forked.channel);
+  const agent = project.picks.agentOf(chat);
+  if (agent !== null) project.picks.keep(forked.channel, agent);
   if (project.copies?.view(chat)) {
     project.copies.share(chat, forked.channel);
     await project.channels.notify(forked.channel, FORK_SHARES_COPY_NOTE);
@@ -480,6 +487,7 @@ export async function deleteChat(project: Project, chat: string): Promise<string
   project.steering.takeOwedNotes(chat);
   project.context.clear(chat);
   project.analyses.drop(chat);
+  project.picks.drop(chat);
   project.channels.publish({ type: "reset", channel: chat });
   return null;
 }
@@ -545,6 +553,7 @@ interface Base {
   readonly background: Background;
   readonly links: FeatureChats;
   readonly canvas: Canvas;
+  readonly metrics: Metrics;
   readonly memory: Memory;
   readonly journal: NotesJournal;
   readonly settings: Settings;
@@ -602,6 +611,11 @@ function openProjectBase(repo: string, provider: Brain, place: ProjectDisk): Bas
       shots: place.shots,
       chatOf: (featureId: string) => links.chatOf(featureId),
     }),
+    metrics: new Metrics({
+      file: path.join(place.dir, "metrics.json"),
+      root: repo,
+      owner: place.user,
+    }),
     memory: memoryOf(repo, place),
     journal: new NotesJournal(memoryDir(repo), path.join(place.dir, "notes-journal.ndjson")),
     settings: new Settings(path.join(homeDir(), "settings.json"), place.remote ? "yolo" : "exec"),
@@ -645,6 +659,7 @@ function orchestratorOf(base: Base, shared: Shared): Orchestrator {
 interface ChatStores {
   readonly copies: Copies | null;
   readonly analyses: Analyses;
+  readonly picks: AgentPicks;
   readonly originals: Originals | null;
   readonly changes: Changes;
 }
@@ -666,6 +681,7 @@ function copiesOf(base: Base): Copies | null {
 function chatStoresOf(base: Base): ChatStores {
   const copies: Copies | null = copiesOf(base);
   const analyses: Analyses = new Analyses(path.join(base.place.dir, "analyses.json"));
+  const picks: AgentPicks = new AgentPicks(path.join(base.place.dir, "agent_picks.json"));
   const originals: Originals | null = base.place.remote
     ? null
     : new Originals(path.join(base.place.dir, "originals"), base.repo);
@@ -682,7 +698,7 @@ function chatStoresOf(base: Base): ChatStores {
     },
     refusal: base.trust.refusal,
   });
-  return { copies, analyses, originals, changes };
+  return { copies, analyses, picks, originals, changes };
 }
 
 interface Attendance {
@@ -711,12 +727,22 @@ interface LobbyParts extends ChatStores, Attendance {
 
 function lobbyOf(base: Base, orch: Orchestrator, shared: Shared, parts: LobbyParts): Lobby {
   const { channels, log, repo } = base;
-  const { changes, analyses, originals, copies, approvals, steering, fleet, onEnded } = parts;
+  const { changes, analyses, picks, originals, copies, approvals, steering, fleet, onEnded } =
+    parts;
   return new Lobby(orch, base.brain, base.sessions, channels, base.background, {
     settings: base.settings,
     changes,
     canvas: base.canvas,
+    metrics: base.metrics,
     analyses,
+    picks,
+    challenges: new Challenges({
+      file: path.join(base.place.dir, "challenges.json"),
+      log,
+      publish: (message: ChannelMessage) => channels.publish(message),
+      analyses,
+      isAutomatic: () => base.settings.autoChallenge(),
+    }),
     originals,
     copies,
     approvals,
@@ -774,6 +800,7 @@ function followUpQueueOf(base: Base, shared: Shared, lobby: Lobby): FollowUpQueu
 
 interface ChatParts {
   readonly analyses: Analyses;
+  readonly picks: AgentPicks;
   readonly changes: Changes;
   readonly copies: Copies | null;
   readonly approvals: Approvals;
@@ -788,7 +815,7 @@ function buildChatParts(base: Base, orch: Orchestrator, shared: Shared): ChatPar
   const { channels, log, repo } = base;
   const stores: ChatStores = chatStoresOf(base);
   const attendance: Attendance = attendanceOf(base, shared);
-  const { copies, analyses, changes } = stores;
+  const { copies, analyses, picks, changes } = stores;
   const { approvals, steering, fleet } = attendance;
   const lobby: Lobby = lobbyOf(base, orch, shared, {
     ...stores,
@@ -813,7 +840,18 @@ function buildChatParts(base: Base, orch: Orchestrator, shared: Shared): ChatPar
     tell: (chat: string, text: string, { shown, kit }: Parameters<Tell>[2]) =>
       steer({ lobby, steering, channels, queue, log }, chat, text, { kit, shown }),
   });
-  return { analyses, changes, copies, approvals, steering, lobby, queue, context, subagents };
+  return {
+    analyses,
+    picks,
+    changes,
+    copies,
+    approvals,
+    steering,
+    lobby,
+    queue,
+    context,
+    subagents,
+  };
 }
 
 interface OwnerParts {
@@ -946,6 +984,7 @@ export function buildProject(
     : buildOwnerParts(base, orch, chatParts.approvals, shared);
   const { background, log, channels, canvas, memory, journal, settings, roster, links, trust } =
     base;
+  const { metrics } = base;
   const built: BuiltProject = {
     repo,
     orch,
@@ -954,6 +993,7 @@ export function buildProject(
     log,
     channels,
     canvas,
+    metrics,
     memory,
     journal,
     settings,

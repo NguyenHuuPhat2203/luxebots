@@ -27,3 +27,26 @@ The tests assert today's answer; change both together.
 - A chat app's notice with no text is sent as an empty italic pair.
 - A memory note saved with CRLF keeps the `\r` on its first line.
 - `sentLines(messages, chat, 0)` returns every line (`slice(-0)`).
+
+## Single and Squad, the research squad, Challenge this, endorsed metrics (2026-12-31)
+
+- A chat's agent is named in the transcript by the page (`developer` of `Transcript.tsx`): the trace lines themselves, and so the terminal chat and the chat apps, still carry the role `software-engineer`.
+- An adviser has no writing tool, but a shell command can still write: the shell watch puts it to the human after the fact.
+- An adviser gets the developer's MCP servers: they are handed out by the run's role, which stays `software-engineer`.
+- `/btw` uses the software engineer's model setting in every chat.
+- A shell write of the research reviewer or of a coder is not fenced: only `Edit` and `Write` are.
+- A research feature's commands are never put to a human, whatever `/settings approval` says; the owner's call whether research should ask.
+- What a research script writes ships with the branch, but the change slip lists only `Edit`/`Write` and a Reject puts back only those.
+- A run silent for 20 minutes is stopped, which a long experiment in one command could hit.
+- `/feature` in the terminal and the repo bot always start a software feature.
+- Team views name the research reviewer "QA": the role is unchanged.
+- A research objection of priority 0 or 1 reads "Blocks the claim." even when its confidence is too low to block, so the done gate's notes can list one.
+- "Explain" from the sketch is not under an answer: no button was there before, only Challenge this was added.
+- Only `Write` and `Edit` are fenced to `review/` in a challenge: what a shell command changes lands in the chat's change.
+- What the method reviewer writes joins the chat's change, so a waiting change slip is put again with it.
+- A report version counts as challenged when its run starts: a failed or stopped run is not repeated on its own.
+- Two chats in one folder: a report one writes during the other's turn is challenged in the other.
+- The harness does not check that the analyst ran a metric's script in this turn; it trusts the passed line.
+- A metric lapses by the bytes of its script only, not of what it imports; a line-ending change counts.
+- The Metrics card is read again at a slip's answer and a turn's end, not while a script is edited mid-turn.
+- Not seen in a browser: Single and Squad's new pictures, the challenge card, the Metrics card and the number's popover; the 400px at which the Git tabs drop their words is computed, not measured.

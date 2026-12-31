@@ -250,6 +250,8 @@ gates = ["plan", "done"]            # one of: spec, plan, change, bugs, done
 - A broken file: `/flow <name>` reports the error; a feature opened the usual way still runs with the built-in flow and a note line.
 - Not there yet: a custom step (a third reviewer). To change how security looks, replace the `devops-engineer` persona through the roster.
 
+A research squad (2026-12-31) does not use these flows: it runs question, plan, experiments and method review, then the report, starts only in a trusted folder and never on a company server, and its reviewer runs code of its own in `research/<topic>/review/` instead of opening the app; see "The research squad" in [orchestrator.md](orchestrator.md). The repo's declared checks still run on each change.
+
 ## The feature record written to the repo
 
 (2026-11-16, `orchestrator/record.ts`, `Finish.writeRecord` of `orchestrator/finish.ts`)

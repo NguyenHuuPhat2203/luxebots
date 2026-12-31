@@ -1,5 +1,6 @@
 import { useCallback, useMemo, useRef, useState } from "react";
-import type { ForkBody, PdfSpot, Mode } from "../../src/core/wire.ts";
+import type { ForkBody, PdfSpot } from "../../src/core/wire.ts";
+import type { StartBody } from "./agent_pick";
 import { lobbyBody, post } from "./api";
 import type { Draft, Pic } from "./composer";
 import { joinDrafts, type Queued } from "./dock";
@@ -15,7 +16,7 @@ import {
   takeBack,
   takeCard,
 } from "./send_protocol";
-import type { ModelPick, TaskLocation } from "./types";
+import type { ModelPick } from "./types";
 import type { Feed } from "./useFeed";
 import { type Queues, useQueues } from "./useQueues";
 
@@ -26,7 +27,7 @@ type SendingFeed = Pick<
   "notify" | "startTurn" | "abortTurn" | "queues" | "turns" | "marks" | "markBack"
 >;
 
-type Pick_ = ModelPick & { mode?: Mode; place?: TaskLocation };
+type Pick_ = ModelPick & StartBody;
 
 type SendingDependencies = {
   feed: SendingFeed;
@@ -94,9 +95,9 @@ function cardActions(ports: SendDependencies, chat: string, give: Refiller["give
 }
 
 function pdfPick(pick: Pick_): Pick_ {
-  const { mode, place } = pick;
+  const { mode, place, squad: _squad, ...kept } = pick;
   return {
-    ...pick,
+    ...kept,
     ...(mode && { mode: mode === "team" ? "one" : mode }),
     ...(place && { place: "folder" }),
   };

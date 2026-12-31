@@ -6,8 +6,17 @@ export interface ClipLimits {
   bytes: number;
 }
 
+const CALL_LIMITS: ClipLimits = { lines: 3, bytes: 300 };
+
 export const clip = (text: string, end: "head" | "tail", { lines, bytes }: ClipLimits): string =>
   clipText(text, end, lines, bytes).text;
+
+export function printedEntry(event: Pick<TraceEvent, "kind" | "tool" | "text">): string | null {
+  if (event.kind === "tool_use") {
+    return `ran ${event.tool ?? "a tool"}: ${clip(event.text, "head", CALL_LIMITS)}`;
+  }
+  return event.kind === "tool_result" ? `it printed:\n${event.text}` : null;
+}
 
 export class TraceTail {
   private readonly keptChars: number;

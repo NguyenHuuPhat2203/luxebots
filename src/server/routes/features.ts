@@ -75,6 +75,8 @@ function summary(project: Project, featureId: string, sessionOf: SessionOf): Fea
     sessions: sessionsOf(sessionOf, featureId),
     branch: feature.git?.branch ?? null,
     mergeRequest: feature.mergeRequest,
+    squad: feature.squad,
+    objections: feature.findings.length,
   };
 }
 

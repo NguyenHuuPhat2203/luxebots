@@ -105,3 +105,10 @@
 .keys kbd { padding: 0 6px; border: 1px solid var(--border2); border-radius: var(--r-xs); background: var(--code-bg); color: var(--fg); font: var(--t-meta)/18px var(--mono); }
 
 @media (prefers-reduced-motion: reduce) { .progress li.in_progress .icon { animation: none; } }
+.work .metrics table { width: calc(100% - 20px); margin: 0 10px; border-collapse: collapse; font-size: var(--t-label); }
+.work .metrics th, .work .metrics td { padding: 7px 8px 7px 0; text-align: left; vertical-align: middle; border-bottom: 1px solid var(--raised); overflow-wrap: anywhere; }
+.work .metrics thead th { font-weight: 500; color: var(--muted); }
+.work .metrics thead th, .work .metrics th[scope=row], .work .metrics td:nth-child(3), .work .metrics small { white-space: nowrap; overflow-wrap: normal; }
+.work .metrics small { display: flex; align-items: center; gap: 4px; font-weight: 400; color: var(--warning); }
+.work .metrics .work-none { margin: 0 10px; }
+.ask-body.definition p { margin: 0 0 6px; overflow-wrap: anywhere; }

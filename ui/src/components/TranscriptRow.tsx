@@ -9,6 +9,7 @@ import { type Marks, steerNote } from "../steer_marks.ts";
 import type { TranscriptLine } from "../transcript_rows.ts";
 import type { ChannelMessage } from "../../../src/core/wire.ts";
 import { FEEDS, type TraceMessage } from "../types.ts";
+import { ChallengeButton, ChallengeCard } from "./Challenge.tsx";
 import FeatureRun from "./FeatureRun.tsx";
 import GateRecord from "./GateRecord.tsx";
 import HumanLine, { type Forking } from "./HumanLine.tsx";
@@ -42,6 +43,7 @@ const GateRow: NamedExoticComponent<Parameters<typeof GateRecord>[0]> = memo(Gat
 const HumanRow: NamedExoticComponent<Parameters<typeof HumanLine>[0]> = memo(HumanLine);
 
 function NoticeView({ notice }: { notice: Notice }): ReactNode {
+  if (notice.challenge) return <ChallengeCard notice={notice} />;
   if (notice.aside) {
     return (
       <div className="aside" data-row={notice.id}>
@@ -110,7 +112,12 @@ export default function TranscriptRow({ line, isLast, context }: TranscriptRowPr
     case "block":
       return <BlockView block={line} />;
     case "trace":
-      return <TraceRow message={line} />;
+      return (
+        <>
+          <TraceRow message={line} />
+          <ChallengeButton row={line.id} />
+        </>
+      );
     case "ask":
       if (context.openSlipIds.has(slipId(line))) return null;
       return (

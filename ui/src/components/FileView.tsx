@@ -8,6 +8,7 @@ import {
   PdfFile,
   PictureFile,
 } from "./deferred_views.ts";
+import Icon, { type IconName } from "./Icon.tsx";
 import Later from "./Later.tsx";
 import type { PdfChatPort } from "./PdfFile.tsx";
 
@@ -20,38 +21,44 @@ type FormProps = Pick<
   talk: PdfChatPort;
 };
 
+type ViewChoice = { label: string; icon: IconName };
+
+const TEXT_CHOICE: ViewChoice = { label: "Text", icon: "type" };
+
 type Form = {
   matches: RegExp;
-  textSwitchLabel: string | null;
+  textSwitch: ViewChoice | null;
   render: (props: FormProps) => ReactNode;
 };
 
-const form = (matches: RegExp, textSwitchLabel: string | null, render: Form["render"]): Form => ({
+const form = (matches: RegExp, textSwitch: ViewChoice | null, render: Form["render"]): Form => ({
   matches,
-  textSwitchLabel,
+  textSwitch,
   render,
 });
 
 const FORMS: readonly Form[] = [
-  form(/\.(csv|tsv)$/i, "Table", (props) => <DataTable {...props} />),
+  form(/\.(csv|tsv)$/i, { label: "Table", icon: "table" }, (props) => <DataTable {...props} />),
   form(/\.(xlsx|xlsm|parquet|db|sqlite3?)$/i, null, (props) => <DataTable {...props} />),
-  form(/\.svg$/i, "Picture", (props) => <PictureFile {...props} />),
+  form(/\.svg$/i, { label: "Picture", icon: "image" }, (props) => <PictureFile {...props} />),
   form(/\.(png|jpe?g|gif|webp)$/i, null, (props) => <PictureFile {...props} />),
   form(/\.pdf$/i, null, (props) => <PdfFile {...props} />),
-  form(/\.ipynb$/i, "Notebook", (props) => <Notebook {...props} />),
-  form(/\.(md|markdown)$/i, "Page", (props) => <MarkdownPage {...props} />),
+  form(/\.ipynb$/i, { label: "Notebook", icon: "notebook" }, (props) => <Notebook {...props} />),
+  form(/\.(md|markdown)$/i, { label: "Page", icon: "book-open" }, (props) => (
+    <MarkdownPage {...props} />
+  )),
 ];
 
 const textViewByTab = new Map<string, boolean>();
 
 type ViewSwitchProps = {
   id: string;
-  label: string;
+  shown: ViewChoice;
   isText: boolean;
   onPick: (isText: boolean) => void;
 };
 
-function ViewSwitch({ id, label, isText, onPick }: ViewSwitchProps): ReactNode {
+function ViewSwitch({ id, shown, isText, onPick }: ViewSwitchProps): ReactNode {
   return (
     <fieldset className="segmented" aria-label="Show it as">
       {[false, true].map((asTextChoice: boolean) => (
@@ -62,7 +69,8 @@ function ViewSwitch({ id, label, isText, onPick }: ViewSwitchProps): ReactNode {
             checked={isText === asTextChoice}
             onChange={() => onPick(asTextChoice)}
           />
-          {asTextChoice ? "Text" : label}
+          <Icon name={(asTextChoice ? TEXT_CHOICE : shown).icon} />
+          {(asTextChoice ? TEXT_CHOICE : shown).label}
         </label>
       ))}
     </fieldset>
@@ -100,10 +108,10 @@ export default function FileView(props: FileViewProps): ReactNode {
     </Later>
   );
   if (!shownForm) return asText();
-  const { textSwitchLabel, render } = shownForm;
+  const { textSwitch, render } = shownForm;
   const views =
-    textSwitchLabel === null ? null : (
-      <ViewSwitch id={id} label={textSwitchLabel} isText={isText} onPick={pick} />
+    textSwitch === null ? null : (
+      <ViewSwitch id={id} shown={textSwitch} isText={isText} onPick={pick} />
     );
   if (isText && views) return asText(views);
   return (

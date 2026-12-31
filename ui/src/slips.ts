@@ -4,9 +4,11 @@ import type {
   CopyTo,
   CopyView,
   FeatureSummary,
+  MethodReviewData,
   SlipKind,
   SlipMessage,
   SlipsBody,
+  SquadKind,
   ToolData,
 } from "../../src/core/wire.ts";
 import { request } from "./api.ts";
@@ -74,38 +76,101 @@ export const keepFront = (slips: readonly SlipMessage[], front: string): string 
 
 const DEVELOPER_ROLE = "software-engineer";
 
-type GateWords = { title: string; brief: string; who: string };
+type GateWords = {
+  title: (data?: object | null) => string;
+  brief: string;
+  who: string;
+  name?: string;
+};
 
-const GATE: Record<string, GateWords> = {
+type SlipNaming = { kind: SlipKind; gate: string | null; data?: object | null };
+
+const squadOf = (data?: object | null): SquadKind =>
+  data && "squad" in data && data.squad === "research" ? "research" : "software";
+
+export const methodReviewOf = (slip: Pick<SlipNaming, "data">): MethodReviewData | null =>
+  squadOf(slip.data) === "research" && slip.data && "objections" in slip.data
+    ? (slip.data as MethodReviewData)
+    : null;
+
+const fixed = (title: string) => (): string => title;
+
+function methodReviewTitle(data?: object | null): string {
+  const count = methodReviewOf({ data })?.objections.length ?? 0;
+  return `Method review: ${count} objection${count === 1 ? "" : "s"}`;
+}
+
+const SOFTWARE_GATE: Record<string, GateWords> = {
   spec: {
-    title: "The requirements are ready for you",
+    title: fixed("The requirements are ready for you"),
     brief: "Requirements are ready",
     who: "business-analyst",
   },
-  plan: { title: "The plan is ready for you", brief: "Plan is ready", who: "tech-lead" },
+  plan: { title: fixed("The plan is ready for you"), brief: "Plan is ready", who: "tech-lead" },
   change: {
-    title: "A finished part is ready for you",
+    title: fixed("A finished part is ready for you"),
     brief: "A part is ready",
     who: DEVELOPER_ROLE,
   },
   bugs: {
-    title: "QA found bugs: is this list right?",
+    title: fixed("QA found bugs: is this list right?"),
     brief: "Bugs were found",
     who: "quality-assurance",
   },
-  done: { title: "The work is ready for you", brief: "Work is ready", who: "tech-lead" },
+  done: { title: fixed("The work is ready for you"), brief: "Work is ready", who: "tech-lead" },
+};
+
+const GATE: Record<SquadKind, Record<string, GateWords>> = {
+  software: SOFTWARE_GATE,
+  research: {
+    spec: {
+      title: fixed("The question is ready for you"),
+      brief: "Question is ready",
+      who: "business-analyst",
+      name: "question",
+    },
+    plan: { ...SOFTWARE_GATE.plan },
+    change: {
+      title: fixed("A finished experiment is ready for you"),
+      brief: "An experiment is ready",
+      who: DEVELOPER_ROLE,
+      name: "experiment",
+    },
+    bugs: {
+      title: methodReviewTitle,
+      brief: "Method review has objections",
+      who: "quality-assurance",
+      name: "method review",
+    },
+    done: {
+      title: fixed("The report is ready for you"),
+      brief: "Report is ready",
+      who: "tech-lead",
+      name: "report",
+    },
+  },
 };
 const UNKNOWN_GATE: GateWords = {
-  title: "Your decision is needed",
+  title: fixed("Your decision is needed"),
   brief: "Waits for you",
   who: "tech-lead",
 };
-const gateOf = (gate: string | null): GateWords => GATE[gate ?? ""] ?? UNKNOWN_GATE;
+const gateOf = ({ gate, data }: Pick<SlipNaming, "gate" | "data">): GateWords =>
+  GATE[squadOf(data)][gate ?? ""] ?? UNKNOWN_GATE;
 
 const approveOrChange = (_slip: SlipMessage, edited: boolean): Choice[] => [
   { label: edited ? "Approve edited" : "Approve", approve: true },
   { label: "Ask for changes", approve: false },
 ];
+
+const METHOD_REVIEW_CHOICES: readonly Choice[] = [
+  { label: "Send back to fix", approve: true },
+  { label: "Accept as it is", approve: true, output: { answer: "accept" } },
+  { label: "Reject the work", approve: false, output: { answer: "drop" }, hint: "Why end it?" },
+];
+
+const gateChoices = (slip: SlipMessage, edited: boolean): Choice[] =>
+  methodReviewOf(slip) ? [...METHOD_REVIEW_CHOICES] : approveOrChange(slip, edited);
 
 export const waysOf = (copy: CopyView): { label: string; to: CopyTo }[] => {
   const ways: { label: string; to: CopyTo }[] = [];
@@ -116,15 +181,27 @@ export const waysOf = (copy: CopyView): { label: string; to: CopyTo }[] => {
   return ways;
 };
 
-const toolChoices = (slip: SlipMessage): Choice[] => [
-  { label: "Approve", approve: true },
-  {
-    label: `Approve ${toolOf(slip)?.tool ?? "this tool"} for this chat`,
-    approve: true,
-    scope: "chat",
-  },
-  { label: "Deny", approve: false },
+const DEFINITION_CHOICES: readonly Choice[] = [
+  { label: "Keep", approve: true },
+  { label: "Change it", approve: false },
+  { label: "No", approve: false, now: true },
 ];
+
+const isDefinition = (slip: { kind: SlipKind; data?: unknown }): boolean =>
+  slip.kind === "tool" && (slip.data as ToolData | null)?.definition !== undefined;
+
+const toolChoices = (slip: SlipMessage): Choice[] => {
+  if (isDefinition(slip)) return [...DEFINITION_CHOICES];
+  return [
+    { label: "Approve", approve: true },
+    {
+      label: `Approve ${toolOf(slip)?.tool ?? "this tool"} for this chat`,
+      approve: true,
+      scope: "chat",
+    },
+    { label: "Deny", approve: false },
+  ];
+};
 
 const changeChoices = (slip: SlipMessage, edited: boolean): Choice[] => {
   const copy = changeOf(slip)?.copy;
@@ -135,10 +212,9 @@ const changeChoices = (slip: SlipMessage, edited: boolean): Choice[] => {
   ];
 };
 
-type GateName = { gate: string | null };
 type SlipFacts = {
-  title: (slip: GateName) => string;
-  brief: (slip: GateName) => string;
+  title: (slip: SlipNaming) => string;
+  brief: (slip: SlipNaming) => string;
   says: (slip: SlipMessage, title?: string) => string;
   hint: string;
   reasonRequired: boolean;
@@ -148,10 +224,14 @@ type SlipFacts = {
 
 const SLIP: Record<SlipKind, SlipFacts> = {
   tool: {
-    title: () => "Allow this step?",
-    brief: () => "Asks to run a step",
+    title: (slip: SlipNaming) =>
+      isDefinition(slip) ? "Keep this definition?" : "Allow this step?",
+    brief: (slip: SlipNaming) =>
+      isDefinition(slip) ? "Asks to keep a definition" : "Asks to run a step",
     says: (slip: SlipMessage) =>
-      `A ${toolOf(slip)?.tool ?? "tool"} call is waiting for your approval`,
+      isDefinition(slip)
+        ? "A definition is waiting for your answer"
+        : `A ${toolOf(slip)?.tool ?? "tool"} call is waiting for your approval`,
     hint: "Tell the agent why, or what to do instead (optional; Enter sends, Esc back)",
     reasonRequired: false,
     takesFocus: false,
@@ -167,25 +247,23 @@ const SLIP: Record<SlipKind, SlipFacts> = {
     choices: changeChoices,
   },
   gate: {
-    title: (slip: GateName) => gateOf(slip.gate).title,
-    brief: (slip: GateName) => gateOf(slip.gate).brief,
+    title: (slip: SlipNaming) => gateOf(slip).title(slip.data),
+    brief: (slip: SlipNaming) => gateOf(slip).brief,
     says: (slip: SlipMessage, title?: string) =>
-      `${title || slip.channel}: the ${slip.gate} gate is waiting for you`,
+      `${title || slip.channel}: the ${gateOf(slip).name ?? slip.gate} gate is waiting for you`,
     hint: "What should change? (Enter sends, Esc back)",
     reasonRequired: true,
     takesFocus: true,
-    choices: approveOrChange,
+    choices: gateChoices,
   },
 };
-
-type SlipNaming = { kind: SlipKind; gate: string | null };
 
 export const slipTitle = (slip: SlipNaming): string => SLIP[slip.kind].title(slip);
 export const slipBrief = (slip: SlipNaming): string => SLIP[slip.kind].brief(slip);
 export const slipRole = (slip: SlipMessage, features: readonly FeatureSummary[]): string => {
   if (slip.kind !== "gate") return DEVELOPER_ROLE;
   const tasks = features.find((feature) => feature.id === slip.channel)?.tasks;
-  return tasks?.find((task) => task.id === slip.taskId)?.role ?? gateOf(slip.gate).who;
+  return tasks?.find((task) => task.id === slip.taskId)?.role ?? gateOf(slip).who;
 };
 
 export const takesFocus = (kind: SlipKind, composerHasText: boolean): boolean =>
@@ -259,7 +337,15 @@ export const checksNote = (data: ChangeData): string => {
   return data.checks.length === 0 ? `${round} none declared.` : round;
 };
 
-export type Choice = { label: string; approve: boolean; scope?: "chat"; to?: CopyTo };
+export type Choice = {
+  label: string;
+  approve: boolean;
+  scope?: "chat";
+  to?: CopyTo;
+  now?: true;
+  output?: object;
+  hint?: string;
+};
 
 export const choices = (slip: SlipMessage, edited: boolean = false): Choice[] =>
   SLIP[slip.kind].choices(slip, edited);

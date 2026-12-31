@@ -41,6 +41,10 @@ Diagrams: [system-overview](../diagrams/system-overview.html) (the parts and who
   - Depends on: std, wire.
 - `src/chat/originals.ts`: `Originals`: the data files as they were before an analysis works beside them, and which of them a command changed. See "An analysis's data files" in [harness-loop.md](harness-loop.md).
 - `src/chat/analyses.ts`: `Analyses`: which chats are analysis tasks. See "An analysis task" in [agents.md](agents.md).
+- `src/chat/agent_picks.ts`: `AgentPicks`: which agent a chat's Single is. See "A Single's agent" in [agents.md](agents.md).
+- `src/chat/challenge.ts`: `Challenges`: the method reviewer's challenge of an analyst's answer. See "The method reviewer" in [agents.md](agents.md).
+- `src/chat/metrics.ts`: `Metrics`: the endorsed metrics and the tool that proposes one. See "Endorsed metrics" in [agents.md](agents.md).
+- `src/std/metric_line.ts`: `readMetric`, the `METRIC <name>=<number>` line of a script's output.
 - `src/chat/answer_check.ts`: `AnswerCheck`: holds an analysis's answer against what its commands printed before the turn ends. See "An analysis task" in [agents.md](agents.md).
 - `src/chat/canvas.ts`: `Canvas`: the figures the project's agents made, what they were made from, their versions, those the human changed by hand among them, and the tool `show_figure`. See "The Canvas" in [web-ui.md](web-ui.md).
   - Depends on: domain, wire, std.
@@ -631,7 +635,8 @@ settings.json       /settings per-role model and effort
 session_costs.json  what each Claude session has cost so far
 agents/<name>/      custom personas and departments (/agents copy <role>)
 projects/<slug>/    one repo's state: events.db, sessions.json, repo.txt, routines.json, bot.json,
-                    memory/, shots/<feature>/, canvas/, canvas.json, analyses.json, worktrees/, copies.json
+                    memory/, shots/<feature>/, canvas/, canvas.json, analyses.json, agent_picks.json,
+                    metrics.json, challenges.json, worktrees/, copies.json
 inbox.json, inbox.db, inbox-mock/   the Outlook and Gmail inbox
 secrets.json        every key and token, plain JSON, mode 0600
 pre-secrets/<time>/ older files `core/secrets_migration.ts` changed, copied first
@@ -715,7 +720,7 @@ The old bullets of the section "Done (2026-11-06)" have been split by topic, eac
 
 | File | Content |
 | --- | --- |
-| [agents.md](agents.md) | Bash, retry and time limits, the developer and the crew, COMMON.md, the router, persona = file, the quality rules of phase 1 |
+| [agents.md](agents.md) | Bash, retry and time limits, the developer and the crew, a Single's agent, the method reviewer, endorsed metrics, COMMON.md, the router, persona = file, the quality rules of phase 1 |
 | [harness-loop.md](harness-loop.md) | Checks and the flow the repo declares, the change gate by risk and what is always left for a human to see, Reject is a real undo, the lobby developer edits until green, QA tries the running app, the feature record, the steering loop, the scorecard, routines, `/learn` |
 | [lobby-and-gates.md](lobby-and-gates.md) | The gated flow from the chat, the gate picker, the gate popup, editing the spec/plan, structured events, the lifecycle |
 | [vscode.md](vscode.md) | Copilot Chat as the chat window, Agent mode, tools by where the request is sent from, context/images/Stop, `/` commands |
@@ -726,5 +731,5 @@ The old bullets of the section "Done (2026-11-06)" have been split by topic, eac
 | [auth-and-settings.md](auth-and-settings.md) | CLI + home, identity, sign-in, `/settings`, quota, model/effort, cost per turn, project by workspace |
 | [company-server.md](company-server.md) | Company server mode: personal keys, project by (person, workspace), a web UI per user |
 | [inbox.md](inbox.md) | The Outlook and Gmail inbox: the mailboxes, sync, summary, the inbox agent and three tools to read mail (through the MCP server for Outlook, or the fetch path), notifications, commands |
-| [orchestrator.md](orchestrator.md) | State machine, gates, review, plan and DAG, picking up after a restart (a document of its own) |
+| [orchestrator.md](orchestrator.md) | State machine, gates, the research squad, review, plan and DAG, picking up after a restart (a document of its own) |
 | [../standards.md](../standards.md) | The project's standards: tools, layers, OOP and SOLID as applied here, clean code, naming, tests, documentation, and the conventions for commits, branches and pull requests on the host |

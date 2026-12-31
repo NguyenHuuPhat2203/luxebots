@@ -5,6 +5,7 @@ import {
   needsApproval,
   type RequestAccess,
   type Tier,
+  type ToolQuestion,
   tierOf,
   type WebWatch,
 } from "../core/domain.ts";
@@ -27,6 +28,7 @@ export interface Verdict {
 interface PendingCall {
   readonly chat: string;
   readonly tool: string;
+  readonly isOnce: boolean;
   readonly ask: SlipMessage;
   readonly settle: (verdict: string | null, options?: { withdrawn: boolean }) => void;
 }
@@ -44,6 +46,8 @@ export interface WebWatchRules {
   readonly careful: boolean;
   readonly told: () => void;
 }
+
+type Asked = Exclude<ReturnType<ToolQuestion>, { refused: string }>;
 
 const TOOL_KEY_PREFIX: string = "tool:";
 const TOOL_KEY_BYTES: number = 4;
@@ -104,14 +108,26 @@ export class Approvals {
     if (this.file !== null) writeJson(this.file, [...this.chatsThatReadWeb]);
   }
 
-  gate(chat: string, mode: Approval): NonNullable<RequestAccess["canUseTool"]> {
+  gate(
+    chat: string,
+    mode: Approval,
+    questions: ReadonlyMap<string, ToolQuestion> = new Map(),
+  ): NonNullable<RequestAccess["canUseTool"]> {
     return (
       tool: string,
       input: Record<string, unknown>,
       signal: AbortSignal,
       tier?: Tier,
-    ): Promise<string | null> =>
-      this.askUnder(mode, { chat, tool, input, signal, tier: tier ?? tierOf(tool) });
+    ): Promise<string | null> => {
+      const call = { chat, tool, input, signal, tier: tier ?? tierOf(tool) };
+      const question = questions.get(tool);
+      return question === undefined ? this.askUnder(mode, call) : this.askOnce(call, question);
+    };
+  }
+
+  private askOnce(call: ToolCall, question: ToolQuestion): Promise<string | null> {
+    const asked = question(call.input);
+    return "refused" in asked ? Promise.resolve(asked.refused) : this.askHuman(call, asked);
   }
 
   private askUnder(mode: Approval, call: ToolCall): Promise<string | null> {
@@ -120,16 +136,17 @@ export class Approvals {
     return needsApproval(mode, tool, tier) || mustAsk ? this.askHuman(call) : Promise.resolve(null);
   }
 
-  private askHuman(call: ToolCall): Promise<string | null> {
+  private askHuman(call: ToolCall, asked?: Asked): Promise<string | null> {
     const { chat, tool, input, signal, tier } = call;
-    if (this.granted.get(chat)?.has(tool)) return Promise.resolve(null);
+    if (asked === undefined && this.granted.get(chat)?.has(tool)) return Promise.resolve(null);
     const key = `${TOOL_KEY_PREFIX}${randomBytes(TOOL_KEY_BYTES).toString("hex")}`;
     const data: ToolData = {
       tool,
       tier: tier === "exec" ? "exec" : "write",
-      detail: detailOf(input),
+      detail: asked === undefined ? detailOf(input) : asked.text,
+      ...(asked !== undefined && { definition: asked.definition }),
     };
-    const text = `Allow ${tool}?\n${data.detail}`;
+    const text = asked?.text ?? `Allow ${tool}?\n${data.detail}`;
     const isFirstOfChat = ![...this.waiting.values()].some((pending) => pending.chat === chat);
     const answered = this.register({ chat, key, tool, text, data, signal });
     this.host.slip(chat, "tool", key, text, data);
@@ -165,7 +182,8 @@ export class Approvals {
       taskId: null,
       data,
     };
-    this.waiting.set(key, { chat, tool, ask, settle });
+    const isOnce = data.definition !== undefined;
+    this.waiting.set(key, { chat, tool, isOnce, ask, settle });
     signal.addEventListener("abort", stopped, { once: true });
     return done.promise;
   }
@@ -178,7 +196,7 @@ export class Approvals {
       return `denied ${pending.tool}`;
     }
     pending.settle(null);
-    if (verdict.scope !== "chat") return `approved ${pending.tool}`;
+    if (verdict.scope !== "chat" || pending.isOnce) return `approved ${pending.tool}`;
     const tools = this.granted.get(chat) ?? new Set<string>();
     this.granted.set(chat, tools.add(pending.tool));
     for (const other of this.pendingOf(chat)) {

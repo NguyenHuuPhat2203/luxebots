@@ -596,17 +596,9 @@ export const KEPT: {
   tail: (hidden: number): string => `… ${hidden} earlier lines not kept`,
 };
 
-const METER_CELLS: number = 12;
-
-export function meterBar(
-  done: number,
-  total: number | null,
-  cells: number = METER_CELLS,
-): { filled: string; empty: string } | null {
+export function meterPercent(done: number, total: number | null): number | null {
   if (total === null) return null;
-  const filled: number =
-    total > 0 ? Math.max(0, Math.min(cells, Math.round((done / total) * cells))) : 0;
-  return { filled: "█".repeat(filled), empty: "░".repeat(cells - filled) };
+  return total > 0 ? Math.max(0, Math.min(100, (done / total) * 100)) : 0;
 }
 export const meterCount = (meter: NonNullable<JobView["meter"]>): string =>
   meter.total === null ? String(meter.done) : `${meter.done}/${meter.total}`;

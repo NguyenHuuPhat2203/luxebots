@@ -12,6 +12,7 @@ import {
 import { withPages } from "../pdf_citations.ts";
 import { useCopyFeedback } from "../useCopyFeedback.ts";
 import Icon from "./Icon.tsx";
+import NumberSourceButton from "./NumberSourceButton.tsx";
 
 type PictureRenderer = (source: string, alt: string) => ReactNode;
 const PictureContext = createContext<PictureRenderer | null>(null);
@@ -71,6 +72,8 @@ function InlineNode({ node }: { node: Inline }): ReactNode {
       return <Code text={node.text} />;
     case "link":
       return <LinkedText node={node} />;
+    case "source":
+      return <NumberSourceButton source={node.source} value={node.text} />;
     case "page":
       return <PageLink page={node.page} near={node.near} text={node.text} />;
     case "image":

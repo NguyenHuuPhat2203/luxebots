@@ -56,6 +56,7 @@ The terminal's own commands (the rest of a `/…` line goes to the server as on 
 - A line that **consists only of** a digit, `y` or `n` (case-insensitive), then Enter, is an answer: the number `k` is the k-th choice, `y` is the first choice (Approve), `n` is the last choice. The first key answers nothing; a digit with no choice reports `there is no choice 4: 1-3, or y/n` and the slip keeps waiting.
 - The Reject choice opens the reason box (`reject> `); Enter sends it with the reason.
 - Any other text: for a tool slip it is a rejection with that message (like Enter with text on the web), for any other slip it is a steer message. Esc rejects the waiting tool command at once.
+- A research squad's gates show by their names (question, experiment, method review, report; 2026-12-31), and a slip that proposes a metric has only approve (keep) and reject. A number's `source:` link is painted as its value; a challenge card is its text, without buttons.
 - The answer goes through `POST /api/slips/answer`; on 409 (the slip is no longer waiting) the slip is dropped from the line.
 
 ## Print mode (`-p`)

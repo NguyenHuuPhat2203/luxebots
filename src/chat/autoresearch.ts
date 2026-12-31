@@ -27,6 +27,7 @@ import {
 import { isAbort, type Slots } from "../std/aio.ts";
 import type { Background } from "../std/background.ts";
 import { errorText } from "../std/errors.ts";
+import { type Metric, readMetric } from "../std/metric_line.ts";
 import { runToEnd } from "../std/proc.ts";
 import { redactTokens } from "../std/redact.ts";
 import { decimals } from "../std/text.ts";
@@ -110,24 +111,6 @@ export function parseGoal(typed: string): AutoresearchGoal | string {
   if (spec.maxTries < 1) return "--max is a whole number of tries, 1 or more";
   if (spec.budgetUsd <= 0) return "--budget is an amount in USD above 0";
   return spec;
-}
-
-const METRIC_LINE = /^METRIC[ \t]+([A-Za-z_][\w.-]*)=([+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)$/;
-
-export interface Metric {
-  name: string;
-  value: number;
-}
-
-export function readMetric(output: string, name: string | null = null): Metric | null {
-  let found: Metric | null = null;
-  for (const line of output.split("\n")) {
-    const match = METRIC_LINE.exec(line.trim());
-    if (match && (name === null || match[1] === name)) {
-      found = { name: match[1], value: Number(match[2]) };
-    }
-  }
-  return found;
 }
 
 export function improves(direction: Direction, value: number, best: number): boolean {

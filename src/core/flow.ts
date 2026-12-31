@@ -1,5 +1,6 @@
 import type { FileDiff } from "../std/difflib.ts";
 import { splitLines } from "../std/text.ts";
+import type { SquadKind } from "./wire.ts";
 
 export const CHECKS_FILE = ".luxebots/checks.toml";
 
@@ -18,6 +19,19 @@ export const GATES = ["spec", "plan", "change", "bugs", "done"] as const;
 
 export type Step = (typeof STEPS)[number];
 export type Gate = (typeof GATES)[number];
+
+const GATE_NAMES: Record<SquadKind, Readonly<Partial<Record<string, string>>>> = {
+  software: {},
+  research: {
+    spec: "question",
+    change: "experiment",
+    bugs: "method review",
+    done: "report",
+  },
+};
+
+export const gateName = (gate: string, squad: SquadKind = "software"): string =>
+  GATE_NAMES[squad][gate] ?? gate;
 
 export class Flow {
   readonly steps: readonly Step[];

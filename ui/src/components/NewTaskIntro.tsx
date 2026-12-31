@@ -1,23 +1,51 @@
 import type { ChangeEvent, ReactNode } from "react";
-import type { Approval, Mode } from "../../../src/core/wire.ts";
-import { DEVELOPER } from "../chat_list.ts";
-import { APPROVALS, type TaskLocation, TEAM } from "../types.ts";
+import type { Approval } from "../../../src/core/wire.ts";
+import {
+  AGENT_CARDS,
+  changesFiles,
+  greetingOf,
+  isAtWork,
+  singleName,
+  type TaskPick,
+} from "../agent_pick.ts";
+import { roleName } from "../format.ts";
+import { APPROVALS, type TaskLocation } from "../types.ts";
 import Avatar from "./Avatar.tsx";
 
 const AVATAR_SIZE_PX: number = 52;
 
-type HelloProps = { name: string; mode: Mode };
+type HelloProps = { name: string; task: TaskPick; onTask: ((task: TaskPick) => void) | null };
 
-export function TeamGreeting({ name, mode }: HelloProps): ReactNode {
-  const what = mode === "analysis" ? "What should we look into" : "What should we build";
+export function TeamGreeting({ name, task, onTask }: HelloProps): ReactNode {
+  const shown: TaskPick = onTask ? task : { ...task, isSquad: false, agent: "software-engineer" };
+  const what = greetingOf(shown);
   return (
     <div className="hello">
-      <div className="gang" aria-hidden>
-        {TEAM.map((role) => (
-          <span key={role} className={mode !== "team" && role !== DEVELOPER ? "face away" : "face"}>
-            <Avatar name={role} size={AVATAR_SIZE_PX} />
-          </span>
-        ))}
+      <div className="gang" aria-hidden={onTask ? undefined : true}>
+        {AGENT_CARDS.map(({ agent }) => {
+          const look = isAtWork(shown, agent) ? "face" : "face away";
+          const face = <Avatar name={agent} size={AVATAR_SIZE_PX} />;
+          if (!onTask) {
+            return (
+              <span key={agent} className={look}>
+                {face}
+              </span>
+            );
+          }
+          return (
+            <button
+              key={agent}
+              type="button"
+              className={look}
+              title={singleName(agent)}
+              aria-label={singleName(agent)}
+              aria-pressed={!task.isSquad && task.agent === agent}
+              onClick={(): void => onTask({ ...task, isSquad: false, agent })}
+            >
+              {face}
+            </button>
+          );
+        })}
       </div>
       <h1>{name ? `${what}, ${name}?` : `${what}?`}</h1>
     </div>
@@ -27,8 +55,19 @@ export function TeamGreeting({ name, mode }: HelloProps): ReactNode {
 const TEAM_EXPLANATION: string =
   "The team plans, codes and tests. You approve the requirements, the plan and the result. Between them its commands run without asking.";
 
+const RESEARCH_EXPLANATION: string =
+  "The team plans, runs experiments, has the method reviewed and writes a report. You sign each step.";
+
 const ANALYSIS_EXPLANATION: string =
-  "One agent reads your data, computes and draws charts you can click. It works in your folder and leaves the raw data as it is.";
+  "The data analyst reads your data, computes and draws charts you can click. It works in your folder and leaves the raw data as it is.";
+
+const adviserExplanation = ({ agent }: TaskPick): string =>
+  `${roleName(agent)} reads your project, runs commands that change nothing and advises. It changes no file.`;
+
+const roleInSentence = ({ agent }: TaskPick): string => {
+  const name = roleName(agent);
+  return agent === "software-engineer" ? name.toLowerCase() : name;
+};
 
 type WorkPlace = { how: string; other: string };
 
@@ -44,7 +83,7 @@ const WORK_PLACES: Record<TaskLocation, WorkPlace> = {
 };
 
 type HowProps = {
-  mode: Mode;
+  task: TaskPick;
   place: TaskLocation;
   onPlace: ((place: TaskLocation) => void) | null;
   teamOn: boolean;
@@ -106,23 +145,28 @@ function ApprovalChoice({
 }
 
 export function ModeExplanation(props: HowProps): ReactNode {
-  const { mode, place, onPlace, teamOn, onTurnOn, signedOut, onSignIn } = props;
+  const { task, place, onPlace, teamOn, onTurnOn, signedOut, onSignIn } = props;
   if (signedOut) return <SignInFirst onSignIn={onSignIn} />;
-  if (mode === "team" && !teamOn) return <TeamTurnedOff onTurnOn={onTurnOn} />;
-  if (mode === "team") return <p className="how">{TEAM_EXPLANATION}</p>;
+  if (task.isSquad && !teamOn) return <TeamTurnedOff onTurnOn={onTurnOn} />;
+  if (task.isSquad) {
+    return (
+      <p className="how">{task.squad === "research" ? RESEARCH_EXPLANATION : TEAM_EXPLANATION}</p>
+    );
+  }
   const asks = <ApprovalChoice approval={props.approval} onApproval={props.onApproval} />;
-  if (mode === "analysis")
+  if (task.agent === "analyst" || !changesFiles(task.agent)) {
     return (
       <p className="how">
-        {ANALYSIS_EXPLANATION}
+        {task.agent === "analyst" ? ANALYSIS_EXPLANATION : adviserExplanation(task)}
         <br />
         {asks}
       </p>
     );
+  }
   const { how, other } = WORK_PLACES[place];
   return (
     <p className="how">
-      {how}{" "}
+      {how.replace("software engineer", roleInSentence(task))}{" "}
       {onPlace && (
         <button type="button" onClick={(): void => onPlace(place === "copy" ? "folder" : "copy")}>
           {other}

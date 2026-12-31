@@ -1,21 +1,20 @@
 import type { ReactNode } from "react";
 import type { JobView as View } from "../../../src/core/wire.ts";
-import { meterBar, meterCount } from "../blocks.ts";
+import { meterCount, meterPercent } from "../blocks.ts";
 import "../styles/blocks.css";
 
 type Meter = NonNullable<View["meter"]>;
 type Stat = NonNullable<View["stats"]>[number];
 
 function MeterLine({ meter }: { meter: Meter }): ReactNode {
-  const bar = meterBar(meter.done, meter.total);
+  const percent = meterPercent(meter.done, meter.total);
   return (
     <div className="job-line">
       <span className="job-label">{meter.label}</span>{" "}
-      {bar && (
+      {percent !== null && (
         <>
           <span className="job-bar" role="img" aria-label={`${meter.label} ${meterCount(meter)}`}>
-            <span className="filled">{bar.filled}</span>
-            <span className="off">{bar.empty}</span>
+            <span style={{ width: `${percent}%` }} />
           </span>{" "}
         </>
       )}

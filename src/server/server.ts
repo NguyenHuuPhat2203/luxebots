@@ -6,6 +6,7 @@ import type { EditorEndpoint } from "./editor/endpoint.ts";
 import { authed, type HttpRoute, OwnHostOnly, type Req, router, SameOrigin } from "./http.ts";
 import type { AppContext } from "./projects.ts";
 import { canvasRoutes } from "./routes/canvas.ts";
+import { challengeRoutes } from "./routes/challenge.ts";
 import { changeRoutes } from "./routes/changes.ts";
 import { chatRoutes } from "./routes/chat.ts";
 import { codeRoutes } from "./routes/code.ts";
@@ -13,6 +14,7 @@ import { exportRoutes } from "./routes/export.ts";
 import { featureRoutes } from "./routes/features.ts";
 import { machineRoutes } from "./routes/machine.ts";
 import { memoryRoutes } from "./routes/memory.ts";
+import { metricRoutes } from "./routes/metrics.ts";
 import { repoRoutes } from "./routes/repo.ts";
 import { sessionRoutes } from "./routes/session.ts";
 import { settingsRoutes } from "./routes/settings.ts";
@@ -85,6 +87,7 @@ function routesOf(context: AppContext, editor: EditorEndpoint, users: Users | nu
       ...featureRoutes(context),
       ...slipRoutes(context),
       ...exportRoutes(context),
+      ...challengeRoutes(context),
       ...chatRoutes(context),
       ...changeRoutes(context),
       ...canvasRoutes(context),
@@ -93,6 +96,7 @@ function routesOf(context: AppContext, editor: EditorEndpoint, users: Users | nu
       ...machineRoutes(context),
       ...settingsRoutes(context),
       ...memoryRoutes(context),
+      ...metricRoutes(context),
       [
         ["POST"],
         /^\/v1\/chat\/completions$/,

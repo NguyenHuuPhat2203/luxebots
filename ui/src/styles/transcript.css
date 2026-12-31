@@ -110,3 +110,14 @@
 .markdown-file { height: auto; padding: 0; border-radius: var(--r-xs); background: transparent; font: inherit; vertical-align: baseline; }
 .markdown-file code { text-decoration: underline; text-decoration-color: var(--dim); text-underline-offset: 3px; }
 @media (hover: hover) { .markdown-file:hover:not(:disabled) { background: transparent; } .markdown-file:hover code { background: var(--raised-2); text-decoration-color: currentColor; } }
+.number-source { height: auto; padding: 0; border-radius: var(--r-xs); background: transparent; font: inherit; vertical-align: baseline; text-decoration: underline dotted var(--accent-ink); text-decoration-thickness: 2px; text-underline-offset: 3px; }
+.number-source-popover { position: fixed; inset: auto; margin: 0; width: min(640px, calc(100vw - 24px)); max-height: 70vh; overflow: auto; padding: 14px; border: 1px solid var(--raised-2); border-radius: 10px; background: var(--surface-2); color: var(--fg); font: 400 var(--t-ui)/1.45 var(--sans); }
+.number-source-popover:popover-open { display: flex; flex-direction: column; gap: 8px; }
+.number-source-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.number-source-endorsed { display: inline-flex; align-items: center; gap: 4px; color: var(--success); font-size: var(--t-label); }
+.number-source-changed { display: inline-flex; align-items: center; gap: 4px; color: var(--warning); font-size: var(--t-label); }
+.number-source-fact { display: grid; grid-template-columns: 110px 1fr; gap: 8px; overflow-wrap: anywhere; }
+.number-source-fact > span:first-child { color: var(--muted); }
+.number-source-fact code { margin-right: 6px; }
+.number-source-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.number-source-actions button { display: inline-flex; align-items: center; gap: 6px; }

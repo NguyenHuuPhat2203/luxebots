@@ -1,4 +1,4 @@
-import type { FeatureSummary } from "../../src/core/wire.ts";
+import type { FeatureSummary, SquadKind } from "../../src/core/wire.ts";
 
 export const WAY: readonly ["Requirements", "Plan", "Code", "Test", "Ship"] = [
   "Requirements",
@@ -7,6 +7,25 @@ export const WAY: readonly ["Requirements", "Plan", "Code", "Test", "Ship"] = [
   "Test",
   "Ship",
 ] as const;
+
+const WAY_NAMES: Record<SquadKind, readonly string[]> = {
+  software: WAY,
+  research: ["Question", "Plan", "Experiments", "Method review", "Report"],
+};
+
+const SAYS: Record<SquadKind, Partial<Record<string, string>>> = {
+  software: {},
+  research: {
+    spec_drafting: "Framing the question",
+    spec_gate: "Question is ready",
+    planning: "Planning the experiments",
+    executing: "Running experiments",
+    staging: "Starting the method review",
+    qa: "Reviewing the method",
+    bugs_gate: "The method review has objections",
+    done_gate: "Report is ready",
+  },
+};
 
 type Stage = {
   step: number | null;
@@ -48,10 +67,12 @@ const unknownStage = (state: string): Stage => ({
   who: "tech-lead",
 });
 
-export function stageOf(
-  feature: Pick<FeatureSummary, "state" | "tasks" | "mergeRequest" | "waiting">,
-): Stage {
-  const stage: Stage = STAGE[feature.state] ?? unknownStage(feature.state);
+type Staged = Pick<FeatureSummary, "state" | "tasks" | "mergeRequest" | "waiting" | "squad">;
+
+export function stageOf(feature: Staged): Stage {
+  const known: Stage = STAGE[feature.state] ?? unknownStage(feature.state);
+  const say = SAYS[feature.squad ?? "software"][feature.state] ?? known.say;
+  const stage: Stage = { ...known, say };
   if (feature.state === "deployed" && feature.mergeRequest?.state === "merged")
     return { ...stage, say: `Merged, ${feature.mergeRequest.ref}` };
   if (feature.state !== "executing") return stage;
@@ -59,4 +80,81 @@ export function stageOf(
   const role: string | undefined = feature.tasks.find((task) => task.status === wantedStatus)?.role;
   const { works, ...waits } = stage;
   return { ...(feature.waiting ? waits : stage), who: role ?? stage.who };
+}
+
+export const stepNames = (feature: Pick<FeatureSummary, "squad">): readonly string[] =>
+  WAY_NAMES[feature.squad ?? "software"];
+
+export type StepState = "past" | "works" | "waits" | "ahead";
+
+export function stepState(index: number, stage: Pick<Stage, "step" | "works">): StepState {
+  const current = stage.step ?? 0;
+  if (index < current) return "past";
+  if (index > current) return "ahead";
+  return stage.works ? "works" : "waits";
+}
+
+export type ResearchStep = { name: string; who: string; about: string; state: StepState };
+
+type ResearchFacts = {
+  who: string;
+  about: string;
+  progress: (feature: Staged & Pick<FeatureSummary, "objections">) => string;
+};
+
+const noProgress = (): string => "";
+
+function experimentsDone({ tasks }: Staged): string {
+  if (tasks.length === 0) return "";
+  const done = tasks.filter((task) => task.status === "done").length;
+  return `${done} of ${tasks.length} done`;
+}
+
+function objectionCount(feature: Staged & Pick<FeatureSummary, "objections">): string {
+  const count = feature.objections ?? 0;
+  if (feature.state !== "bugs_gate" || count === 0) return "";
+  return `${count} objection${count === 1 ? "" : "s"} · waiting for you`;
+}
+
+const RESEARCH_STEPS: readonly ResearchFacts[] = [
+  {
+    who: "business-analyst",
+    about: "What we ask, the hypotheses, what would count as an answer · you sign",
+    progress: noProgress,
+  },
+  {
+    who: "tech-lead",
+    about: "Experiments, data, baselines, seeds, the budget · you sign",
+    progress: noProgress,
+  },
+  {
+    who: "ai-engineer",
+    about: "Each one a script and its results in research/<topic>/",
+    progress: experimentsDone,
+  },
+  {
+    who: "quality-assurance",
+    about: "The reviewer tries to break the result",
+    progress: objectionCount,
+  },
+  {
+    who: "tech-lead",
+    about: "report.md with every figure and how to make it again · you sign",
+    progress: noProgress,
+  },
+];
+
+export function researchSteps(
+  feature: Staged & Pick<FeatureSummary, "objections">,
+): ResearchStep[] {
+  const stage = stageOf(feature);
+  return RESEARCH_STEPS.map(({ who, about, progress }, index): ResearchStep => {
+    const done = progress(feature);
+    return {
+      name: WAY_NAMES.research[index],
+      who,
+      about: done ? `${about} · ${done}` : about,
+      state: stepState(index, stage),
+    };
+  });
 }

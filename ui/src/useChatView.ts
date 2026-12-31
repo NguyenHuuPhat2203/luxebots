@@ -1,5 +1,6 @@
 import { useEffect, useMemo } from "react";
 import type { FeatureSummary } from "../../src/core/wire.ts";
+import { agentOfChat } from "./agent_pick";
 import { unasked } from "./chat_list";
 import { latestTodos, sentLines, showProgress } from "./dock";
 import { linesOf, ownedFeatures, ownedLines, readTranscriptView } from "./feed";
@@ -28,6 +29,7 @@ function useWork(feed: Feed, selected: string, view: Reading): Work {
   const { features, checkJobs } = feed;
   const turnRuns = feed.turns.running.has(selected);
   const { items, steps, tasks, results, turnResult } = view;
+  const developer = agentOfChat(feed.chats.find((chat) => chat.id === selected));
   const rows = useMemo(
     () =>
       jobRows({
@@ -35,9 +37,10 @@ function useWork(feed: Feed, selected: string, view: Reading): Work {
         features,
         checks: checkJobs,
         chat: selected,
+        developer,
         turnRuns,
       }),
-    [items, steps, tasks, results, turnResult, features, checkJobs, selected, turnRuns],
+    [items, steps, tasks, results, turnResult, features, checkJobs, selected, developer, turnRuns],
   );
   const agentCount = useMemo(
     () => agentsOf(rows).filter((row) => row.kind !== "lead").length,

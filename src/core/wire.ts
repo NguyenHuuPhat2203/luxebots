@@ -28,11 +28,32 @@ export interface FeatureSummary {
   sessions: Record<string, string>;
   branch: string | null;
   mergeRequest: MergeRequest | null;
+  squad?: SquadKind;
+  objections?: number;
+}
+
+export interface MethodReviewData {
+  squad: "research";
+  claim: string;
+  checked: string;
+  objections: { blocks: boolean; text: string }[];
 }
 
 export type Approval = "yolo" | "exec" | "always-ask";
 
 export type Mode = "one" | "analysis" | "team";
+
+export type SingleAgent =
+  | "software-engineer"
+  | "analyst"
+  | "ai-engineer"
+  | "ui-engineer"
+  | "quality-assurance"
+  | "devops-engineer"
+  | "tech-lead"
+  | "business-analyst";
+
+export type SquadKind = "software" | "research";
 
 export type TurnEnding = "done" | "stopped" | "failed";
 
@@ -112,6 +133,7 @@ export interface ChatListing {
   running: boolean;
   copy?: CopyView;
   analysis?: true;
+  agent?: SingleAgent;
 }
 
 export interface SearchHit {
@@ -410,6 +432,21 @@ export interface TraceInput {
   [other: string]: unknown;
 }
 
+export type ObjectionWeight = "blocks" | "weakens";
+
+export interface Objection {
+  weight: ObjectionWeight;
+  lead: string;
+  text: string;
+}
+
+export interface ChallengeData {
+  card: string;
+  objections: Objection[];
+  checked: string;
+  startedBy: "human" | "app";
+}
+
 export type ChannelMessage =
   | {
       type: "state";
@@ -427,6 +464,8 @@ export type ChannelMessage =
       aside?: true;
       id?: number;
       watchdog?: WatchSeverity;
+      challenge?: ChallengeData;
+      settles?: string;
     }
   | { type: "fork"; channel: string; from: string; title: string; at?: number; id?: number }
   | { type: "reset"; channel: string; id?: number }
@@ -664,7 +703,26 @@ export type ToolData = {
   tool: string;
   tier: "write" | "exec";
   detail: string;
+  definition?: MetricDefinition;
 };
+
+export interface MetricDefinition {
+  name: string;
+  means: string;
+  script: string;
+  value: string;
+}
+
+export interface MetricRow extends MetricDefinition {
+  slug: string;
+  endorsedBy: string;
+  endorsedAt: number;
+  changed: boolean;
+}
+
+export interface MetricsBody {
+  metrics: MetricRow[];
+}
 
 export interface SlipsBody {
   slips: SlipMessage[];

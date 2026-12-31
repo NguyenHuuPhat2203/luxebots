@@ -120,7 +120,7 @@ function approvalRow(data: SettingsStatus): SettingRow {
       }),
     ),
     commandOf: (picked: string): string => commandLine("/settings", "approval", picked),
-    note: "for a task of one agent; a whole team runs its commands without asking, between the steps you approve",
+    note: "for a Single task; a Squad runs its commands without asking, between the steps you approve",
   };
 }
 

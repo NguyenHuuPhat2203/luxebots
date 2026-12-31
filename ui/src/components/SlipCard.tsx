@@ -2,6 +2,7 @@ import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import type { ChangeData, SlipMessage } from "../../../src/core/wire.ts";
 import {
   type Answer,
+  type Choice,
   changeOf,
   checksNote,
   choices,
@@ -48,7 +49,7 @@ type SlipTitleProps = {
 
 function SlipHeading({ slip, featureId, outcome, isOpen, onToggle }: SlipTitleProps): ReactNode {
   const call = toolOf(slip);
-  const hasMore = call ? oneLine(call.detail).more : false;
+  const hasMore = call && !call.definition ? oneLine(call.detail).more : false;
   return (
     <div className="ask-title">
       <h2>{slipTitle(slip)}</h2>
@@ -106,21 +107,23 @@ function EditToggle({ slip, edit, onEdit }: EditToggleProps): ReactNode {
 type SlipVerdictProps = {
   slip: SlipMessage;
   answering: SlipAnswering;
+  rejectedWay: Choice | undefined;
   onBack: () => void;
   children: ReactNode;
 };
 
-function SlipVerdict({ slip, answering, onBack, children }: SlipVerdictProps): ReactNode {
+function SlipVerdict(properties: SlipVerdictProps): ReactNode {
+  const { slip, answering, rejectedWay, onBack, children } = properties;
   const { isRejecting, reason, setReason, send } = answering;
   if (!isRejecting) return children;
   return (
     <RejectBox
       reason={reason}
-      placeholder={reasonHint(slip)}
+      placeholder={rejectedWay?.hint ?? reasonHint(slip)}
       label={toolOf(slip) ? "Why deny it" : "What should change"}
       canSend={!!reason.trim() || !reasonRequired(slip)}
       onReason={setReason}
-      onSend={(): void => void send({ isApproved: false })}
+      onSend={(): void => void send({ isApproved: false, way: rejectedWay })}
       onBack={onBack}
     />
   );
@@ -148,6 +151,7 @@ export default function SlipCard({
   const [isOpen, setOpen] = useState(false);
   const [edit, setEdit] = useState<string | null>(null);
   const [focused, setFocused] = useState(0);
+  const [rejectedWay, setRejectedWay] = useState<Choice>();
   const listRef = useRef<HTMLUListElement>(null);
   const [takesFocusOnOpen] = useState(() => takesFocus(slip.kind, composerHasText));
   useEffect(() => {
@@ -162,9 +166,13 @@ export default function SlipCard({
   const isPending = outcome === "pending";
   const choose = (index: number): void => {
     const choice = options[index];
-    if (!choice.approve) answering.setRejecting(true);
-    else if (edited.state !== "invalid") {
-      const output = edited.state === "valid" ? edited.output : picks.answeredData;
+    if (choice.now) void answering.send({ isApproved: false });
+    else if (!choice.approve) {
+      setRejectedWay(choice);
+      answering.setRejecting(true);
+    } else if (edited.state !== "invalid") {
+      const output =
+        edited.state === "valid" ? edited.output : (choice.output ?? picks.answeredData);
       void answering.send({ isApproved: true, way: choice, output });
     }
   };
@@ -202,7 +210,12 @@ export default function SlipCard({
         <div className="ask-foot">
           {change && !isRejecting && <p className="ask-detail">{changeNote(change)}</p>}
           {isPending && (
-            <SlipVerdict slip={slip} answering={answering} onBack={backToChoices}>
+            <SlipVerdict
+              slip={slip}
+              answering={answering}
+              rejectedWay={rejectedWay}
+              onBack={backToChoices}
+            >
               <ChoiceList
                 options={options}
                 focused={focused}

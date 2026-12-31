@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { ServerResponse } from "node:http";
+import { SINGLE_AGENT_TRAITS } from "../../agents/lobby_agents.ts";
 import { ForkRefused } from "../../chat/context.ts";
 import { type Attachment, AUTO, asEffort, asImageType, PDF } from "../../core/domain.ts";
 import { chatSource } from "../../core/uilog.ts";
@@ -9,6 +10,8 @@ import type {
   JobsBody,
   PdfSpot,
   QueuedMessage,
+  SingleAgent,
+  SquadKind,
   StatusBody,
   StopBody,
 } from "../../core/wire.ts";
@@ -63,7 +66,9 @@ interface LobbyMessage {
   readonly kind: MessageKind;
   readonly images: Attachment[];
   readonly mode: MessageMode | undefined;
+  readonly agent: SingleAgent | undefined;
   readonly place: MessagePlace | undefined;
+  readonly squad: SquadKind;
   readonly about: PdfSpot | undefined;
   readonly model: string | null;
   readonly effort: ReturnType<typeof asEffort> | typeof AUTO;
@@ -183,12 +188,35 @@ function isOptionalMode(value: unknown): value is MessageMode | undefined {
   return value === undefined || value === "one" || value === "analysis" || value === "team";
 }
 
+function isOptionalAgent(value: unknown): value is SingleAgent | undefined {
+  return (
+    value === undefined || (typeof value === "string" && Object.hasOwn(SINGLE_AGENT_TRAITS, value))
+  );
+}
+
 function isOptionalPlace(value: unknown): value is MessagePlace | undefined {
   return value === undefined || value === "copy" || value === "folder";
 }
 
+function isOptionalSquad(value: unknown): value is SquadKind | undefined {
+  return value === undefined || value === "software" || value === "research";
+}
+
 function badMessage(error: string): Refusal {
   return { error, status: 400 };
+}
+
+type Workers = Pick<LobbyMessage, "mode" | "agent" | "place" | "squad">;
+
+function parseWorkers(body: Json): Workers | Refusal {
+  const { mode, place, agent, squad } = body;
+  if (!isOptionalMode(mode)) return badMessage('mode must be "one", "analysis" or "team"');
+  if (!isOptionalAgent(agent))
+    return badMessage(`agent must be one of ${Object.keys(SINGLE_AGENT_TRAITS).join(", ")}`);
+  if (agent !== undefined && mode !== "one") return badMessage('agent goes with mode "one"');
+  if (!isOptionalPlace(place)) return badMessage('place must be "copy" or "folder"');
+  if (!isOptionalSquad(squad)) return badMessage('squad must be "software" or "research"');
+  return { mode, agent, place, squad: squad ?? "software" };
 }
 
 function parseLobbyMessage(apps: ChatDependencies["apps"], body: Json): LobbyMessage | Refusal {
@@ -198,9 +226,8 @@ function parseLobbyMessage(apps: ChatDependencies["apps"], body: Json): LobbyMes
   if (!isMessageKind(kind)) return badMessage('kind must be "steer" or "follow_up"');
   const attachments = parseAttachments(body.images);
   if ("error" in attachments) return attachments;
-  const { mode, place } = body;
-  if (!isOptionalMode(mode)) return badMessage('mode must be "one", "analysis" or "team"');
-  if (!isOptionalPlace(place)) return badMessage('place must be "copy" or "folder"');
+  const workers = parseWorkers(body);
+  if ("error" in workers) return workers;
   const about = parsePdfSpot(body.about);
   if (body.about !== undefined && about === undefined)
     return badMessage("about must be a part of a PDF");
@@ -213,8 +240,7 @@ function parseLobbyMessage(apps: ChatDependencies["apps"], body: Json): LobbyMes
     clientId: field(body, "id"),
     kind,
     images,
-    mode,
-    place,
+    ...workers,
     about,
     model: modelIn(body.model),
     effort: body.effort === AUTO ? AUTO : asEffort(body.effort),
@@ -286,7 +312,7 @@ function queueFollowUp(
 function steerTurn(
   { nothing }: ChatDependencies,
   project: Project,
-  { chat, clientId, text, images, model, effort, mode, about }: LobbyMessage,
+  { chat, clientId, text, images, model, effort, mode, agent, squad, about }: LobbyMessage,
 ): void {
   const identity = clientId === "" ? {} : { id: clientId };
   steer(project, chat, text, {
@@ -296,6 +322,8 @@ function steerTurn(
     kit: nothing,
     images,
     mode,
+    agent,
+    squad,
     about,
     ...identity,
   });
@@ -305,6 +333,10 @@ const DELIVERIES: Record<
   MessageKind,
   (dependencies: ChatDependencies, project: Project, message: LobbyMessage) => void
 > = { steer: steerTurn, follow_up: queueFollowUp };
+
+function wantsCopy({ place, agent = "software-engineer" }: LobbyMessage): boolean {
+  return place === "copy" && SINGLE_AGENT_TRAITS[agent].ownCopy;
+}
 
 async function postLobbyMessage(
   dependencies: ChatDependencies,
@@ -318,7 +350,7 @@ async function postLobbyMessage(
     return runSlashCommand(dependencies, project, message, request, response);
   const refusal =
     (await lobbyRefusal(dependencies, project, message)) ??
-    (message.place === "copy" ? await chooseCopy(project, message) : null);
+    (wantsCopy(message) ? await chooseCopy(project, message) : null);
   if (refusal !== null) return sendRefusal(response, refusal);
   DELIVERIES[message.kind](dependencies, project, message);
   sendJson(response, { ok: true });
@@ -422,6 +454,7 @@ async function chatList(
     running: project.lobby.running(chat.id),
     copy: project.copies?.view(chat.id) ?? undefined,
     analysis: project.analyses.has(chat.id) || undefined,
+    agent: project.picks.agentOf(chat.id) ?? undefined,
   }));
   sendJson(response, rows);
 }

@@ -15,11 +15,13 @@ import {
   newSubagent,
   Role,
 } from "../core/domain.ts";
-import type { WatchSeverity } from "../core/wire.ts";
+import type { ObjectionWeight, SingleAgent, WatchSeverity } from "../core/wire.ts";
+import { readText } from "../std/files.ts";
 import { textOf } from "../std/text.ts";
 import {
   Agent,
   type AgentOptions,
+  PERSONAS,
   promptFor,
   READ_TOOLS,
   SPEND_LIMITS,
@@ -27,7 +29,7 @@ import {
   WEB_TOOLS,
   WRITE_TOOLS,
 } from "./agents.ts";
-import { mismatch, recordOf, textAt, textOrEmptyAt } from "./model_output.ts";
+import { mismatch, recordListAt, recordOf, textAt, textOrEmptyAt } from "./model_output.ts";
 
 export const CREW: readonly Subagent[] = [
   newSubagent({
@@ -102,24 +104,59 @@ abstract class TextAgent extends Agent<string> {
   }
 }
 
+export interface SingleAgentTraits {
+  readonly persona: "developer" | "analyst" | "adviser";
+  readonly specialty: Role | null;
+  readonly writes: boolean;
+  readonly crew: boolean;
+  readonly ownCopy: boolean;
+}
+
+function writer(specialty: Role | null): SingleAgentTraits {
+  return { persona: "developer", specialty, writes: true, crew: true, ownCopy: true };
+}
+
+function adviser(specialty: Role): SingleAgentTraits {
+  return { persona: "adviser", specialty, writes: false, crew: false, ownCopy: false };
+}
+
+export const SINGLE_AGENT_TRAITS: Readonly<Record<SingleAgent, SingleAgentTraits>> = {
+  "software-engineer": writer(null),
+  analyst: { persona: "analyst", specialty: null, writes: true, crew: false, ownCopy: false },
+  "ai-engineer": writer(Role.AI_ENGINEER),
+  "ui-engineer": writer(Role.UI_ENGINEER),
+  "quality-assurance": adviser(Role.QUALITY_ASSURANCE),
+  "devops-engineer": adviser(Role.DEVOPS_ENGINEER),
+  "tech-lead": adviser(Role.TECH_LEAD),
+  "business-analyst": adviser(Role.BUSINESS_ANALYST),
+};
+
+function chatPrompt({ persona, specialty }: SingleAgentTraits): string {
+  if (specialty === null) return promptFor(persona);
+  const soul = readText(path.join(PERSONAS, specialty, "SOUL.md")).trim();
+  const parts = persona === "developer" ? [promptFor(persona), soul] : [soul, promptFor(persona)];
+  return parts.join("\n\n");
+}
+
 interface DeveloperOptions extends AgentOptions {
   skillsIn?: string | null;
   saved?: ((name: string, about: string) => void) | null;
-  analysis?: boolean;
+  agent?: SingleAgent;
 }
 
 export class DeveloperAgent extends TextAgent {
   constructor(brain: Brain, sessions: SessionStore, options: DeveloperOptions = {}) {
-    const { skillsIn, saved, analysis = false, ...wiring } = options;
-    const crew = analysis ? [] : (options.subagents ?? CREW);
-    const delegation = analysis ? [] : ["Agent", "SendMessage"];
-    const skills = skillsIn ? [skillWriter(skillsIn, saved)] : [];
+    const { skillsIn, saved, agent = "software-engineer", ...wiring } = options;
+    const traits = SINGLE_AGENT_TRAITS[agent];
+    const crew = traits.crew ? (options.subagents ?? CREW) : [];
+    const delegation = traits.crew ? ["Agent", "SendMessage"] : [];
+    const skills = skillsIn && traits.writes ? [skillWriter(skillsIn, saved)] : [];
     super(brain, sessions, Role.SOFTWARE_ENGINEER, {
       ...wiring,
       name: "developer",
-      prompt: promptFor(analysis ? "analyst" : "developer"),
+      prompt: chatPrompt(traits),
       maxCalls: options.maxCalls ?? SPEND_LIMITS.developer.maxCalls,
-      tools: [...WRITE_TOOLS, "Bash", ...WEB_TOOLS, ...delegation],
+      tools: [...(traits.writes ? WRITE_TOOLS : READ_TOOLS), "Bash", ...WEB_TOOLS, ...delegation],
       subagents: crew,
       afterEdits: crew.map((subagent) => subagent.name),
       functions: [...skills, ...(options.functions ?? [])],
@@ -313,5 +350,47 @@ export class AnswerCheckAgent extends Agent<string> {
   parse(result: BrainResult): string {
     const wrong = (result.structured as { wrong?: unknown } | null)?.wrong;
     return typeof wrong === "string" ? wrong.trim() : "";
+  }
+}
+
+export interface ReviewVerdict {
+  readonly objections: readonly { readonly weight: ObjectionWeight; readonly text: string }[];
+  readonly checked: string;
+}
+
+const WEIGHTS: readonly ObjectionWeight[] = ["blocks", "weakens"];
+
+export class MethodReviewAgent extends Agent<ReviewVerdict> {
+  protected override readonly outputSchema = schema({
+    objections: {
+      type: "array",
+      items: schema({
+        weight: { type: "string", enum: [...WEIGHTS] },
+        text: { type: "string" },
+      }),
+    },
+    checked: { type: "string" },
+  });
+
+  constructor(brain: Brain, sessions: SessionStore, options: AgentOptions = {}) {
+    super(brain, sessions, null, {
+      ...options,
+      name: "method-review",
+      prompt: promptFor("method-review"),
+      maxCalls: SPEND_LIMITS.developer.maxCalls,
+      tools: [...WRITE_TOOLS, "Bash"],
+      subagents: [],
+      functions: [],
+    });
+  }
+
+  parse(result: BrainResult): ReviewVerdict {
+    const answer = recordOf(result.structured, "the review");
+    const objections = recordListAt(answer, "objections").map((objection) => {
+      const weight = WEIGHTS.find((known) => known === objection.weight);
+      if (weight === undefined) throw mismatch(`weight ${String(objection.weight)} is not known`);
+      return { weight, text: textAt(objection, "text").trim() };
+    });
+    return { objections, checked: textOrEmptyAt(answer, "checked").trim() };
   }
 }

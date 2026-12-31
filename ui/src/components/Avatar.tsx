@@ -3,12 +3,16 @@ import { colorOf, faceFileOf, lookOf } from "../office/colors";
 
 const DEFAULT_SIZE_PX = 20;
 
-type AvatarProps = { name: string; size?: number };
+type AvatarProps = { name: string; size?: number; color?: string };
 
-export default function Avatar({ name, size = DEFAULT_SIZE_PX }: AvatarProps): ReactNode {
+export default function Avatar({
+  name,
+  size = DEFAULT_SIZE_PX,
+  color = colorOf(name),
+}: AvatarProps): ReactNode {
   const { skin, hair } = lookOf(name);
   const colours: CSSProperties & Record<`--${string}`, string> = {
-    "--own": colorOf(name),
+    "--own": color,
     "--skin": skin,
     "--hair": hair,
   };

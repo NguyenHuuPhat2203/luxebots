@@ -1,6 +1,11 @@
 import path from "node:path";
 import { sessionName } from "../agents/agents.ts";
-import { CREW, DeveloperAgent } from "../agents/lobby_agents.ts";
+import {
+  CREW,
+  DeveloperAgent,
+  MethodReviewAgent,
+  type ReviewVerdict,
+} from "../agents/lobby_agents.ts";
 import type { Brain } from "../brains/brain.ts";
 import type { SessionStore } from "../brains/sessions.ts";
 import {
@@ -17,13 +22,14 @@ import {
   type StopContext,
   type Subagent,
   type Toolkit,
+  type ToolQuestion,
   type TraceEvent,
   type TraceListener,
   type WebWatch,
 } from "../core/domain.ts";
 import { memoryDir } from "../core/home.ts";
 import type { Settings } from "../core/settings.ts";
-import type { TurnEnding, WatchSeverity } from "../core/wire.ts";
+import type { SingleAgent, TurnEnding, WatchSeverity } from "../core/wire.ts";
 import { type Conductor, chatHolder } from "../orchestrator/conductor.ts";
 import type { Orchestrator } from "../orchestrator/orchestrator.ts";
 import type { JobUpdate } from "../repo/checks.ts";
@@ -33,6 +39,7 @@ import { NOT_TRUSTED, type Trust } from "../repo/trust.ts";
 import { isAbort, type Slots } from "../std/aio.ts";
 import { errorText } from "../std/errors.ts";
 import { isFile, relativeTo, resolveReal } from "../std/files.ts";
+import type { AgentPicks } from "./agent_picks.ts";
 import type { Analyses } from "./analyses.ts";
 import { AnswerCheck } from "./answer_check.ts";
 import type { Approvals } from "./approvals.ts";
@@ -47,6 +54,7 @@ import {
 } from "./developer_memory.ts";
 import type { Fleet } from "./fleet.ts";
 import type { ChatTraceListener } from "./message_routing.ts";
+import type { Endorsing, Metrics } from "./metrics.ts";
 import type { Originals } from "./originals.ts";
 import type { Rewinds } from "./rewinds.ts";
 import { modeFor, policyOf, type Seat } from "./seats.ts";
@@ -86,6 +94,7 @@ interface AgentWiring {
   readonly ask: NonNullable<RequestAccess["canUseTool"]>;
   readonly data: GuardedData | null;
   readonly checks: StopCheck | null;
+  readonly endorsing: Endorsing | null;
 }
 
 interface Listening {
@@ -110,6 +119,19 @@ const WEB_READ: string =
   "this chat has read the web: from here a command, a fact to remember and a skill wait for" +
   " your OK, and a page opens on its own only at an address you typed or a search returned." +
   " /new starts clean.";
+
+const METHOD_REVIEWER: string = "method-review";
+
+const REVIEW_FOLDER: string = "review";
+
+const OUTSIDE_REVIEW: string =
+  "you write only into a review/ folder inside the project: put your script and what it makes" +
+  " into a review/ folder beside the work you review. The author's files stay as they are.";
+
+function isInReview(cwd: string, file: string): boolean {
+  const inside = relativeTo(resolveReal(cwd), resolveReal(path.resolve(cwd, file)));
+  return inside?.split(/[\\/]/).slice(0, -1).includes(REVIEW_FOLDER) ?? false;
+}
 
 const inCopy = (cwd: string, repo: string): string =>
   `You work in this task's own copy of the project, a git worktree at ${cwd}. The human's folder is ${repo}:` +
@@ -149,7 +171,9 @@ export interface DeveloperTurnDependencies {
   > | null;
   readonly canvas: Pick<Canvas, "collect" | "tool"> | null;
   readonly analyses: Pick<Analyses, "has"> | null;
+  readonly picks: Pick<AgentPicks, "agentOf"> | null;
   readonly originals: Pick<Originals, "begin"> | null;
+  readonly metrics: Pick<Metrics, "brief" | "endorsing"> | null;
   readonly memory: DeveloperMemoryDependencies["memory"];
   readonly cwd: string;
   readonly onTrace: ChatTraceListener | null;
@@ -195,6 +219,61 @@ export class DeveloperTurn {
     }
   }
 
+  async review(task: AgentAssignment, signal: AbortSignal): Promise<ReviewVerdict | null> {
+    const { changes, conductor, turns, cwd } = this.dependencies;
+    const chat = task.channel;
+    changes?.turnBegan(chat, { isHeld: task.cwd !== cwd });
+    let ended: TurnEnding = "done";
+    const data = this.dataGuard.guard(chat);
+    try {
+      return await conductor.running(chatHolder(chat), task.cwd, () =>
+        this.askReviewer(task, data, signal),
+      );
+    } catch (error) {
+      if (isAbort(error)) {
+        ended = "stopped";
+        throw error;
+      }
+      ended = "failed";
+      await turns.failWith(signal, chat, `the challenge could not finish: ${errorText(error)}`);
+      return null;
+    } finally {
+      await this.aftermath.settle({ chat, cwd: task.cwd, seat: null, ended, data });
+    }
+  }
+
+  private async askReviewer(
+    task: AgentAssignment,
+    data: GuardedData | null,
+    signal: AbortSignal,
+  ): Promise<ReviewVerdict> {
+    const { brain, sessions, settings, approvals, slots, changes, fleet, onTrace } =
+      this.dependencies;
+    const chat = task.channel;
+    const { trace, control } = fleet.watch(
+      chat,
+      onTrace ? (event: TraceEvent): void => onTrace(chat, METHOD_REVIEWER, event) : undefined,
+    );
+    const mode = modeFor(settings.approval(), null, this.isTrusted());
+    const analysisFence = this.beforeWrite(task, true, null);
+    const agent = new MethodReviewAgent(brain, sessions, {
+      cacheTtl: settings.cacheTtl(),
+      hooks: {
+        onControl: control,
+        beforeWrite: (file: string): string | null =>
+          isInReview(task.cwd, file) ? analysisFence(file) : OUTSIDE_REVIEW,
+        watchShell: this.shellWatchFor(chat, data, null),
+        approval: mode,
+        canUseTool: approvals.gate(chat, mode),
+      },
+      web: this.webWatch(task, null),
+    });
+    await data?.ready();
+    const done = await slots.hold(() => agent.run(task, trace, signal));
+    changes?.cost(chat, done.costUsd);
+    return done.output;
+  }
+
   private listen({ task, kit, seat, clientId }: DeveloperRun): Listening {
     const { fleet, rewinds, sessions, steering, onTrace } = this.dependencies;
     const chat = task.channel;
@@ -212,7 +291,10 @@ export class DeveloperTurn {
     const heard = steering.listen(chat);
     const owed = steering.takeOwedNotes(chat);
     const asked = recalled.task;
-    const instruction = owed ? { ...asked, instruction: `${asked.instruction}\n\n${owed}` } : asked;
+    const added = [this.metricsBrief(chat), owed].filter((part) => part !== "" && part !== null);
+    const instruction = added.length
+      ? { ...asked, instruction: [asked.instruction, ...added].join("\n\n") }
+      : asked;
     const readers = this.sideReaders(task, seat);
     return {
       speaker,
@@ -223,6 +305,17 @@ export class DeveloperTurn {
       traceToAll: traceToAll(trace, readers.all),
       control,
     };
+  }
+
+  private metricsBrief(chat: string): string {
+    const { analyses, metrics } = this.dependencies;
+    return analyses?.has(chat) ? (metrics?.brief() ?? "") : "";
+  }
+
+  private endorsingFor(task: AgentAssignment, seat: Seat | null): Endorsing | null {
+    const { analyses, metrics } = this.dependencies;
+    if (policyOf(seat).kit !== null || !analyses?.has(task.channel)) return null;
+    return metrics?.endorsing(task.cwd) ?? null;
   }
 
   private sideReaders(task: AgentAssignment, seat: Seat | null): SideReaders {
@@ -269,7 +362,11 @@ export class DeveloperTurn {
     const chat = task.channel;
     const { answers } = listening.readers;
     const mode = modeFor(settings.approval(), seat, this.isTrusted());
-    const ask = approvals.gate(chat, mode);
+    const endorsing = this.endorsingFor(task, seat);
+    const questions = new Map<string, ToolQuestion>(
+      endorsing ? [[endorsing.tool.name, endorsing.question]] : [],
+    );
+    const ask = approvals.gate(chat, mode, questions);
     const checks = this.checks.prepare({
       task,
       ask,
@@ -293,6 +390,7 @@ export class DeveloperTurn {
       ask,
       data,
       checks,
+      endorsing,
     });
     if (run.kit !== null) await data?.ready();
     try {
@@ -334,10 +432,14 @@ export class DeveloperTurn {
         ? (name: string, about: string): void => memory.harness.skillSaved(name, about, chat)
         : null,
       note: task.cwd === cwd ? "" : inCopy(task.cwd, cwd),
-      analysis: isAnalysis,
+      agent: this.agentOf(chat),
       subagents: CREW.map((member) => this.withRoleModel(member)),
       cacheTtl: settings.cacheTtl(),
-      functions: [...recalled.functions, ...this.toolsFor(task, seat)],
+      functions: [
+        ...recalled.functions,
+        ...this.toolsFor(task, seat),
+        ...(wiring.endorsing ? [wiring.endorsing.tool] : []),
+      ],
       hooks: {
         steers: (waiting?: AbortSignal): Promise<Steer> => heard.next(waiting),
         onDelivered: (id: string | typeof INSTRUCTION_READ): void => heard.delivered(id),
@@ -350,6 +452,12 @@ export class DeveloperTurn {
       },
       web: this.webWatch(task, seat),
     });
+  }
+
+  private agentOf(chat: string): SingleAgent {
+    const { analyses, picks } = this.dependencies;
+    if (analyses?.has(chat)) return "analyst";
+    return picks?.agentOf(chat) ?? "software-engineer";
   }
 
   private toolsFor(task: AgentAssignment, seat: Seat | null): HarnessTool[] {

@@ -1,5 +1,6 @@
 import { type ReactNode, useMemo } from "react";
-import type { Approval, ChatListing, CopyTo, CopyView, Mode } from "../../../src/core/wire.ts";
+import type { Approval, ChatListing, CopyTo, CopyView } from "../../../src/core/wire.ts";
+import { agentOfChat, singleName, type TaskPick } from "../agent_pick.ts";
 import { post } from "../api";
 import { chatName, forkable, sourceLabel } from "../chat_list";
 import { linesOf } from "../feed";
@@ -7,12 +8,14 @@ import { contextOf, lastQueued, repoName } from "../dock";
 import { headFeature, slipId } from "../slips";
 import type { Draft } from "../composer";
 import type { ModelPick, Opens, TaskLocation } from "../types";
+import { useChallenge } from "../useChallenge";
 import type { ChatPaneView } from "../useChatView";
 import type { Feed } from "../useFeed";
 import type { Nav } from "../useNav";
 import type { PanesApi } from "../usePanes";
 import type { MessageActions } from "../useSending";
 import type { SlipDock } from "../useSlipDock";
+import { ChallengeContext } from "./Challenge";
 import ChatHead from "./ChatHead";
 import Composer from "./Composer";
 import Way from "./FeatureSteps";
@@ -71,10 +74,10 @@ type ChatPaneProps = {
   };
   start: {
     name: string;
-    mode: Mode;
+    task: TaskPick;
     place: TaskLocation;
     onPlace: ((place: TaskLocation) => void) | null;
-    onMode: ((mode: Mode) => void) | null;
+    onTask: ((task: TaskPick) => void) | null;
     teamOn: boolean;
     onTurnOn: (() => void) | null;
     signedOut: boolean;
@@ -86,7 +89,7 @@ type ChatPaneProps = {
 };
 
 type WorkSummaryFacts = {
-  feature: { branch: string | null } | null;
+  feature: { branch: string | null; squad?: "software" | "research" } | null;
   copy: CopyView | null;
   isStarting: boolean;
   chat: ChatListing | undefined;
@@ -94,18 +97,13 @@ type WorkSummaryFacts = {
 };
 
 function workSummary({ feature, copy, isStarting, chat, repo }: WorkSummaryFacts): string {
-  if (feature)
-    return feature.branch ? `The whole team, on its own copy: ${feature.branch}` : "The whole team";
-  if (copy) return `One agent, on its own copy: ${copy.branch}`;
+  const squad = feature?.squad === "research" ? "Squad · Research" : "Squad · Software";
+  if (feature) return feature.branch ? `${squad}, on its own copy: ${feature.branch}` : squad;
+  const who = singleName(agentOfChat(chat));
+  if (copy) return `${who}, on its own copy: ${copy.branch}`;
   if (isStarting) return "Nothing asked yet";
   const source = sourceLabel(chat?.source ?? null);
-  return [
-    chat?.analysis ? "Data analysis" : "One agent",
-    repo && `in ${repo}`,
-    source && `from ${source}`,
-  ]
-    .filter(Boolean)
-    .join(", ");
+  return [who, repo && `in ${repo}`, source && `from ${source}`].filter(Boolean).join(", ");
 }
 
 export default function ChatPane(props: ChatPaneProps): ReactNode {
@@ -124,12 +122,12 @@ export default function ChatPane(props: ChatPaneProps): ReactNode {
   const featureIds = useMemo(() => features.map((feature) => feature.id), [features]);
   const chat = feed.chats.find((entry) => entry.id === selected);
   const usage = useUsage(props.machine && (view.turnRuns || !!view.feature));
-  const isStarting = view.fresh || (view.toStart && start.onMode !== null);
+  const isStarting = view.fresh || (view.toStart && start.onTask !== null);
   const queue = sending.queue.stateOf(selected);
   return (
     <div className={view.fresh ? "chat fresh" : "chat"}>
       {view.fresh ? (
-        <TeamGreeting name={start.name} mode={start.onMode ? start.mode : "one"} />
+        <TeamGreeting name={start.name} task={start.task} onTask={start.onTask} />
       ) : (
         <ChatStream {...props} chat={chat} isStarting={isStarting} />
       )}
@@ -157,7 +155,7 @@ export default function ChatPane(props: ChatPaneProps): ReactNode {
         refill={sending.refill}
         queued={lastQueued(queue) !== null}
         slip={dock.composerSlip}
-        start={isStarting ? { mode: start.mode, onMode: start.onMode } : null}
+        start={isStarting ? { task: start.task, onTask: start.onTask } : null}
         onSend={(draft: Draft): void => void sending.onSend(draft)}
         onFollowUp={sending.onFollowUp}
         onDequeue={sending.onDequeue}
@@ -168,7 +166,7 @@ export default function ChatPane(props: ChatPaneProps): ReactNode {
         setup={composer.setup}
       />
       {isStarting ? (
-        start.onMode && <StartOptions start={start} />
+        start.onTask && <StartOptions start={start} />
       ) : (
         <StatusLine
           context={contextOf(linesOf(feed.channels, selected))}
@@ -203,6 +201,14 @@ function ChatStream(props: ChatStreamProps): ReactNode {
   const steering = sending.queue.stateOf(selected).steer;
   const waitingSteers = useMemo(() => new Set(steering.map((steer) => steer.id)), [steering]);
   const slipIds = useMemo(() => new Set(feed.slips.map(slipId)), [feed.slips]);
+  const challenge = useChallenge({
+    chat: selected,
+    items: view.items,
+    isAnalysis: chat?.analysis === true,
+    isRunning: view.turnRuns,
+    pick: props.composer.pick,
+    notify: feed.notify,
+  });
   return (
     <>
       <ChatHead
@@ -216,31 +222,34 @@ function ChatStream(props: ChatStreamProps): ReactNode {
         onCopy={(destination: CopyTo | "discard"): void => void onCopy(destination)}
       />
       {view.feature && <Way feature={view.feature} />}
-      <Log
-        key={selected}
-        chat={selected}
-        subscribe={feed.subscribe}
-        items={view.items}
-        steps={view.steps}
-        tasks={view.tasks}
-        results={view.results}
-        gateTexts={view.gateTexts}
-        jump={nav.jump}
-        onJumped={nav.clearJump}
-        running={view.turnRuns}
-        marks={feed.marks}
-        pendingSteerIds={waitingSteers}
-        openSlipIds={slipIds}
-        isPaneVisible={panes.visible.has("chat")}
-        forking={
-          forkable(selected)
-            ? {
-                fork: (row: number): void => void sending.forkFrom(row, null),
-                resend: (row: number, text: string): void => void sending.forkFrom(row, text),
-              }
-            : null
-        }
-      />
+      <ChallengeContext value={challenge}>
+        <Log
+          key={selected}
+          chat={selected}
+          developer={agentOfChat(chat)}
+          subscribe={feed.subscribe}
+          items={view.items}
+          steps={view.steps}
+          tasks={view.tasks}
+          results={view.results}
+          gateTexts={view.gateTexts}
+          jump={nav.jump}
+          onJumped={nav.clearJump}
+          running={view.turnRuns}
+          marks={feed.marks}
+          pendingSteerIds={waitingSteers}
+          openSlipIds={slipIds}
+          isPaneVisible={panes.visible.has("chat")}
+          forking={
+            forkable(selected)
+              ? {
+                  fork: (row: number): void => void sending.forkFrom(row, null),
+                  resend: (row: number, text: string): void => void sending.forkFrom(row, text),
+                }
+              : null
+          }
+        />
+      </ChallengeContext>
     </>
   );
 }
@@ -269,7 +278,7 @@ function WorkDock({ panes, view, nav, sending, onAgents }: WorkDockProps): React
 function StartOptions({ start }: { start: ChatPaneProps["start"] }): ReactNode {
   return (
     <ModeExplanation
-      mode={start.mode}
+      task={start.task}
       place={start.place}
       onPlace={start.onPlace}
       teamOn={start.teamOn}

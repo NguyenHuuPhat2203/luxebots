@@ -1,20 +1,15 @@
 import { type ChangeEvent, type ReactNode, useRef } from "react";
 import { ATTACH_LIMITS, ATTACH_TYPES, attachable } from "../composer.ts";
+import type { TaskPick } from "../agent_pick.ts";
 import type { ModelPick } from "../types.ts";
 import Icon from "./Icon.tsx";
 import ModelPill from "./ModelPill.tsx";
-import type { Mode } from "../../../src/core/wire.ts";
-
-const MODES: readonly { mode: Mode; label: string }[] = [
-  { mode: "one", label: "One agent" },
-  { mode: "analysis", label: "Analysis" },
-  { mode: "team", label: "Whole team" },
-];
+import WhoPicker from "./WhoPicker.tsx";
 
 type ComposerBarProps = {
   pick: ModelPick;
   onPick: (pick: ModelPick) => void;
-  start: { mode: Mode; onMode: ((mode: Mode) => void) | null } | null;
+  start: { task: TaskPick; onTask: ((task: TaskPick) => void) | null } | null;
   stop: boolean;
   denying: boolean;
   canSend: boolean;
@@ -40,7 +35,6 @@ export default function ComposerBar({
   onStop,
 }: ComposerBarProps): ReactNode {
   const fileInput = useRef<HTMLInputElement>(null);
-  const { mode, onMode = null } = start ?? {};
   return (
     <div className="bar">
       <input
@@ -64,21 +58,7 @@ export default function ComposerBar({
         <Icon name="paperclip" />
       </button>
       <ModelPill pick={pick} onPick={onPick} />
-      {onMode && (
-        <fieldset className="segmented" aria-label="Who works on it">
-          {MODES.map((option) => (
-            <label key={option.mode}>
-              <input
-                type="radio"
-                name="mode"
-                checked={mode === option.mode}
-                onChange={(): void => onMode(option.mode)}
-              />
-              {option.label}
-            </label>
-          ))}
-        </fieldset>
-      )}
+      {start?.onTask && <WhoPicker task={start.task} onTask={start.onTask} />}
       <button
         type="button"
         className={stop ? "round stop" : "round"}

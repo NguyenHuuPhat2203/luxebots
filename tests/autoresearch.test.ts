@@ -13,7 +13,6 @@ import {
   DEFAULT_BUDGET_USD,
   DEFAULT_MAX,
   parseGoal,
-  readMetric,
   type Started,
 } from "../src/chat/autoresearch.ts";
 import { FakeChatHumans } from "../src/chat/humans.ts";
@@ -24,6 +23,7 @@ import { autoresearchCommands } from "../src/server/commands/autoresearch.ts";
 import type { CommandCall } from "../src/server/commands/part.ts";
 import { abortError, Slots } from "../src/std/aio.ts";
 import { Background } from "../src/std/background.ts";
+import { readMetric } from "../src/std/metric_line.ts";
 import { approveWithoutAsking, temporaryFolder } from "./support/helpers.ts";
 
 const git = (cwd: string, ...args: string[]): string =>

@@ -7,6 +7,7 @@ import {
   agentFor,
   type FlowOutput,
   type RunHooks,
+  SQUAD_SEATS,
   sessionName,
 } from "../agents/agents.ts";
 import type { Roster } from "../agents/roster.ts";
@@ -29,7 +30,7 @@ import { type CheckResult, checksFileIn, signals } from "../core/flow.ts";
 import { projectDir } from "../core/home.ts";
 import type { NotesJournal } from "../core/notes_journal.ts";
 import type { Settings } from "../core/settings.ts";
-import type { RateLimit } from "../core/wire.ts";
+import type { RateLimit, SquadKind } from "../core/wire.ts";
 import { Caller, type Memory } from "../memory/index.ts";
 import { memoryTools } from "../memory/tools.ts";
 import { Browser, BrowserError, NOTE } from "../repo/browser.ts";
@@ -78,6 +79,7 @@ const BUDGET_LOOK_PERIOD_MS = 60_000;
 const MS_PER_SECOND = 1000;
 const SECONDS_PER_MINUTE = 60;
 const SHELL_TOOLS: readonly string[] = ["Bash", "PowerShell"];
+const QA_OPENS_THE_APP: Record<SquadKind, boolean> = { software: true, research: false };
 
 export function cutOff(action: RunAgent): RunAgent {
   return restartedRun(action, CUT_OFF_NOTE);
@@ -187,6 +189,13 @@ function outsideWorktreeRefusal(root: string, file: string): string | null {
   return relativePath === null || relativePath === ".git" || relativePath.startsWith(".git/")
     ? `${file} is outside this feature's worktree: writes must stay inside the worktree.`
     : null;
+}
+
+function outsideFenceRefusal(cwd: string, fence: RegExp, file: string): string | null {
+  const relativePath = relativeTo(resolveReal(cwd), resolveReal(path.resolve(cwd, file)));
+  return relativePath !== null && fence.test(relativePath)
+    ? null
+    : `${file} is not in a review folder: write only into research/<topic>/review/.`;
 }
 
 function toolsApart(before: readonly string[], after: readonly string[]): string[] {
@@ -495,7 +504,10 @@ export class AgentRunner {
   private buildAgent(build: AgentBuild): Agent<FlowOutput> {
     const { role, featureId, taskId, isOwnWorktree } = build;
     const { roster, links, editorKit, memory, brain, sessions, settings } = this.dependencies;
-    const { name, prompt } = roster.persona(role);
+    const { squad } = this.dependencies.feature(featureId);
+    const seating = SQUAD_SEATS[squad][role];
+    const { name, prompt } = roster.persona(role, squad);
+    const hasShell = seating?.extraTools?.some((tool) => SHELL_TOOLS.includes(tool)) ?? false;
     const chat = isOwnWorktree ? null : links.editorOf(featureId);
     const kit = chat ? editorKit(chat) : null;
     const caller = new Caller(role, {
@@ -514,8 +526,10 @@ export class AgentRunner {
       kit,
       confined: isOwnWorktree || undefined,
       isolated: isOwnWorktree || undefined,
-      denied: isOwnWorktree ? [...SHELL_TOOLS] : undefined,
-      subagents: role === Role.TECH_LEAD ? roster.consultants() : undefined,
+      denied: isOwnWorktree && !hasShell ? [...SHELL_TOOLS] : undefined,
+      subagents: seating?.subagents ?? (role === Role.TECH_LEAD ? roster.consultants() : undefined),
+      rules: seating?.rules,
+      extraTools: seating?.extraTools,
       cacheTtl: settings.cacheTtl(),
       functions: [...remembering, ...build.functions],
       hooks: { beforeWrite: build.beforeWrite },
@@ -534,7 +548,9 @@ export class AgentRunner {
     const { task, isOwnWorktree } = brief;
     const { now, shots, canvas } = this.dependencies;
     const start = now() / MS_PER_SECOND;
-    const stage = role === Role.QUALITY_ASSURANCE ? this.declaredApp(task.cwd) : null;
+    const { squad } = this.dependencies.feature(featureId);
+    const opensTheApp = role === Role.QUALITY_ASSURANCE && QA_OPENS_THE_APP[squad];
+    const stage = opensTheApp ? this.declaredApp(task.cwd) : null;
     if (stage !== null && shots !== null) {
       const qaRun = { featureId, role, taskId, stage, shots, isOwnWorktree };
       const ran = await this.inApp(qaRun, task, trace, signal);
@@ -556,9 +572,12 @@ export class AgentRunner {
     const { task, kept, isOwnWorktree } = brief;
     const root = isOwnWorktree ? resolveReal(task.cwd) : null;
     const held = kept && holder ? { kept, holder } : null;
-    if (held === null && root === null) return null;
+    const { squad } = this.dependencies.feature(job.featureId);
+    const fence = SQUAD_SEATS[squad][job.action.role]?.writesOnly;
+    if (held === null && root === null && fence === undefined) return null;
     return (file: string): string | null => {
-      const outside = root === null ? null : outsideWorktreeRefusal(root, file);
+      const fenced = fence === undefined ? null : outsideFenceRefusal(task.cwd, fence, file);
+      const outside = (root === null ? null : outsideWorktreeRefusal(root, file)) ?? fenced;
       if (outside !== null || held === null) return outside;
       const refused = this.dependencies.conductor.claimWrite(held.holder, file, task.cwd);
       if (refused === null) held.kept.keepContent(file);
@@ -649,6 +668,7 @@ export class AgentRunner {
     }
     if (
       role === Role.BUSINESS_ANALYST &&
+      QA_OPENS_THE_APP[feature(featureId).squad] &&
       feature(featureId).steps.has("qa") &&
       this.declaredApp(cwd) !== null
     ) {
