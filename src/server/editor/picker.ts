@@ -1,6 +1,6 @@
 import type { SlipKind, SlipMessage, SpecData } from "../../core/wire.ts";
 import { isRecord } from "../../std/values.ts";
-import { labelOf, type Verb, verbs } from "../lines.ts";
+import { gateOfSlip, labelOf, type Verb, verbs } from "../lines.ts";
 
 export const ASK_TOOL = "vscode_askQuestions";
 
@@ -43,11 +43,11 @@ function ofTask(ask: SlipMessage): string {
 const PICKER_WORDING: Record<SlipKind, SlipWording> = {
   gate: {
     header: (ask: SlipMessage): string =>
-      `${ask.channel} · ${ask.gate}${ask.taskId ? `:${ask.taskId}` : ""}`,
+      `${ask.channel} · ${gateOfSlip(ask)}${ask.taskId ? `:${ask.taskId}` : ""}`,
     question: (ask: SlipMessage): string =>
-      `Approve the ${ask.gate}${ofTask(ask)} of feature ${ask.channel}?`,
+      `Approve the ${gateOfSlip(ask)}${ofTask(ask)} of feature ${ask.channel}?`,
     rejectQuestion: (ask: SlipMessage): string =>
-      `Reject the ${ask.gate}${ofTask(ask)} of feature ${ask.channel}: what should change?`,
+      `Reject the ${gateOfSlip(ask)}${ofTask(ask)} of feature ${ask.channel}: what should change?`,
   },
   change: {
     header: (ask: SlipMessage): string => ask.key,

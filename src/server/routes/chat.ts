@@ -11,6 +11,7 @@ import type {
   PdfSpot,
   QueuedMessage,
   SingleAgent,
+  SquadKind,
   StatusBody,
   StopBody,
 } from "../../core/wire.ts";
@@ -67,6 +68,7 @@ interface LobbyMessage {
   readonly mode: MessageMode | undefined;
   readonly agent: SingleAgent | undefined;
   readonly place: MessagePlace | undefined;
+  readonly squad: SquadKind;
   readonly about: PdfSpot | undefined;
   readonly model: string | null;
   readonly effort: ReturnType<typeof asEffort> | typeof AUTO;
@@ -196,6 +198,10 @@ function isOptionalPlace(value: unknown): value is MessagePlace | undefined {
   return value === undefined || value === "copy" || value === "folder";
 }
 
+function isOptionalSquad(value: unknown): value is SquadKind | undefined {
+  return value === undefined || value === "software" || value === "research";
+}
+
 function badMessage(error: string): Refusal {
   return { error, status: 400 };
 }
@@ -213,6 +219,8 @@ function parseLobbyMessage(apps: ChatDependencies["apps"], body: Json): LobbyMes
     return badMessage(`agent must be one of ${Object.keys(SINGLE_AGENT_TRAITS).join(", ")}`);
   if (agent !== undefined && mode !== "one") return badMessage('agent goes with mode "one"');
   if (!isOptionalPlace(place)) return badMessage('place must be "copy" or "folder"');
+  const { squad } = body;
+  if (!isOptionalSquad(squad)) return badMessage('squad must be "software" or "research"');
   const about = parsePdfSpot(body.about);
   if (body.about !== undefined && about === undefined)
     return badMessage("about must be a part of a PDF");
@@ -228,6 +236,7 @@ function parseLobbyMessage(apps: ChatDependencies["apps"], body: Json): LobbyMes
     mode,
     agent,
     place,
+    squad: squad ?? "software",
     about,
     model: modelIn(body.model),
     effort: body.effort === AUTO ? AUTO : asEffort(body.effort),
@@ -299,7 +308,7 @@ function queueFollowUp(
 function steerTurn(
   { nothing }: ChatDependencies,
   project: Project,
-  { chat, clientId, text, images, model, effort, mode, agent, about }: LobbyMessage,
+  { chat, clientId, text, images, model, effort, mode, agent, squad, about }: LobbyMessage,
 ): void {
   const identity = clientId === "" ? {} : { id: clientId };
   steer(project, chat, text, {
@@ -310,6 +319,7 @@ function steerTurn(
     images,
     mode,
     agent,
+    squad,
     about,
     ...identity,
   });

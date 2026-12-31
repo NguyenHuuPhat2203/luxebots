@@ -28,6 +28,15 @@ export interface FeatureSummary {
   sessions: Record<string, string>;
   branch: string | null;
   mergeRequest: MergeRequest | null;
+  squad?: SquadKind;
+  objections?: number;
+}
+
+export interface MethodReviewData {
+  squad: "research";
+  claim: string;
+  checked: string;
+  objections: { blocks: boolean; text: string }[];
 }
 
 export type Approval = "yolo" | "exec" | "always-ask";

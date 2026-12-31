@@ -18,6 +18,7 @@ import type { GitConfig } from "../core/git_config.ts";
 import { projectDir } from "../core/home.ts";
 import type { NotesJournal } from "../core/notes_journal.ts";
 import type { Settings } from "../core/settings.ts";
+import type { SquadKind } from "../core/wire.ts";
 import type { Memory } from "../memory/index.ts";
 import * as checks from "../repo/checks.ts";
 import type { Trust } from "../repo/trust.ts";
@@ -105,6 +106,7 @@ interface StartOptions {
   editor?: boolean;
   flow?: string;
   issue?: IssueRef;
+  squad?: SquadKind;
 }
 
 interface DecideOptions {
@@ -140,6 +142,9 @@ interface RunStop {
 export interface GateAnswer extends WaitingGate {
   readonly approved: boolean;
 }
+
+const RESEARCH_NOT_HERE = "a research squad runs commands on this machine: not on a company server";
+const RESEARCH_UNTRUSTED = "a research squad runs commands in this folder: /trust on first";
 
 export const FLOWS_OFF = "the feature flow is off: turn it on with /settings flows on";
 
@@ -591,14 +596,29 @@ export class Orchestrator {
     return { flow, broken };
   }
 
+  private requireCommandsAllowed(): void {
+    if (this.companyServer) throw new InvalidValueError(RESEARCH_NOT_HERE);
+    if (this.dependencies.trust?.isTrusted === false) {
+      throw new InvalidValueError(RESEARCH_UNTRUSTED);
+    }
+  }
+
+  private flowFor(squad: SquadKind, name: string): ReturnType<Orchestrator["pickFlow"]> {
+    if (squad === "software") return this.pickFlow(name);
+    this.requireCommandsAllowed();
+    return { broken: "" };
+  }
+
   async startFeature(request: string, options: StartOptions = {}): Promise<string> {
     this.requireFlowsOn();
     const { model = null, effort = null, bypass = false, chat = "", editor = false } = options;
-    const { flow, broken } = this.pickFlow(options.flow ?? "");
+    const { squad = "software" } = options;
+    const { flow, broken } = this.flowFor(squad, options.flow ?? "");
     const featureId = randomBytes(FEATURE_ID_BYTES).toString("hex");
     this.dependencies.links.touch(chat, featureId, { editor });
     const payload: Payloads["requested"] = { request, bypass, model, effort, ...this.budget() };
     if (flow) payload.flow = flow;
+    if (squad !== "software") payload.squad = squad;
     const git = await this.shipping.snapshot(request, featureId);
     if (git) payload.git = git;
     if (options.issue) payload.issue = options.issue;

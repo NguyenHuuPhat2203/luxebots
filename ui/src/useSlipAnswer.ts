@@ -6,7 +6,7 @@ export type SlipOutcome = "pending" | "approved" | "rejected";
 export type SpecQuestion = NonNullable<SpecData["questions"]>[number];
 export type SlipDecision = {
   isApproved: boolean;
-  way?: Pick<Choice, "scope" | "to">;
+  way?: Pick<Choice, "scope" | "to" | "output">;
   output?: object;
 };
 export type EditedOutput =
@@ -99,7 +99,7 @@ export function useSlipAnswer(onAnswer: (answer: Answer) => Promise<string | nul
     const error = await onAnswer({
       approved: isApproved,
       reason: isApproved ? "" : reason.trim(),
-      output: isApproved ? output : undefined,
+      output: isApproved ? output : way.output,
       scope: way.scope,
       to: way.to,
     });

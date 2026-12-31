@@ -2,10 +2,18 @@ import { cpSync, existsSync, readdirSync, readFileSync, statSync } from "node:fs
 import path from "node:path";
 import { asRole, newSubagent, Role, type Subagent } from "../core/domain.ts";
 import { homeDir } from "../core/home.ts";
+import type { SquadKind } from "../core/wire.ts";
 import { InvalidValueError } from "../std/errors.ts";
 import { writeJson } from "../std/files.ts";
 import { compareCodePoints, comparePaths } from "../std/text.ts";
-import { CONSULTANTS, loadPersona, PERSONAS, promptFor, READ_TOOLS } from "./agents.ts";
+import {
+  CONSULTANTS,
+  loadPersona,
+  PERSONAS,
+  promptFor,
+  READ_TOOLS,
+  SQUAD_SEATS,
+} from "./agents.ts";
 
 export const IT_DEPARTMENT = "it-department";
 
@@ -167,11 +175,11 @@ export class Roster {
     return { agents, skipped };
   }
 
-  persona(role: Role): Persona {
+  persona(role: Role, squad: SquadKind = "software"): Persona {
     const custom = this.load().find((agent) => agent.role === role);
-    return custom
-      ? { name: custom.name, prompt: custom.prompt }
-      : { name: role, prompt: promptFor(role) };
+    if (custom) return { name: custom.name, prompt: custom.prompt };
+    const folders = SQUAD_SEATS[squad][role]?.personas ?? [role];
+    return { name: role, prompt: folders.map(promptFor).join("\n\n") };
   }
 
   consultants(): Subagent[] {
