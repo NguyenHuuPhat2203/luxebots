@@ -44,6 +44,8 @@ In a VS Code chat each agent of the feature is left with only `` `[/] role fid` 
 - Without that tool (Ask mode, another version) the slip ends with the hint `/approve <fid>` · `/reject <fid> …`.
 - The chat's `change` and `tool` slips also appear as a picker (the choices by `kind`, the answer by `key` through the funnel): see "Slips in VS Code's picker" in [vscode.md](vscode.md) and "Slips by `kind`" in [chat-apps.md](chat-apps.md).
 
+A research squad's gates are called question, experiment, method review and report (`gateName` of `core/flow.ts`). Its method review has three answers on the page (Send back to fix, Accept as it is, Reject the work) and the two usual ones elsewhere (approve sends back to fix, reject with a reason has the reviewer look again); see "The research squad" in [orchestrator.md](orchestrator.md). A tool slip that proposes a metric ("Keep this definition?") has Keep, Change it and No on the page, approve and deny elsewhere; see "Endorsed metrics" in [agents.md](agents.md).
+
 ## Gate popup
 
 A waiting slip (a feature's gate, the change gate included, and a chat's `change` or `tool`) is a card under the transcript of the chat it belongs to; a gate of a feature no chat owns is in every chat (App takes the list from `GET /api/slips`, then follows the `ask` and `decision` messages of the SSE stream; it no longer loads each feature's log).
