@@ -60,14 +60,14 @@
 .job { font: var(--t-mono)/1.45 var(--mono); color: var(--muted); }
 .job-line { white-space: pre-wrap; overflow-wrap: anywhere; }
 .job-label { color: var(--dim); }
-.job-bar .filled { color: var(--muted); }
-.job-bar .off { color: var(--muted); }
+.job-bar { display: inline-block; width: 120px; height: 8px; overflow: hidden; border-radius: 4px; background: var(--raised-2); }
+.job-bar span { display: block; height: 100%; background: var(--success); }
 .job-stage { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
 
 .thought { margin: var(--s-2) 0; color: var(--muted); font: var(--t-label)/1.5 var(--sans); }
 .thought-text { padding-left: var(--s-3); border-left: 1px solid var(--border2); color: var(--muted); font-style: italic; white-space: pre-wrap; overflow-wrap: anywhere; }
 .thought.live .thought-text { color: var(--dim); }
-.thought button.thought-head, .thought button.thought-head:hover:not(:disabled), .thought button.thought-head:active:not(:disabled) { display: inline-flex; gap: 4px; height: auto; padding: 0; border: 0; border-radius: 0; background: transparent; transform: none; font: inherit; color: var(--muted); cursor: pointer; }
+.thought button.thought-head, .thought button.thought-head:hover:not(:disabled), .thought button.thought-head:active:not(:disabled) { display: inline-flex; align-items: center; gap: 4px; height: auto; padding: 0; border: 0; border-radius: 0; background: transparent; transform: none; font: inherit; color: var(--muted); cursor: pointer; }
 .thought button.thought-head:hover:not(:disabled) { color: var(--fg); }
 span.thought-head { color: var(--dim); }
 .thought-arrow { display: inline-block; transition: transform var(--m-out) var(--m-ease); }

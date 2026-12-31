@@ -1,8 +1,11 @@
 import type { ReactNode } from "react";
 import type { PdfJumps } from "../usePdfJumps.ts";
-import Icon from "./Icon.tsx";
+import Icon, { type IconName } from "./Icon.tsx";
 
-const TAKE_NAMES: Record<PdfTake, string> = { word: "Word", paragraph: "Paragraph" };
+const TAKE_LOOKS: Record<PdfTake, { label: string; icon: IconName }> = {
+  word: { label: "Word", icon: "whole-word" },
+  paragraph: { label: "Paragraph", icon: "pilcrow" },
+};
 const TAKES: readonly PdfTake[] = ["word", "paragraph"];
 
 export type PdfTake = "word" | "paragraph";
@@ -28,7 +31,8 @@ export default function PdfFoot({ jumps, take, setTake }: PdfFootProps): ReactNo
         {TAKES.map((option) => (
           <label key={option}>
             <input type="radio" checked={take === option} onChange={(): void => setTake(option)} />
-            {TAKE_NAMES[option]}
+            <Icon name={TAKE_LOOKS[option].icon} />
+            {TAKE_LOOKS[option].label}
           </label>
         ))}
       </fieldset>

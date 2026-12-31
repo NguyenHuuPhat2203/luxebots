@@ -11,10 +11,10 @@ import "../styles/files.css";
 import "../styles/git.css";
 
 export type GitTab = "changes" | "history" | "branches";
-const GIT_TAB_LABELS: Record<GitTab, string> = {
-  changes: "Changes",
-  history: "History",
-  branches: "Branches",
+const GIT_TABS: Record<GitTab, { label: string; icon: IconName }> = {
+  changes: { label: "Changes", icon: "file-pen" },
+  history: { label: "History", icon: "clock" },
+  branches: { label: "Branches", icon: "git-branch" },
 };
 
 export type UncommittedChanges = { files: number; form: ReactNode };
@@ -94,16 +94,18 @@ function GitTabs({ tab, onTab, onGraph }: GitTabsProps): ReactNode {
   return (
     <div className="git-tabs">
       <fieldset className="segmented" aria-label="What to show">
-        {(Object.keys(GIT_TAB_LABELS) as GitTab[]).map(
+        {(Object.keys(GIT_TABS) as GitTab[]).map(
           (entry: GitTab): ReactNode => (
-            <label key={entry}>
+            <label key={entry} title={GIT_TABS[entry].label}>
               <input
                 type="radio"
                 name="git-tab"
                 checked={tab === entry}
                 onChange={(): void => onTab(entry)}
+                aria-label={GIT_TABS[entry].label}
               />
-              {GIT_TAB_LABELS[entry]}
+              <Icon name={GIT_TABS[entry].icon} />
+              <span>{GIT_TABS[entry].label}</span>
             </label>
           ),
         )}

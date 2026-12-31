@@ -70,7 +70,11 @@ export type IconName =
   | "undo-2"
   | "redo-2"
   | "code-xml"
-  | "cpu";
+  | "cpu"
+  | "table"
+  | "notebook"
+  | "whole-word"
+  | "pilcrow";
 
 export default function Icon({ name }: { name: IconName }): ReactNode {
   return (

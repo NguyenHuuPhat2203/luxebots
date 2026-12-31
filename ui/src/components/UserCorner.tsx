@@ -3,9 +3,11 @@ import type { RateLimit } from "../../../src/core/wire.ts";
 import { request } from "../api.ts";
 import { quotaLeft } from "../format.ts";
 import { AppSettings } from "./deferred_views.ts";
+import Avatar from "./Avatar.tsx";
 import Icon from "./Icon.tsx";
 
 const MAX_BADGE_COUNT: number = 9;
+const FACE_SIZE_PX: number = 34;
 
 const preloadSettings = (): void => void AppSettings.preload();
 
@@ -73,7 +75,7 @@ function Identity({ name, quota, isChannel }: IdentityProps): ReactNode {
   return (
     <>
       <span className="who" aria-hidden>
-        {[...(name || "You")][0].toUpperCase()}
+        <Avatar name={name || "You"} size={FACE_SIZE_PX} color="var(--accent)" />
       </span>
       <span className="user-corner-name">
         <b>{name || "You"}</b>

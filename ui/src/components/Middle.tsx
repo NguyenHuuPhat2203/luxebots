@@ -153,6 +153,7 @@ function TabStrip({ middle, dot }: { middle: Tabs; dot: MiddleProps["dot"] }): R
   return (
     <>
       <MiddleTab {...shared} id={CHAT} tab={null} name="Chat">
+        <Icon name="bot" />
         Chat
         {active !== CHAT && dot && (
           <span

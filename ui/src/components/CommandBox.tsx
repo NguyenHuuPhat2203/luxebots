@@ -1,5 +1,6 @@
 import {
   type ChangeEvent,
+  Fragment,
   type KeyboardEvent,
   type MouseEvent,
   type ReactNode,
@@ -91,7 +92,7 @@ type CommandBoxProps = {
 };
 
 type Picker = {
-  labels: string;
+  levels: string[];
   isNested: boolean;
   step: ChoiceStep;
   choices: Choice[];
@@ -133,7 +134,7 @@ function usePicker({ box, features, waiting, run, close }: CommandBoxProps): Pic
     close();
   };
   return {
-    labels: stack.map((level) => level.label).join(" › "),
+    levels: stack.map((level) => level.label),
     isNested: stack.length > 1,
     step,
     choices: step.options ?? [],
@@ -168,7 +169,7 @@ function onBoxKey(event: KeyboardEvent, picker: Picker): void {
 
 export default function CommandBox(props: CommandBoxProps): ReactNode {
   const picker = usePicker(props);
-  const { step, isNested, labels } = picker;
+  const { step, isNested, levels } = picker;
   const root = useRef<HTMLDivElement>(null);
   const list = useRef<HTMLUListElement>(null);
   useEffect(() => {
@@ -184,7 +185,19 @@ export default function CommandBox(props: CommandBoxProps): ReactNode {
       onKeyDown={(event: KeyboardEvent): void => onBoxKey(event, picker)}
     >
       <div className="head">
-        <b>{labels}</b>
+        <b>
+          {levels.map((level, depth) => (
+            <Fragment key={levels.slice(0, depth + 1).join("/")}>
+              {depth > 0 && (
+                <>
+                  {" "}
+                  <Icon name="chevron-right" />{" "}
+                </>
+              )}
+              {level}
+            </Fragment>
+          ))}
+        </b>
         <span>{step.title}</span>
       </div>
       <StepBody picker={picker} list={list} />
