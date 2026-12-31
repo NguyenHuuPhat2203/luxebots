@@ -1,4 +1,12 @@
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  realpathSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { beforeEach } from "node:test";
@@ -22,7 +30,7 @@ function removeIfStale(folder: string): void {
 }
 
 function useOwnTempFolder(): void {
-  const testTempRoot = path.join(tmpdir(), "lxt");
+  const testTempRoot = path.join(realpathSync.native(tmpdir()), "lxt");
   mkdirSync(testTempRoot, { recursive: true });
   for (const leftover of readdirSync(testTempRoot))
     removeIfStale(path.join(testTempRoot, leftover));
