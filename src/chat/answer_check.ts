@@ -5,11 +5,17 @@ import { type AgentAssignment, newAgentTask, type TraceEvent } from "../core/dom
 import { ANSWER_CHECK_MODEL } from "../core/settings.ts";
 import { isAbort } from "../std/aio.ts";
 import { errorText } from "../std/errors.ts";
-import { type ClipLimits, clip, ReaderBill, TraceTail, type TurnReader } from "./turn_reader.ts";
+import {
+  type ClipLimits,
+  clip,
+  printedEntry,
+  ReaderBill,
+  TraceTail,
+  type TurnReader,
+} from "./turn_reader.ts";
 
 const SHOWN_LINES = 1000;
 const SHOWN_BYTES = 48 * 1024;
-const CALL_LIMITS: ClipLimits = { lines: 3, bytes: 300 };
 const REQUEST_LIMITS: ClipLimits = { lines: 40, bytes: 3000 };
 const HAS_NUMBER = /\d/;
 
@@ -46,9 +52,8 @@ export class AnswerCheck implements TurnReader {
 
   see(event: TraceEvent): void {
     if (event.parent !== null) return;
-    if (event.kind === "tool_use") {
-      this.printed.push(`ran ${event.tool ?? "a tool"}: ${clip(event.text, "head", CALL_LIMITS)}`);
-    } else if (event.kind === "tool_result") this.printed.push(`it printed:\n${event.text}`);
+    const entry: string | null = printedEntry(event);
+    if (entry !== null) this.printed.push(entry);
   }
 
   billed(event: TraceEvent): TraceEvent {

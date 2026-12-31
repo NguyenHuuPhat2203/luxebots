@@ -15,7 +15,7 @@ import {
   newSubagent,
   Role,
 } from "../core/domain.ts";
-import type { SingleAgent, WatchSeverity } from "../core/wire.ts";
+import type { ObjectionWeight, SingleAgent, WatchSeverity } from "../core/wire.ts";
 import { readText } from "../std/files.ts";
 import { textOf } from "../std/text.ts";
 import {
@@ -29,7 +29,7 @@ import {
   WEB_TOOLS,
   WRITE_TOOLS,
 } from "./agents.ts";
-import { mismatch, recordOf, textAt, textOrEmptyAt } from "./model_output.ts";
+import { mismatch, recordListAt, recordOf, textAt, textOrEmptyAt } from "./model_output.ts";
 
 export const CREW: readonly Subagent[] = [
   newSubagent({
@@ -350,5 +350,47 @@ export class AnswerCheckAgent extends Agent<string> {
   parse(result: BrainResult): string {
     const wrong = (result.structured as { wrong?: unknown } | null)?.wrong;
     return typeof wrong === "string" ? wrong.trim() : "";
+  }
+}
+
+export interface ReviewVerdict {
+  readonly objections: readonly { readonly weight: ObjectionWeight; readonly text: string }[];
+  readonly checked: string;
+}
+
+const WEIGHTS: readonly ObjectionWeight[] = ["blocks", "weakens"];
+
+export class MethodReviewAgent extends Agent<ReviewVerdict> {
+  protected override readonly outputSchema = schema({
+    objections: {
+      type: "array",
+      items: schema({
+        weight: { type: "string", enum: [...WEIGHTS] },
+        text: { type: "string" },
+      }),
+    },
+    checked: { type: "string" },
+  });
+
+  constructor(brain: Brain, sessions: SessionStore, options: AgentOptions = {}) {
+    super(brain, sessions, null, {
+      ...options,
+      name: "method-review",
+      prompt: promptFor("method-review"),
+      maxCalls: SPEND_LIMITS.developer.maxCalls,
+      tools: [...WRITE_TOOLS, "Bash"],
+      subagents: [],
+      functions: [],
+    });
+  }
+
+  parse(result: BrainResult): ReviewVerdict {
+    const answer = recordOf(result.structured, "the review");
+    const objections = recordListAt(answer, "objections").map((objection) => {
+      const weight = WEIGHTS.find((known) => known === objection.weight);
+      if (weight === undefined) throw mismatch(`weight ${String(objection.weight)} is not known`);
+      return { weight, text: textAt(objection, "text").trim() };
+    });
+    return { objections, checked: textOrEmptyAt(answer, "checked").trim() };
   }
 }

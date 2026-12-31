@@ -39,6 +39,7 @@ interface SettingsData {
   readonly flows?: { readonly on: boolean };
   readonly approval?: { readonly mode: string };
   readonly watchdog?: { readonly model: string };
+  readonly challenge?: { readonly on: boolean };
   readonly cost?: { readonly usd: number };
   readonly daily?: { readonly usd: number };
   readonly parallel?: { readonly agents: number };
@@ -99,6 +100,10 @@ function approvalSection(contents: Json): SettingsData["approval"] {
   return { mode: mode === LEGACY_EXEC_MODE ? "exec" : mode };
 }
 
+function challengeSection(contents: Json): SettingsData["challenge"] {
+  return fieldOf(contents, "challenge", "on") === false ? { on: false } : undefined;
+}
+
 function parallelSection(contents: Json): SettingsData["parallel"] {
   const agents = positiveField(contents, "parallel", "agents");
   return agents !== null && Number.isInteger(agents) ? { agents } : undefined;
@@ -113,6 +118,7 @@ function parseSwitches(contents: Json): Omit<SettingsData, "roles"> {
     approval: approvalSection(contents),
     watchdog: model === null ? undefined : { model },
     parallel: parallelSection(contents),
+    challenge: challengeSection(contents),
   };
 }
 
@@ -132,6 +138,7 @@ function limitLines(data: SettingsData): string[] {
   if (data.watchdog) {
     lines.push(`watchdog: reviews the developer's turns on ${data.watchdog.model}`);
   }
+  if (data.challenge) lines.push("challenge: a written report is not challenged on its own");
   if (data.cost) lines.push(`cost: a feature halts over ${decimals(data.cost.usd, 2)} USD`);
   if (data.daily) {
     lines.push(`daily: all agents together may cost ${decimals(data.daily.usd, 2)} USD a day`);
@@ -211,6 +218,14 @@ export class Settings {
 
   setWatchdog(model: string | null): void {
     this.save({ watchdog: model === null ? undefined : { model } });
+  }
+
+  autoChallenge(): boolean {
+    return this.load().challenge?.on !== false;
+  }
+
+  setAutoChallenge(enabled: boolean): void {
+    this.save({ challenge: enabled ? undefined : { on: false } });
   }
 
   costLimit(): number | null {

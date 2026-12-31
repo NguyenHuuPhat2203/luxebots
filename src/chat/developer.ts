@@ -1,6 +1,11 @@
 import path from "node:path";
 import { sessionName } from "../agents/agents.ts";
-import { CREW, DeveloperAgent } from "../agents/lobby_agents.ts";
+import {
+  CREW,
+  DeveloperAgent,
+  MethodReviewAgent,
+  type ReviewVerdict,
+} from "../agents/lobby_agents.ts";
 import type { Brain } from "../brains/brain.ts";
 import type { SessionStore } from "../brains/sessions.ts";
 import {
@@ -115,6 +120,19 @@ const WEB_READ: string =
   " your OK, and a page opens on its own only at an address you typed or a search returned." +
   " /new starts clean.";
 
+const METHOD_REVIEWER: string = "method-review";
+
+const REVIEW_FOLDER: string = "review";
+
+const OUTSIDE_REVIEW: string =
+  "you write only into a review/ folder inside the project: put your script and what it makes" +
+  " into a review/ folder beside the work you review. The author's files stay as they are.";
+
+function isInReview(cwd: string, file: string): boolean {
+  const inside = relativeTo(resolveReal(cwd), resolveReal(path.resolve(cwd, file)));
+  return inside?.split(/[\\/]/).slice(0, -1).includes(REVIEW_FOLDER) ?? false;
+}
+
 const inCopy = (cwd: string, repo: string): string =>
   `You work in this task's own copy of the project, a git worktree at ${cwd}. The human's folder is ${repo}:` +
   " never write there, by a command either; a path they give inside it means the same file in your copy." +
@@ -199,6 +217,61 @@ export class DeveloperTurn {
       if (turns.failed(signal)) ended = "failed";
       await this.aftermath.settle({ chat, cwd: task.cwd, seat, ended, data });
     }
+  }
+
+  async review(task: AgentAssignment, signal: AbortSignal): Promise<ReviewVerdict | null> {
+    const { changes, conductor, turns, cwd } = this.dependencies;
+    const chat = task.channel;
+    changes?.turnBegan(chat, { isHeld: task.cwd !== cwd });
+    let ended: TurnEnding = "done";
+    const data = this.dataGuard.guard(chat);
+    try {
+      return await conductor.running(chatHolder(chat), task.cwd, () =>
+        this.askReviewer(task, data, signal),
+      );
+    } catch (error) {
+      if (isAbort(error)) {
+        ended = "stopped";
+        throw error;
+      }
+      ended = "failed";
+      await turns.failWith(signal, chat, `the challenge could not finish: ${errorText(error)}`);
+      return null;
+    } finally {
+      await this.aftermath.settle({ chat, cwd: task.cwd, seat: null, ended, data });
+    }
+  }
+
+  private async askReviewer(
+    task: AgentAssignment,
+    data: GuardedData | null,
+    signal: AbortSignal,
+  ): Promise<ReviewVerdict> {
+    const { brain, sessions, settings, approvals, slots, changes, fleet, onTrace } =
+      this.dependencies;
+    const chat = task.channel;
+    const { trace, control } = fleet.watch(
+      chat,
+      onTrace ? (event: TraceEvent): void => onTrace(chat, METHOD_REVIEWER, event) : undefined,
+    );
+    const mode = modeFor(settings.approval(), null, this.isTrusted());
+    const analysisFence = this.beforeWrite(task, true, null);
+    const agent = new MethodReviewAgent(brain, sessions, {
+      cacheTtl: settings.cacheTtl(),
+      hooks: {
+        onControl: control,
+        beforeWrite: (file: string): string | null =>
+          isInReview(task.cwd, file) ? analysisFence(file) : OUTSIDE_REVIEW,
+        watchShell: this.shellWatchFor(chat, data, null),
+        approval: mode,
+        canUseTool: approvals.gate(chat, mode),
+      },
+      web: this.webWatch(task, null),
+    });
+    await data?.ready();
+    const done = await slots.hold(() => agent.run(task, trace, signal));
+    changes?.cost(chat, done.costUsd);
+    return done.output;
   }
 
   private listen({ task, kit, seat, clientId }: DeveloperRun): Listening {
