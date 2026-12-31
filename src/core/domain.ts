@@ -1,7 +1,15 @@
 import { randomBytes } from "node:crypto";
 import { InvalidValueError } from "../std/errors.ts";
 import { isRecord } from "../std/values.ts";
-import type { Approval, MetricDefinition, Question, RateLimit, TraceKind } from "./wire.ts";
+import type {
+  Approval,
+  Effort as EffortName,
+  MetricDefinition,
+  Question,
+  RateLimit,
+  Role as RoleName,
+  TraceKind,
+} from "./wire.ts";
 
 export type { Approval };
 
@@ -27,7 +35,7 @@ export const Role = {
   TECH_LEAD: "tech-lead",
   ROUTER: "router",
 } as const;
-export type Role = (typeof Role)[keyof typeof Role];
+export type Role = RoleName;
 
 export function asRole(value: unknown): Role {
   return enumMember("Role", Role, value);
@@ -42,7 +50,7 @@ export function asAlias(value: unknown): Alias | undefined {
 }
 
 export const EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
-export type Effort = (typeof EFFORTS)[number];
+export type Effort = EffortName;
 export const DEFAULT_EFFORT: Effort = "medium";
 
 export const KEBAB_CASE_NAME: RegExp = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;

@@ -41,6 +41,18 @@ export interface MethodReviewData {
 
 export type Approval = "yolo" | "exec" | "always-ask";
 
+export type Role =
+  | "business-analyst"
+  | "ai-engineer"
+  | "software-engineer"
+  | "ui-engineer"
+  | "quality-assurance"
+  | "devops-engineer"
+  | "tech-lead"
+  | "router";
+
+export type Effort = "low" | "medium" | "high" | "xhigh" | "max";
+
 export type Mode = "one" | "analysis" | "team";
 
 export type SingleAgent =
