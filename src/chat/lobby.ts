@@ -1,4 +1,4 @@
-import type { RoutingDecision } from "../agents/lobby_agents.ts";
+import { type RoutingDecision, SINGLE_AGENT_TRAITS } from "../agents/lobby_agents.ts";
 import type { Roster } from "../agents/roster.ts";
 import type { Brain } from "../brains/brain.ts";
 import type { SessionStore } from "../brains/sessions.ts";
@@ -15,7 +15,7 @@ import {
 } from "../core/domain.ts";
 import { checksFileIn } from "../core/flow.ts";
 import type { Settings } from "../core/settings.ts";
-import type { Mode } from "../core/wire.ts";
+import type { Mode, SingleAgent } from "../core/wire.ts";
 import { INBOX_CHAT, type InboxDesk } from "../mail/inbox.ts";
 import { apartNote, type Conductor, chatHolder } from "../orchestrator/conductor.ts";
 import type { Orchestrator } from "../orchestrator/orchestrator.ts";
@@ -23,6 +23,7 @@ import type { Trust } from "../repo/trust.ts";
 import { isAbort, type TaskHandle } from "../std/aio.ts";
 import type { Background } from "../std/background.ts";
 import { errorText } from "../std/errors.ts";
+import type { AgentPicks } from "./agent_picks.ts";
 import type { Analyses } from "./analyses.ts";
 import { type Approvals, isToolKey } from "./approvals.ts";
 import type { Changes } from "./changes.ts";
@@ -62,6 +63,7 @@ export interface SayOptions {
   seat?: Seat;
   id?: string;
   mode?: Mode;
+  agent?: SingleAgent;
 }
 
 export interface ChatSlipAnswer {
@@ -106,6 +108,7 @@ export interface LobbyOptions {
     | null;
   canvas?: DeveloperTurnDependencies["canvas"];
   analyses?: Pick<Analyses, "has" | "add"> | null;
+  picks?: Pick<AgentPicks, "agentOf" | "keep"> | null;
   originals?: DeveloperTurnDependencies["originals"];
   copies?: Pick<Copies, "enter" | "where"> | null;
   approvals: DeveloperTurnDependencies["approvals"] &
@@ -153,6 +156,7 @@ function developerDependencies(parts: LobbyParts, turns: Turns): DeveloperTurnDe
     changes: options.changes ?? null,
     canvas: options.canvas ?? null,
     analyses: options.analyses ?? null,
+    picks: options.picks ?? null,
     originals: options.originals ?? null,
     onTrace: options.onTrace ?? null,
     said: options.said ?? null,
@@ -251,9 +255,21 @@ export class Lobby {
       clientId: options.id ?? null,
       mode: options.mode ?? null,
     };
-    if (message.mode === "analysis") this.options.analyses?.add(chat);
+    this.keepAgent(chat, options);
     if (!options.followUp) this.options.approvals.denyForText(chat, text);
     return this.turns.start(chat, (signal) => this.turn(message, signal));
+  }
+
+  private keepAgent(chat: string, { mode, agent }: SayOptions): void {
+    if (mode === "analysis" || agent === "analyst") this.options.analyses?.add(chat);
+    else if (agent !== undefined && agent !== "software-engineer") {
+      this.options.picks?.keep(chat, agent);
+    }
+  }
+
+  private roleOf(chat: string): string {
+    const agent = this.options.picks?.agentOf(chat) ?? "software-engineer";
+    return String(SINGLE_AGENT_TRAITS[agent].specialty ?? Role.SOFTWARE_ENGINEER);
   }
 
   stop(chat: string): boolean {
@@ -301,7 +317,7 @@ export class Lobby {
         channel: chat,
         instruction: text,
         cwd: this.cwd,
-        ...runOfRole(this.options.settings, String(Role.SOFTWARE_ENGINEER), {
+        ...runOfRole(this.options.settings, this.roleOf(chat), {
           model: DEFAULT_MODEL,
           effort: DEFAULT_EFFORT,
         }),
@@ -380,10 +396,11 @@ export class Lobby {
     signal: AbortSignal,
   ): Promise<RoutedMessage> {
     const { text, chat, seat, editorContext } = message;
-    const { settings, analyses } = this.options;
+    const { settings, analyses, picks } = this.options;
     const flows = settings.flowsOn();
     const gates = this.gates.linesOf(chat, { flows });
-    const mode = analyses?.has(chat) ? "analysis" : message.mode;
+    const staysWithDeveloper = analyses?.has(chat) || picks?.agentOf(chat);
+    const mode = staysWithDeveloper ? "analysis" : message.mode;
     const route = await this.router.route(
       { text, chat, pick: message, mode, flows, ...gates, hasDesk },
       signal,
@@ -394,7 +411,7 @@ export class Lobby {
       instruction: editorContext !== "" ? `${text}\n\n${editorContext}` : text,
       cwd: this.cwd,
       images: message.images,
-      ...modelFor(seat, runOfRole(settings, String(Role.SOFTWARE_ENGINEER), picked)),
+      ...modelFor(seat, runOfRole(settings, this.roleOf(chat), picked)),
     });
     return { message, route, picked, gates, kit: policyOf(seat).kit ?? message.kit, task };
   }

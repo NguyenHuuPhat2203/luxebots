@@ -1,7 +1,7 @@
 import { type Dispatch, type SetStateAction, useCallback, useMemo } from "react";
 import type { ModelPick, TaskLocation } from "./types";
 import { useStoredText } from "./useStored";
-import type { Mode } from "../../src/core/wire.ts";
+import { type TaskPick, taskPickOf } from "./agent_pick.ts";
 
 export function legacyPick(key: "model" | "effort"): string {
   const stored = localStorage.getItem(key);
@@ -11,8 +11,8 @@ export function legacyPick(key: "model" | "effort"): string {
 export type ComposerPick = {
   pick: ModelPick;
   setPick: (next: ModelPick) => void;
-  mode: Mode;
-  setMode: Dispatch<SetStateAction<string>>;
+  task: TaskPick;
+  setTask: (next: TaskPick) => void;
   place: TaskLocation;
   setPlace: Dispatch<SetStateAction<string>>;
 };
@@ -24,7 +24,20 @@ export function useComposerPick(canCopy: boolean): ComposerPick {
   const [model, setModel] = useStoredText("model-pick", legacyModel);
   const [effort, setEffort] = useStoredText("effort-pick", legacyEffort);
   const [storedMode, setMode] = useStoredText("mode", "one");
-  const mode: Mode = storedMode === "team" || storedMode === "analysis" ? storedMode : "one";
+  const [storedAgent, setAgent] = useStoredText("agent", "");
+  const [storedSquad, setSquad] = useStoredText("squad", "software");
+  const task = useMemo<TaskPick>(
+    () => taskPickOf({ mode: storedMode, agent: storedAgent, squad: storedSquad }),
+    [storedMode, storedAgent, storedSquad],
+  );
+  const setTask = useCallback(
+    (next: TaskPick): void => {
+      setMode(next.isSquad ? "team" : "one");
+      setAgent(next.agent);
+      setSquad(next.squad);
+    },
+    [setMode, setAgent, setSquad],
+  );
   const [storedPlace, setPlace] = useStoredText("place", "copy");
   const place: TaskLocation = canCopy && storedPlace !== "folder" ? "copy" : "folder";
   const pick = useMemo<ModelPick>(() => ({ model, effort }), [model, effort]);
@@ -36,7 +49,7 @@ export function useComposerPick(canCopy: boolean): ComposerPick {
     [setModel, setEffort],
   );
   return useMemo(
-    () => ({ pick, setPick, mode, setMode, place, setPlace }),
-    [pick, setPick, mode, setMode, place, setPlace],
+    () => ({ pick, setPick, task, setTask, place, setPlace }),
+    [pick, setPick, task, setTask, place, setPlace],
   );
 }

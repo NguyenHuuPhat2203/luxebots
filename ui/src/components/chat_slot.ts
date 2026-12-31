@@ -21,8 +21,8 @@ function startProps({ workspace, conversation, settings }: AppModel): ChatProps[
   const canCopy = status?.canUseCopies ?? false;
   return {
     name: humanName(status?.user ?? "", status?.email ?? ""),
-    mode: conversation.mode,
-    onMode: personal ? conversation.setMode : null,
+    task: conversation.task,
+    onTask: personal ? conversation.setTask : null,
     place: conversation.place,
     onPlace: canCopy ? conversation.setPlace : null,
     teamOn: status?.isTeamEnabled ?? true,

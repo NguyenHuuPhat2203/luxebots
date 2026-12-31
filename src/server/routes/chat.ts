@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { ServerResponse } from "node:http";
+import { SINGLE_AGENT_TRAITS } from "../../agents/lobby_agents.ts";
 import { ForkRefused } from "../../chat/context.ts";
 import { type Attachment, AUTO, asEffort, asImageType, PDF } from "../../core/domain.ts";
 import { chatSource } from "../../core/uilog.ts";
@@ -9,6 +10,7 @@ import type {
   JobsBody,
   PdfSpot,
   QueuedMessage,
+  SingleAgent,
   StatusBody,
   StopBody,
 } from "../../core/wire.ts";
@@ -63,6 +65,7 @@ interface LobbyMessage {
   readonly kind: MessageKind;
   readonly images: Attachment[];
   readonly mode: MessageMode | undefined;
+  readonly agent: SingleAgent | undefined;
   readonly place: MessagePlace | undefined;
   readonly about: PdfSpot | undefined;
   readonly model: string | null;
@@ -183,6 +186,12 @@ function isOptionalMode(value: unknown): value is MessageMode | undefined {
   return value === undefined || value === "one" || value === "analysis" || value === "team";
 }
 
+function isOptionalAgent(value: unknown): value is SingleAgent | undefined {
+  return (
+    value === undefined || (typeof value === "string" && Object.hasOwn(SINGLE_AGENT_TRAITS, value))
+  );
+}
+
 function isOptionalPlace(value: unknown): value is MessagePlace | undefined {
   return value === undefined || value === "copy" || value === "folder";
 }
@@ -198,8 +207,11 @@ function parseLobbyMessage(apps: ChatDependencies["apps"], body: Json): LobbyMes
   if (!isMessageKind(kind)) return badMessage('kind must be "steer" or "follow_up"');
   const attachments = parseAttachments(body.images);
   if ("error" in attachments) return attachments;
-  const { mode, place } = body;
+  const { mode, place, agent } = body;
   if (!isOptionalMode(mode)) return badMessage('mode must be "one", "analysis" or "team"');
+  if (!isOptionalAgent(agent))
+    return badMessage(`agent must be one of ${Object.keys(SINGLE_AGENT_TRAITS).join(", ")}`);
+  if (agent !== undefined && mode !== "one") return badMessage('agent goes with mode "one"');
   if (!isOptionalPlace(place)) return badMessage('place must be "copy" or "folder"');
   const about = parsePdfSpot(body.about);
   if (body.about !== undefined && about === undefined)
@@ -214,6 +226,7 @@ function parseLobbyMessage(apps: ChatDependencies["apps"], body: Json): LobbyMes
     kind,
     images,
     mode,
+    agent,
     place,
     about,
     model: modelIn(body.model),
@@ -286,7 +299,7 @@ function queueFollowUp(
 function steerTurn(
   { nothing }: ChatDependencies,
   project: Project,
-  { chat, clientId, text, images, model, effort, mode, about }: LobbyMessage,
+  { chat, clientId, text, images, model, effort, mode, agent, about }: LobbyMessage,
 ): void {
   const identity = clientId === "" ? {} : { id: clientId };
   steer(project, chat, text, {
@@ -296,6 +309,7 @@ function steerTurn(
     kit: nothing,
     images,
     mode,
+    agent,
     about,
     ...identity,
   });
@@ -305,6 +319,10 @@ const DELIVERIES: Record<
   MessageKind,
   (dependencies: ChatDependencies, project: Project, message: LobbyMessage) => void
 > = { steer: steerTurn, follow_up: queueFollowUp };
+
+function wantsCopy({ place, agent = "software-engineer" }: LobbyMessage): boolean {
+  return place === "copy" && SINGLE_AGENT_TRAITS[agent].ownCopy;
+}
 
 async function postLobbyMessage(
   dependencies: ChatDependencies,
@@ -318,7 +336,7 @@ async function postLobbyMessage(
     return runSlashCommand(dependencies, project, message, request, response);
   const refusal =
     (await lobbyRefusal(dependencies, project, message)) ??
-    (message.place === "copy" ? await chooseCopy(project, message) : null);
+    (wantsCopy(message) ? await chooseCopy(project, message) : null);
   if (refusal !== null) return sendRefusal(response, refusal);
   DELIVERIES[message.kind](dependencies, project, message);
   sendJson(response, { ok: true });
@@ -422,6 +440,7 @@ async function chatList(
     running: project.lobby.running(chat.id),
     copy: project.copies?.view(chat.id) ?? undefined,
     analysis: project.analyses.has(chat.id) || undefined,
+    agent: project.picks.agentOf(chat.id) ?? undefined,
   }));
   sendJson(response, rows);
 }

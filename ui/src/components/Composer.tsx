@@ -32,7 +32,7 @@ import ComposerBar from "./ComposerBar.tsx";
 import ComposerNotes from "./ComposerNotes.tsx";
 import FilePicker from "./FilePicker.tsx";
 import Palette from "./Palette.tsx";
-import type { Mode } from "../../../src/core/wire.ts";
+import { placeholderOf, type TaskPick } from "../agent_pick.ts";
 import "../styles/composer.css";
 
 type ComposerProps = {
@@ -45,7 +45,7 @@ type ComposerProps = {
   refill: { text: string; images: readonly Pic[]; sequence: number } | null;
   queued: boolean;
   slip: { tool: string; since: number } | null;
-  start: { mode: Mode; onMode: ((mode: Mode) => void) | null } | null;
+  start: { task: TaskPick; onTask: ((task: TaskPick) => void) | null } | null;
   onSend: (draft: Draft) => void;
   onFollowUp: (draft: Draft) => void;
   onDequeue: () => void;
@@ -211,8 +211,7 @@ export default function Composer(props: ComposerProps): ReactNode {
 
 function placeholderFor({ slip, start, turnRuns }: ComposerProps): string {
   if (slip) return "A tool call waits: Ctrl+Enter approves, Esc denies, or type to deny it";
-  if (start?.mode === "analysis") return "Ask about your data, or name a file to look into";
-  if (start) return "Describe a fix or a feature";
+  if (start) return placeholderOf(start.task);
   return turnRuns
     ? "Add something while they work"
     : "Message the team, @ for files, / for commands";
