@@ -102,4 +102,4 @@ The results, finding by finding, are in `docs/research/2026-12-31-security-revie
 
 ### Dependencies
 
-- `npm audit` (2027-01-01) names `vite` (development server only), `dompurify` through `monaco-editor` and `mermaid`, `cross-spawn` and `hono` through the MCP SDK, and `tar` and others through `electron-builder` (build time). No package was changed: the owner is asked first.
+- `npm audit` (2027-01-01) still names `tar`, `minimatch` and `semver` through `electron-builder` in `desktop/` (build time only): the fix npm offers is an older `electron-builder` or a `tar` of the next major, neither taken. The root and `ui/` report nothing since `vite`, `cross-spawn` and `hono` were upgraded and `ui/package.json` overrides `dompurify` to 3.5, which is the copy `mermaid` draws with. `monaco-editor` 0.58.0 does not use that package: it carries its own copy of `dompurify` 3.4.17 in its source (`esm/vs/base/browser/dompurify/`), which no override reaches and `npm audit` no longer shows; it never turns on `SAFE_FOR_TEMPLATES`, the option the advisory is about. Drop the override once `monaco-editor` asks for 3.5 or later.
