@@ -103,3 +103,16 @@ The results, finding by finding, are in `docs/research/2026-12-31-security-revie
 ### Dependencies
 
 - `npm audit` (2027-01-01) still names `tar`, `minimatch` and `semver` through `electron-builder` in `desktop/` (build time only): the fix npm offers is an older `electron-builder` or a `tar` of the next major, neither taken. The root and `ui/` report nothing since `vite`, `cross-spawn` and `hono` were upgraded and `ui/package.json` overrides `dompurify` to 3.5, which is the copy `mermaid` draws with. `monaco-editor` 0.58.0 does not use that package: it carries its own copy of `dompurify` 3.4.17 in its source (`esm/vs/base/browser/dompurify/`), which no override reaches and `npm audit` no longer shows; it never turns on `SAFE_FOR_TEMPLATES`, the option the advisory is about. Drop the override once `monaco-editor` asks for 3.5 or later.
+
+## Three verdicts and only-new checks (2027-01-02): left open
+
+What `docs/research/2027-01-02-verification.md` proposed is built only in its first steps (R1 and the checker of idea 10).
+
+- **A research squad's three ways to end a hypothesis are instructions to the agents.** Nothing in the harness checks that a report keeps to them. The claim contract signed at the Plan gate, the run ledger and the computed verdict (step R2), the probes and the positive control (R3) and the proposal of a larger run (R4) are not built.
+- **`/autoresearch` measures each try once.** The baseline's spread stands for the noise of every later measurement; a try is not measured again, so a real gain smaller than the spread stays "not decided". Nobody has measured whether the three verdicts lower the rate of wrong negatives: the research note says how to.
+- **A `new_only` check has no run before the change.** It compares with the last run on the same files, kept in memory: the first run in a folder, the first after a restart and the first after files changed outside a run list everything once. A run before the first edit would need the write hook to wait for a command and for an approval, and a hook has a time limit.
+- **The baseline of a feature coder's task** is taken in `AgentRunner` and no test drives that path; the chat's path is tested.
+- **Findings are lines that name a place.** A checker that prints its findings over several lines with a code frame (Biome's default, ESLint with some formatters) is compared line by line, and a frame that shows line numbers makes an old finding look new. Only tsc, pyright, mypy and ruff are proposed; ESLint and Biome would need their JSON output read.
+- **The proposal looks only at the folder's top**: `tsconfig.json` without `references`, `.venv` or `venv`. A monorepo, project references, Go and Rust are not proposed. The path it writes (`.venv/Scripts/...` on Windows) is this machine's.
+- **A line that silences a finding** holds the change for a human, but is not counted against the check: "no new findings" can be reached with `@ts-ignore`.
+- Rules made from a correction (idea 3: path and command rules, then ast-grep) and the packages they need are not started.

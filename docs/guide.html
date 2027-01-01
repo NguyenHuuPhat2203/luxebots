@@ -761,12 +761,16 @@ npm start                    <span class="c"># the app's window, on this checkou
   <li>which flows the repo has;</li>
   <li>what kind of change always needs a human to look.</li>
 </ul>
-<p>The model does not choose the check commands itself: a command it writes into <code>checks.toml</code> runs only after you approve that change. With no file there are no checks. A repo that has not had <code>/trust on</code> does not have this file read.</p>
+<p>The model does not choose the check commands itself: a command it writes into <code>checks.toml</code> runs only after you approve that change. With no file there are no checks; in a trusted folder luxebots then says once, after a turn that changed a file, which checkers it found installed (tsc, pyright, mypy, ruff) and the lines that declare them. Ask the developer to write them and approve that change. A repo that has not had <code>/trust on</code> does not have this file read.</p>
 <pre><code>auto_approve_change = false   <span class="c"># true: a change with every check green passes by itself</span>
 
 [checks.tests]
 run = "npm test"              <span class="c"># or a list: ["npm", "test"]</span>
 timeout = 300                 <span class="c"># seconds (the default)</span>
+
+[checks.types]
+run = "node_modules/.bin/tsc --noEmit --pretty false"
+new_only = true               <span class="c"># report only what is new since the last run on the same files</span>
 
 [staging]                     <span class="c"># the app, started for each QA run</span>
 run = "npm run dev"
@@ -787,6 +791,14 @@ max_files = 10</code></pre>
     <ul>
       <li>The command runs <strong>without a shell</strong>, from the repo root. So <code>|</code> and <code>&amp;&amp;</code> cannot be used; each job is its own check.</li>
       <li>The command is a program in the repo or a name on the PATH. <code>npm</code> works on Windows.</li>
+    </ul>
+  </li>
+  <li><strong><code>new_only = true</code></strong>, for a type checker or a linter in a repo that already has errors:
+    <ul>
+      <li>luxebots remembers what the check found the last time it ran. After a change it sends the agent, and shows you, only what is new: <code>no new findings (older ones, not listed: 40)</code> passes. An error that an edit moved to another line is not new.</li>
+      <li>It compares with the last run on the same files the change started from. The first run in a folder, the first after luxebots restarted, and the first after files changed outside a turn have nothing to compare with: everything is listed once, under a line that says so.</li>
+      <li>It reads the lines that name a place (<code>file:12:5</code>, <code>file(12,5)</code>): tsc with <code>--pretty false</code>, mypy, pyright, ruff with <code>--output-format concise</code>, ESLint.</li>
+      <li>"No new findings" does not mean the change is right. A line that switches a finding off (<code>@ts-ignore</code>, <code>noqa</code>) still makes the change wait for you.</li>
     </ul>
   </li>
   <li><code>[flows.default]</code> replaces the built-in flow.</li>
@@ -845,6 +857,7 @@ max_files = 10</code></pre>
   <li><strong>Method review</strong>: a reviewer runs code of its own (in <code>research/&lt;topic&gt;/review/</code>) to break the report's claims. If an objection blocks a claim, you choose: <strong>Send back to fix</strong> (all objections are fixed), <strong>Accept as it is</strong> (go to the report, the objections listed as not fixed) or <strong>Reject the work</strong> (the feature ends; say why). In the terminal, the chat apps and VS Code, approve sends it back to fix, reject with a reason has the reviewer look again, and <code>/cancel</code> ends the work.</li>
   <li><strong>Report</strong>: you sign the reviewed report. It then ships like a software feature.</li>
 </ol>
+<p>The team is told to end each hypothesis in one of three ways: <strong>supported</strong>, <strong>no gain of at least a stated size seen</strong> (with the data, steps and seeds it was run on), or <strong>not decided</strong> (with the run that would decide it). A run smaller than the hypothesis, such as a few epochs on part of the data, decides it in neither direction, and the team says how much of the budget it left unused. The reviewer treats "this does not help" as a claim to break, like any other. These are instructions to the agents: read the report's scope yourself, since luxebots does not yet check it.</p>
 <p>There is no security step, and a repo's own flows do not apply. A research squad <strong>runs commands in your folder without asking</strong>: it starts only in a trusted folder (<code>/trust on</code>), never on a company server. What its scripts write ships with the work, though a change slip lists only the files its tools wrote.</p>
 </section>
 
@@ -908,13 +921,13 @@ setup_timeout = 300           <span class="c"># seconds (the default)</span></co
 
 <section id="autoresearch">
 <h2>Autoresearch: improving a number</h2>
-<p>Give the developer a goal and a command that prints a number, and it tries changes one at a time. luxebots measures the number after each try, keeps the change when it got better and puts the files back when it did not.</p>
+<p>Give the developer a goal and a command that prints a number, and it tries changes one at a time. luxebots measures the number after each try, keeps the change when it got better by more than the number moves by itself, and puts the files back when it did not.</p>
 <ul>
-  <li><code>/autoresearch &lt;goal&gt; --metric "&lt;command&gt;" [--lower|--higher] [--max N] [--budget &lt;usd&gt;]</code>: starts a run. <code>--lower</code> (the default) wants a smaller number, <code>--higher</code> a larger one; at most <code>N</code> tries (10); at most that many dollars of the developer's turns (5).</li>
+  <li><code>/autoresearch &lt;goal&gt; --metric "&lt;command&gt;" [--lower|--higher] [--max N] [--budget &lt;usd&gt;] [--baseline N]</code>: starts a run. <code>--lower</code> (the default) wants a smaller number, <code>--higher</code> a larger one; at most <code>N</code> tries (10); at most that many dollars of the developer's turns (5); the baseline is measured <code>--baseline</code> times (3).</li>
   <li><code>/autoresearch status</code>, <code>/autoresearch stop</code>, <code>/autoresearch discard</code> (removes the branch and the worktree, once the run has ended).</li>
   <li>The command runs in the run's own <strong>git worktree</strong>, on the new branch <code>autoresearch/&lt;id&gt;</code> cut from the committed HEAD of the repo (what is not committed in your checkout is not in it). It must print a line <code>METRIC &lt;name&gt;=&lt;number&gt;</code>; the last such line counts. A command that crashes, or prints no such line, is a failed try, never a guessed number.</li>
-  <li>The number is measured once before the first try (the baseline). A try that improves on the best so far is committed by luxebots (<code>autoresearch(&lt;id&gt;): &lt;what it tried&gt; (&lt;name&gt;=&lt;value&gt;)</code>); a try that does not, crashes or prints no line is put back, new files included. The developer never commits and keeps its own conversation, so it remembers what it tried; each turn is shown the earlier tries.</li>
-  <li>The run ends after N tries, when the budget is spent, after three failed tries in a row, or on <code>/autoresearch stop</code>. The chat gets one line per try (<code>#3 latency_ms=812 kept</code>) and, at the end, a summary: the baseline and the best value, the kept commits, the branch and how to look (<code>git log autoresearch/&lt;id&gt;</code>).</li>
+  <li>Before the first try the number is measured three times with nothing changed (the baseline). How far it moves between those runs is its <strong>spread</strong>: a command that takes minutes makes the start that much longer, and <code>--baseline 1</code> measures once and leaves the noise unknown. A try ends in one of three ways, written by luxebots and not by the developer: <strong>kept</strong> when it beats the best so far by more than the spread (luxebots commits it: <code>autoresearch(&lt;id&gt;): &lt;what it tried&gt; (&lt;name&gt;=&lt;value&gt;)</code>); <strong>not decided</strong> when it moved the number by no more than the spread, in either direction (put back, and listed apart: one measurement cannot tell it from noise); <strong>no gain seen</strong> otherwise (put back). It never says an idea "does not work": a try without gain is one measurement that showed none. A try that crashes or prints no line is put back too, new files included. The developer never commits and keeps its own conversation, so it remembers what it tried; each turn is shown the earlier tries.</li>
+  <li>The run ends after N tries, when the budget is spent, after three failed tries in a row, or on <code>/autoresearch stop</code>. The chat gets one line per try (<code>#3 latency_ms=812 kept</code>, <code>#4 latency_ms=815 not decided, put back</code>) and, at the end, a summary: the baseline and the best value, how many tries were kept and not decided, what was spent of the budget, the kept commits, what was measured and how often, the branch and how to look (<code>git log autoresearch/&lt;id&gt;</code>).</li>
   <li><strong>luxebots never merges or pushes this branch.</strong> Merge it yourself, or <code>/autoresearch discard</code>. One run per repo at a time; a finished run stays (its branch and worktree) until you discard it (the answer says so if git cannot delete the branch). A restart of luxebots ends a run that is going; the commits it kept stay on the branch.</li>
   <li>The repo must be a git repository and trusted (<code>/trust on</code>), since the command runs its code. The developer works with the chat's approval mode, reads only inside the worktree, and has no web. On a company server the command is for the admin and is not available (the repo is not on the server).</li>
 </ul>
