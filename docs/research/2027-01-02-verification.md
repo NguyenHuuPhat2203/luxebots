@@ -12,6 +12,7 @@ Six readers each wrote one file, every figure linked to the page it was read on:
 - [`claims.md`](2027-01-02-verification/claims.md): what plays the part of a specification for a research claim.
 - [`linters.md`](2027-01-02-verification/linters.md): rule engines and rules made from corrections.
 - [`code-intelligence.md`](2027-01-02-verification/code-intelligence.md): language servers, checkers and the evidence that they help agents.
+- [`lint-feedback.md`](2027-01-02-verification/lint-feedback.md), added after the owner's question: the repo's own linter and type checker as the feedback after an edit.
 
 Read again by hand at the source: the vericoding success rates, the logic-bug study's 11 of 21, LintBench's figures, the per-agent "underpowered" rates, and that the shadow evaluation paper exists and discusses underpowered experiments. The other figures were read by the readers only. No tool named here was installed or run. Many 2026 sources are preprints, and several come from vendors.
 
@@ -104,11 +105,21 @@ The evidence changed the proposal. Feedback on edits helps: an edit command that
 
 K1 reads the disk, so a shell edit is covered, nothing stays in memory and the answer does not depend on a server's timing. It runs the checker luxebots ships, never the one in the repo's `node_modules`, which would be repo code outside the approval gate. Go, Rust, C and Java have no checker on npm.
 
+### Changed after reading about the repo's own tools
+
+The owner asked whether the repo's own linter and type checker could be the checker. [`lint-feedback.md`](2027-01-02-verification/lint-feedback.md) says yes, and that K1 above should not ship its own:
+
+- A shipped checker disagrees with the repo's: another TypeScript version rejects options the repo uses, and pyright in a mypy repo reports other findings. The repo's own tool says what its build says.
+- luxebots already has the safe way to run a repo's command: a check declared in `.luxebots/checks.toml`, which a human reads and trusts, which runs when a turn ends and whose red result goes back to the agent. A second way to run commands would need a second trust rule.
+- So K1 becomes two small things: a declared check can report **only the findings that are new** since the last run on the same files (keyed on file, rule and message, never on the line, because an edit moves lines), and a repo with no checks file is **told which checkers it has** and the lines that declare them. No package ships.
+- Evidence for the feedback itself is modest: a repair rate from 28.5% to 34.1% with static analysis fed back ([Maddila et al., preprint](https://arxiv.org/html/2507.18755v1)), and no effect when the linter was a tool the agent could choose to call ([Mehta, preprint](https://arxiv.org/abs/2608.28795)). A harness that runs the check itself removes "never called it".
+- What a clean list means: "no new findings", never "the change is correct". A comment that silences a finding hides it from any baseline, so such comments and edits to a checker's config stay findings of their own (luxebots already holds a change for both).
+
 ## Packages this would ask for
 
 Each needs the owner's word before it is installed:
 
-- In luxebots: `@ast-grep/napi` and `typescript` as packages the app ships (both are development packages today), `pyright` (new, about 19 MB). How a native package behaves inside the packaged app on Windows and macOS is not checked.
+- In luxebots: `@ast-grep/napi` and `typescript` as packages the app ships (both are development packages today), `pyright` (new, about 19 MB). How a native package behaves inside the packaged app on Windows and macOS is not checked. After "Changed after reading about the repo's own tools", K1 needs none of them: only `@ast-grep/napi` is left, for the rules of task 2.
 - In the user's project, installed by the agent on approval: `fast-check`, Stryker, `hypothesis`, `mutmut`, `torchtest2`.
 - No separate program.
 
