@@ -15,10 +15,19 @@ const copyPdfjsRuntimeFiles: Plugin = {
   },
 };
 
+const ACCESS_KEY: string | undefined = process.env.LUXEBOTS_ACCESS_KEY;
+
 const config: UserConfig = {
   plugins: [react(), copyPdfjsRuntimeFiles],
   build: { outDir: "dist", emptyOutDir: true },
-  server: { proxy: { "/api": `http://127.0.0.1:${process.env.API_PORT ?? DEFAULT_PORT}` } },
+  server: {
+    proxy: {
+      "/api": {
+        target: `http://127.0.0.1:${process.env.API_PORT ?? DEFAULT_PORT}`,
+        headers: ACCESS_KEY ? { authorization: `Bearer ${ACCESS_KEY}` } : {},
+      },
+    },
+  },
 };
 
 export default defineConfig(config);

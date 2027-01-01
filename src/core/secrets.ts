@@ -225,6 +225,15 @@ const prefixed =
 
 const checkOneWord: SecretCheck = async (value: string): Promise<void> => requireOneWord(value);
 
+const ACCESS_KEY_MIN_CHARACTERS: number = 32;
+
+const checkAccessKey: SecretCheck = async (value: string): Promise<void> => {
+  requireOneWord(value);
+  if (value.length < ACCESS_KEY_MIN_CHARACTERS) {
+    throw new SecretError(`a key of ${ACCESS_KEY_MIN_CHARACTERS} characters or more is expected`);
+  }
+};
+
 const checkSlackWebhook: SecretCheck = prefixed(
   "https://hooks.slack.com/services/",
   "a Slack incoming webhook",
@@ -326,6 +335,11 @@ export const KNOWN: Readonly<Record<string, KnownSecret>> = {
     where: "/routine slack <id> <webhook url>",
     scoped: true,
     check: checkSlackWebhook,
+  },
+  "local.access_key": {
+    label: "This computer's key",
+    where: "luxebots, at its first start",
+    check: checkAccessKey,
   },
 };
 

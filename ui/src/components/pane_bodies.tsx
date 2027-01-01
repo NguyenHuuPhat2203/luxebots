@@ -16,7 +16,6 @@ import type { FileOpenOptions } from "./FileTree.tsx";
 function chatBody(app: AppModel): ReactNode {
   const { workspace, conversation, middle } = app;
   const chat = <ChatPane {...chatSlot(app)} />;
-  if (workspace.channel) return chat;
   const isWaiting = app.standingByChat.get(workspace.nav.selected)?.waiting;
   const working = conversation.view.turnRuns ? "works" : null;
   return (
@@ -133,7 +132,6 @@ export function paneBodies(app: AppModel): Record<PaneId, () => ReactNode> {
         openSlip={tasks.openSlip}
       />
     ),
-    changes: () => changesBody(app, null),
     files: () => filesBody(app),
     git: () => gitBody(app),
     canvas: () => canvasBody(app),

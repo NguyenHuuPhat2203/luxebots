@@ -8,7 +8,8 @@ type AppSettingsProps = { app: AppModel; sheet: SettingsTab };
 
 export default function AppSettings({ app, sheet }: AppSettingsProps): ReactNode {
   const { workspace, conversation, settings } = app;
-  const { feed, connections, nav, panes } = workspace;
+  const { feed, nav, panes } = workspace;
+  const { connections } = feed;
   const { send } = conversation.sending;
   const fetchInbox = (): void => {
     void send("/inbox", INBOX);

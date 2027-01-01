@@ -18,7 +18,6 @@ type UserCornerProps = {
   signedInUser: string;
   rate: RateLimit | null;
   isCollapsed: boolean;
-  isChannel: boolean;
   apps: ChatAppsBadge | null;
   gear: RefObject<HTMLButtonElement | null>;
   hasUpdate: boolean;
@@ -31,7 +30,6 @@ export default function UserCorner({
   signedInUser,
   rate,
   isCollapsed,
-  isChannel,
   apps,
   gear,
   hasUpdate,
@@ -39,39 +37,36 @@ export default function UserCorner({
   onSettings,
 }: UserCornerProps): ReactNode {
   const settingsText = hasUpdate ? "Settings: an update is out" : "Settings";
-  if (isCollapsed && isChannel) return null;
   return (
     <div className={isCollapsed ? "user-corner small" : "user-corner"}>
       {!isCollapsed && (
         <>
-          <Identity name={name} quota={quotaLeft(rate)} isChannel={isChannel} />
+          <Identity name={name} quota={quotaLeft(rate)} />
           {signedInUser && <SignOutButton />}
           {apps && <ConnectionsButton apps={apps} />}
         </>
       )}
-      {!isChannel && (
-        <button
-          type="button"
-          className="icon-button"
-          ref={gear}
-          title={settingsText}
-          aria-label={settingsText}
-          aria-expanded={isSheetOpen}
-          onClick={onSettings}
-          onPointerEnter={preloadSettings}
-          onFocus={preloadSettings}
-        >
-          <Icon name="settings" />
-          {hasUpdate && <b className="badge">1</b>}
-        </button>
-      )}
+      <button
+        type="button"
+        className="icon-button"
+        ref={gear}
+        title={settingsText}
+        aria-label={settingsText}
+        aria-expanded={isSheetOpen}
+        onClick={onSettings}
+        onPointerEnter={preloadSettings}
+        onFocus={preloadSettings}
+      >
+        <Icon name="settings" />
+        {hasUpdate && <b className="badge">1</b>}
+      </button>
     </div>
   );
 }
 
-type IdentityProps = { name: string; quota: string | null | undefined; isChannel: boolean };
+type IdentityProps = { name: string; quota: string | null | undefined };
 
-function Identity({ name, quota, isChannel }: IdentityProps): ReactNode {
+function Identity({ name, quota }: IdentityProps): ReactNode {
   return (
     <>
       <span className="who" aria-hidden>
@@ -80,7 +75,6 @@ function Identity({ name, quota, isChannel }: IdentityProps): ReactNode {
       <span className="user-corner-name">
         <b>{name || "You"}</b>
         {quota && <small>{quota}</small>}
-        {isChannel && <small>Settings are in the luxebots app</small>}
       </span>
     </>
   );

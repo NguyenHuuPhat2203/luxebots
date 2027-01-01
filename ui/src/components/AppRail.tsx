@@ -6,7 +6,7 @@ import Sidebar from "./Sidebar.tsx";
 import Me from "./UserCorner.tsx";
 
 function appsOf({ workspace, settings }: AppModel): Parameters<typeof Me>[0]["apps"] {
-  const { connections } = workspace;
+  const { connections } = workspace.feed;
   if (!connections) return connections;
   const { sheet, setSheet } = settings;
   return {
@@ -27,7 +27,7 @@ function gitToggle({ workspace, git, layout }: AppModel): (() => void) | null {
 
 function corner(app: AppModel): ReactNode {
   const { workspace, settings } = app;
-  const { status, initial, side, feed, channel } = workspace;
+  const { status, initial, side, feed } = workspace;
   const { sheet, setSheet, closeSheet, gear } = settings;
   return (
     <Me
@@ -35,7 +35,6 @@ function corner(app: AppModel): ReactNode {
       signedInUser={initial?.user ?? ""}
       rate={feed.rate}
       isCollapsed={!side.open}
-      isChannel={channel}
       apps={appsOf(app)}
       gear={gear}
       hasUpdate={!!initial?.hasUpdates}
@@ -47,7 +46,7 @@ function corner(app: AppModel): ReactNode {
 
 export default function AppRail({ app }: { app: AppModel }): ReactNode {
   const { workspace, conversation, tasks, layout } = app;
-  const { feed, side, nav, personal, channel } = workspace;
+  const { feed, side, nav, personal } = workspace;
   const { fresh } = conversation.view;
   return (
     <>
@@ -57,7 +56,7 @@ export default function AppRail({ app }: { app: AppModel }): ReactNode {
         isNewTask={fresh}
         onNew={tasks.startTask}
         isFolded={!side.open}
-        canAddProjects={personal && !channel}
+        canAddProjects={personal}
         onGit={gitToggle(app)}
         isGitShown={layout.isGitShown}
       >

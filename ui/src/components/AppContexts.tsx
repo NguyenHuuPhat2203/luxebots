@@ -16,7 +16,7 @@ export default function AppContexts({
   children: ReactNode;
 }): ReactNode {
   const { workspace, git, middle, conversation } = app;
-  const { feed, nav, channel, hasFiles } = workspace;
+  const { feed, nav, hasFiles } = workspace;
   const copyDir = feed.chats.find((chat) => chat.id === nav.selected)?.copy?.dir;
   const { sendNotes } = conversation;
   const source = useMemo(
@@ -28,7 +28,7 @@ export default function AppContexts({
   );
   return (
     <RepoRootProvider value={copyDir ?? feed.access?.project ?? ""}>
-      <OpenFigureProvider value={channel ? null : middle.openFigure}>
+      <OpenFigureProvider value={middle.openFigure}>
         <OpenChangedFileProvider value={git.openChangedFile}>
           <OpenFileProvider value={hasFiles ? middle.openFile : null}>
             <SourceChatProvider value={source}>{children}</SourceChatProvider>

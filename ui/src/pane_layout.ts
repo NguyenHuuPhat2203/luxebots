@@ -1,6 +1,6 @@
 export type Home = "main" | "tools";
 
-export type PaneId = "chat" | "work" | "files" | "canvas" | "git" | "changes";
+export type PaneId = "chat" | "work" | "files" | "canvas" | "git";
 type PaneFacts = { title: string; home: Home; start: boolean };
 
 export const PANES: Readonly<Record<PaneId, PaneFacts>> = {
@@ -9,11 +9,8 @@ export const PANES: Readonly<Record<PaneId, PaneFacts>> = {
   files: { title: "Files", home: "tools", start: true },
   canvas: { title: "Canvas", home: "tools", start: true },
   git: { title: "Git", home: "tools", start: true },
-  changes: { title: "Changes", home: "tools", start: true },
 };
 export const IDS: PaneId[] = Object.keys(PANES) as PaneId[];
-export const WHOLE: readonly PaneId[] = IDS.filter((id) => id !== "changes");
-export const CHANNEL: readonly PaneId[] = ["chat", "changes"];
 
 export type Group = { kind: "tabs"; ids: PaneId[]; active: PaneId };
 export type Split = { kind: "split"; dir: "row" | "col"; kids: Tree[]; sizes: number[] };
@@ -94,17 +91,14 @@ function beside(tree: Tree, added: Tree, side: Side, share: number): Tree {
   };
 }
 
-export function initial(
-  offered: readonly PaneId[] = WHOLE,
-  table: Record<PaneId, { home: Home; start: boolean }> = PANES,
-): Layout {
-  const started = offered.filter((id) => table[id].start);
+export function initial(table: Record<PaneId, { home: Home; start: boolean }> = PANES): Layout {
+  const started = IDS.filter((id) => table[id].start);
   const groupAt = (home: Home): Tree => {
     const ids = started.filter((id) => table[id].home === home);
     return { kind: "tabs", ids, active: ids[0] };
   };
   const root = tidy(beside(groupAt("main"), groupAt("tools"), "right", TOOLS_SHARE));
-  return { root: root ?? solo("chat"), closed: offered.filter((id) => !table[id].start) };
+  return { root: root ?? solo("chat"), closed: IDS.filter((id) => !table[id].start) };
 }
 
 export function activate(layout: Layout, id: PaneId): Layout {
@@ -256,30 +250,30 @@ const isShares = (value: unknown, count: number): value is number[] =>
   value.every((share) => typeof share === "number" && Number.isFinite(share) && share > 0) &&
   Math.abs(value.reduce((total, share) => total + share, 0) - 1) <= 1e-6;
 
-function readGroup(saved: SavedObject, offered: readonly PaneId[]): Tree | null {
+function readGroup(saved: SavedObject): Tree | null {
   const { ids, active } = saved;
   if (!isStrings(ids) || ids.length === 0) return null;
   if (typeof active !== "string" || !ids.includes(active)) return null;
-  const here = ids.filter(isPane).filter((id) => offered.includes(id));
+  const here = ids.filter(isPane);
   return { kind: "tabs", ids: here, active: here.find((id) => id === active) ?? here[0] };
 }
 
-function readSplit(saved: SavedObject, offered: readonly PaneId[]): Tree | null {
+function readSplit(saved: SavedObject): Tree | null {
   const { dir, kids, sizes } = saved;
   if (dir !== "row" && dir !== "col") return null;
   if (!Array.isArray(kids) || kids.length < 2 || !isShares(sizes, kids.length)) return null;
-  const trees = kids.map((kid) => readTree(kid, offered));
+  const trees = kids.map(readTree);
   if (!trees.every((tree) => tree !== null)) return null;
   return { kind: "split", dir, kids: trees, sizes };
 }
 
-function readTree(saved: unknown, offered: readonly PaneId[]): Tree | null {
+function readTree(saved: unknown): Tree | null {
   if (!isObject(saved)) return null;
-  if (saved.kind === "tabs") return readGroup(saved, offered);
-  return saved.kind === "split" ? readSplit(saved, offered) : null;
+  if (saved.kind === "tabs") return readGroup(saved);
+  return saved.kind === "split" ? readSplit(saved) : null;
 }
 
-function savedLayout(raw: string, offered: readonly PaneId[]): Layout | null {
+function savedLayout(raw: string): Layout | null {
   let data: unknown;
   try {
     data = JSON.parse(raw);
@@ -287,21 +281,19 @@ function savedLayout(raw: string, offered: readonly PaneId[]): Layout | null {
     return null;
   }
   if (!isObject(data) || !isStrings(data.closed)) return null;
-  const tree = readTree(data.root, offered);
+  const tree = readTree(data.root);
   const root = tree && tidy(tree);
   if (!root) return null;
   const here = paneIds(root);
   if (new Set(here).size !== here.length || !here.includes("chat")) return null;
-  const closed = [...new Set(data.closed.filter(isPane))].filter(
-    (id) => offered.includes(id) && !here.includes(id),
-  );
+  const closed = [...new Set(data.closed.filter(isPane))].filter((id) => !here.includes(id));
   return { root, closed };
 }
 
-export function parseLayout(raw: string | null, offered: readonly PaneId[] = WHOLE): Layout {
-  let layout = raw === null ? null : savedLayout(raw, offered);
-  if (!layout) return initial(offered);
-  for (const id of offered)
+export function parseLayout(raw: string | null): Layout {
+  let layout = raw === null ? null : savedLayout(raw);
+  if (!layout) return initial();
+  for (const id of IDS)
     if (!isOpen(layout, id) && !layout.closed.includes(id)) layout = openPane(layout, id, false);
   return layout;
 }

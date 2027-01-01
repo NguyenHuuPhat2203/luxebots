@@ -43,7 +43,7 @@ type ChatPaneProps = {
     | "refreshChats"
   >;
   nav: Pick<Nav, "selected" | "jump" | "clearJump" | "jumpTo">;
-  panes: Pick<PanesApi, "offered" | "visible" | "show">;
+  panes: Pick<PanesApi, "visible" | "show">;
   view: Pick<
     ChatPaneView,
     | "ownedFeatureIds"
@@ -81,7 +81,7 @@ type ChatPaneProps = {
     teamOn: boolean;
     onTurnOn: (() => void) | null;
     signedOut: boolean;
-    onSignIn: (() => void) | null;
+    onSignIn: () => void;
     approval: Approval | null;
     onApproval: ((mode: Approval) => void) | null;
   };
@@ -110,7 +110,7 @@ export default function ChatPane(props: ChatPaneProps): ReactNode {
   const { feed, nav, panes, view, dock, sending, start, composer } = props;
   const { selected } = nav;
   const { slip } = dock;
-  const onAgents = panes.offered.includes("work") ? (): void => panes.show("work") : undefined;
+  const onAgents = (): void => panes.show("work");
   const { features } = feed;
   const waiting = useMemo(
     () =>
@@ -254,7 +254,7 @@ function ChatStream(props: ChatStreamProps): ReactNode {
   );
 }
 
-type WorkDockProps = ChatPaneProps & { onAgents: (() => void) | undefined };
+type WorkDockProps = ChatPaneProps & { onAgents: () => void };
 
 function WorkDock({ panes, view, nav, sending, onAgents }: WorkDockProps): ReactNode {
   const isWorkShown = panes.visible.has("work");

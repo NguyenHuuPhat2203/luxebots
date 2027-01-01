@@ -128,7 +128,6 @@ function lastWorkedIn(user: string): string {
 
 export type AppContext = Omit<Shared, "editorKit" | "slots"> & {
   readonly projects: Projects;
-  readonly app: boolean;
 };
 
 export class Projects {

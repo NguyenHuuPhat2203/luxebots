@@ -38,7 +38,7 @@ function slipAnnouncement({ workspace, conversation }: AppModel): string {
 
 function waitingPane({ workspace }: AppModel): PaneId | null {
   if (!changeSlip(workspace.feed.slips, workspace.nav.selected)) return null;
-  return workspace.channel ? "changes" : "git";
+  return "git";
 }
 
 export default function App({ status, onProject }: AppProps): ReactNode {

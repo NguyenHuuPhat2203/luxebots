@@ -49,7 +49,7 @@ export function useAppModel(
   const conversation = useConversation(workspace);
   useWaitingTitle(workspace.feed.slips.length);
   const tasks = useTaskActions(workspace, conversation);
-  const figures = useFigures(workspace.feed.subscribe, !workspace.channel);
+  const figures = useFigures(workspace.feed.subscribe);
   const git = useGitPaneState(workspace);
   const middle = useMiddleColumn(workspace);
   const settings = useSettingsSheet(workspace, conversation);

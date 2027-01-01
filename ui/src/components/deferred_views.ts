@@ -58,7 +58,6 @@ const PANE_VIEWS: Partial<Record<PaneId, { preload: () => Promise<void> }>> = {
   files: FilesPane,
   canvas: CanvasPane,
   git: GitPane,
-  changes: ChangesPane,
 };
 
 export function preloadPane(pane: PaneId): void {

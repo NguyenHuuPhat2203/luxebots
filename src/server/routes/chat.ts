@@ -38,7 +38,7 @@ import type { Answer } from "../subagents.ts";
 
 type ChatDependencies = Pick<
   AppContext,
-  "projects" | "auth" | "apps" | "nothing" | "meter" | "luxebots" | "app"
+  "projects" | "auth" | "apps" | "nothing" | "meter" | "luxebots"
 >;
 
 type DependencyHandler = (
@@ -358,7 +358,7 @@ async function postLobbyMessage(
 }
 
 async function status(
-  { projects, auth, meter, luxebots, app }: ChatDependencies,
+  { projects, auth, meter, luxebots }: ChatDependencies,
   request: Req,
   response: ServerResponse,
 ): Promise<void> {
@@ -374,7 +374,6 @@ async function status(
     project: projects.label(project),
     projects: projects.workspacesOf(project.user),
     user: request.user.name,
-    isDesktopApp: app,
     admin: request.user.admin,
     hasRoutines: project.routines !== null,
     preview: projects.remote

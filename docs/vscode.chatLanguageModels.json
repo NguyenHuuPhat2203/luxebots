@@ -1,7 +1,7 @@
 {
   "name": "luxebots",
   "vendor": "customendpoint",
-  "apiKey": "local",
+  "apiKey": "<this computer's key: Settings, Keys & tokens, Copy for VS Code>",
   "apiType": "chat-completions",
   "models": [
     {

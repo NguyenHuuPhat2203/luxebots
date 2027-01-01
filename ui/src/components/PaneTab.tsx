@@ -15,7 +15,6 @@ const TAB_ICONS: Record<Exclude<PaneId, "chat">, IconName> = {
   files: "files",
   canvas: "chart-line",
   git: "git-branch",
-  changes: "file-pen",
 };
 const PANE_DRAG_MIME: string = "application/x-luxebots-pane";
 

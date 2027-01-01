@@ -13,12 +13,11 @@ async function askFigures(): Promise<FigureVersion[]> {
   return reply.body.figures;
 }
 
-export function useFigures(subscribe: Subscribe, isEnabled: boolean): Figures {
+export function useFigures(subscribe: Subscribe): Figures {
   const [figures, setFigures] = useState<FigureVersion[] | null>(null);
   const [why, setWhy] = useState("");
   const loader = useRef<Loader<FigureVersion[]> | null>(null);
   useEffect(() => {
-    if (!isEnabled) return;
     const figureLoader = new Loader<FigureVersion[]>(
       askFigures,
       (loaded) => {
@@ -36,7 +35,7 @@ export function useFigures(subscribe: Subscribe, isEnabled: boolean): Figures {
       unsubscribe();
       figureLoader.stop();
     };
-  }, [subscribe, isEnabled]);
+  }, [subscribe]);
   const reload = useCallback(() => loader.current?.poke(), []);
   return useMemo(() => ({ figures, why, reload }), [figures, why, reload]);
 }

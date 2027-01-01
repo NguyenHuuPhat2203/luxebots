@@ -17,7 +17,7 @@ function composerProps({ workspace, conversation, settings }: AppModel): ChatPro
 }
 
 function startProps({ workspace, conversation, settings }: AppModel): ChatProps["start"] {
-  const { status, personal, admin, channel } = workspace;
+  const { status, personal, admin } = workspace;
   const canCopy = status?.canUseCopies ?? false;
   return {
     name: humanName(status?.user ?? "", status?.email ?? ""),
@@ -28,9 +28,9 @@ function startProps({ workspace, conversation, settings }: AppModel): ChatProps[
     teamOn: status?.isTeamEnabled ?? true,
     onTurnOn: admin ? () => void conversation.turnTeamOn() : null,
     signedOut: status?.loggedIn === false && admin,
-    onSignIn: channel ? null : () => settings.setSheet("account"),
+    onSignIn: () => settings.setSheet("account"),
     approval: status?.approval ?? null,
-    onApproval: personal && admin && !channel ? workspace.pickApproval : null,
+    onApproval: personal && admin ? workspace.pickApproval : null,
   };
 }
 
