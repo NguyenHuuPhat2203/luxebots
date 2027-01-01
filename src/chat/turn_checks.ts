@@ -16,14 +16,24 @@ const NOISE = new RegExp(
   "gu",
 );
 
+export interface TakenStart {
+  readonly before: checks.TakenFingerprint;
+  readonly since: string | null;
+  readonly signal?: AbortSignal;
+}
+
+export interface TurnStart {
+  readonly cwd: string;
+  readonly fingerprint: string | null;
+  readonly tree: string | null;
+  readonly host: Host;
+  readonly signal?: AbortSignal;
+}
+
 export interface Host {
   notify(text: string): Promise<void>;
   allowed(declared: checks.Checks, signal?: AbortSignal): Promise<string | null>;
-  run(
-    declared: checks.Checks,
-    before: checks.TakenFingerprint,
-    signal?: AbortSignal,
-  ): Promise<CheckResult[]>;
+  run(declared: checks.Checks, taken: TakenStart): Promise<CheckResult[]>;
   readonly refusal: checks.ChecksRefusal;
   files(): readonly string[];
   checked(results: CheckResult[]): void;
@@ -33,6 +43,7 @@ type Declared = { checks: checks.Checks } | { skipReason: string } | null;
 
 class TurnChecks {
   private readonly cwd: string;
+  private readonly since: string | null;
   private readonly host: Host;
   private readonly signal: AbortSignal | undefined;
   private rounds: number = 0;
@@ -42,8 +53,9 @@ class TurnChecks {
   private lastSkipReason: string = "";
   private lastUnreadReason: string = "";
 
-  constructor(cwd: string, start: string | null, host: Host, signal: AbortSignal | undefined) {
+  constructor({ cwd, fingerprint: start, tree, host, signal }: TurnStart) {
     this.cwd = cwd;
+    this.since = tree;
     this.lastPassedFingerprint = start;
     this.host = host;
     this.signal = signal;
@@ -61,7 +73,11 @@ class TurnChecks {
     if ("skipReason" in declared) return this.skip(declared.skipReason);
     const refused: string | null = await this.host.allowed(declared.checks, this.signal);
     if (refused !== null) return this.skip(refused);
-    const results: CheckResult[] = await this.host.run(declared.checks, taken, this.signal);
+    const results: CheckResult[] = await this.host.run(declared.checks, {
+      before: taken,
+      since: this.since,
+      signal: this.signal,
+    });
     this.host.checked(results);
     if (results.some((result) => result.ok === false)) return this.sendBack(results);
     this.lastPassedFingerprint = now;
@@ -123,12 +139,7 @@ function passedSummary(results: CheckResult[]): string {
   return `checks passed: ${namesWhere(true).join(", ") || "-"}${skipped}`;
 }
 
-export function turnChecks(
-  cwd: string,
-  start: string | null,
-  host: Host,
-  signal?: AbortSignal,
-): (context: StopContext) => Promise<string | null> {
-  const turn = new TurnChecks(cwd, start, host, signal);
+export function turnChecks(start: TurnStart): (context: StopContext) => Promise<string | null> {
+  const turn = new TurnChecks(start);
   return (context: StopContext): Promise<string | null> => turn.beforeStop(context);
 }

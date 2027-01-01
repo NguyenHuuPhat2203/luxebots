@@ -17,10 +17,11 @@ import { unixNow } from "../std/dates.ts";
 import { errorText, InvalidValueError } from "../std/errors.ts";
 import { isFile, which } from "../std/files.ts";
 import { launch, type OutputFile, outputFile, runToEnd, stopProcessTree } from "../std/proc.ts";
+import { splitLines } from "../std/text.ts";
 import { parseToml } from "../std/toml.ts";
 import { isRecord, type Json } from "../std/values.ts";
 import { readOnceSettled, type Stamped, setBounded } from "./cache.ts";
-import { fingerprint, isSafeRef, isSafeRemote } from "./repo.ts";
+import { fingerprint, isSafeRef, isSafeRemote, workingTreeId } from "./repo.ts";
 import { type OutputReader, reader } from "./widgets.ts";
 
 const PASS_REUSED_FOR_S = 3600;
@@ -34,6 +35,12 @@ const JOB_REPORT_PERIOD_S = 1;
 const ANSWER_TIMEOUT_MS = 1000;
 const ANSWER_POLL_MS = 300;
 const DEFAULT_REMOTE = "origin";
+const MAX_BASELINES = 64;
+const MAX_BASELINE_FINDINGS = 20_000;
+const LINE_POSITION = /:\d+(?::\d+)?(?=[:\s]|$)|\(\d+,\d+\)/g;
+const INDENTED_POSITION = /^(\s+)\d+:\d+(?=\s)/;
+const NOTHING_TO_COMPARE =
+  "no earlier run on these same files to compare with: some of this may be older than the change";
 
 interface PassedCheck {
   readonly fingerprint: string;
@@ -42,6 +49,13 @@ interface PassedCheck {
 }
 
 const passedChecks = new Map<string, PassedCheck>();
+
+export interface Finding {
+  readonly key: string;
+  readonly line: string;
+}
+
+const baselines = new Map<string, readonly Finding[]>();
 
 export interface Staging {
   readonly argv: string[];
@@ -62,6 +76,7 @@ export interface GitDecl {
 export interface CheckCommand {
   readonly argv: string[];
   readonly timeoutS: number;
+  readonly newOnly: boolean;
 }
 
 export interface Checks {
@@ -315,7 +330,13 @@ function commandsOf(table: Json): Map<string, CheckCommand> {
       what,
       fallback: DEFAULT_CHECK_TIMEOUT_S,
     });
-    commands.set(name, { argv: argvOf(check.run), timeoutS: timeout });
+    const newOnly = check.new_only ?? false;
+    if (typeof newOnly !== "boolean") {
+      throw new InvalidValueError(
+        `${what}.new_only: true or false, not ${JSON.stringify(newOnly)}`,
+      );
+    }
+    commands.set(name, { argv: argvOf(check.run), timeoutS: timeout, newOnly });
   }
   return commands;
 }
@@ -351,7 +372,7 @@ function flowsOf(table: Json): Map<string, Flow> {
   );
 }
 
-function parseChecks(text: string): Checks {
+export function parseChecks(text: string): Checks {
   const declared = parseToml(text);
   const commands = commandsOf(tomlTable(declared.checks ?? {}, "checks"));
   const staging = stagingOf(tomlTable(declared.staging ?? {}, "staging"));
@@ -408,13 +429,132 @@ export function loadOrNone(repo: string, options: LoadOptions): Checks | null {
 
 export function executableOf(repo: string, name: string): string | null {
   if (name.includes("/") || name.includes("\\")) {
-    for (const extension of ["", ".exe", ".cmd", ".bat"]) {
+    const extensions =
+      process.platform === "win32" ? [".exe", ".cmd", ".bat", ""] : ["", ".exe", ".cmd", ".bat"];
+    for (const extension of extensions) {
       const candidate = path.resolve(repo, name + extension);
       if (isFile(candidate)) return candidate;
     }
     return null;
   }
   return which(name);
+}
+
+interface Proposal {
+  readonly name: string;
+  readonly programs: readonly string[];
+  readonly options: string;
+  readonly isWanted: (repo: string) => boolean;
+}
+
+function textAtRoot(repo: string, name: string): string | null {
+  const file = path.join(repo, name);
+  return isFile(file) ? readFileSync(file, "utf-8") : null;
+}
+
+function inVirtualEnvironments(program: string): string[] {
+  return [".venv", "venv"].flatMap((folder) =>
+    ["Scripts", "bin"].map((programs) => `${folder}/${programs}/${program}`),
+  );
+}
+
+const PROPOSALS: readonly Proposal[] = [
+  {
+    name: "tsc",
+    programs: ["node_modules/.bin/tsc"],
+    options: " --noEmit --pretty false",
+    isWanted: (repo: string): boolean =>
+      textAtRoot(repo, "tsconfig.json")?.includes('"references"') === false,
+  },
+  {
+    name: "pyright",
+    programs: inVirtualEnvironments("pyright"),
+    options: "",
+    isWanted: (): boolean => true,
+  },
+  {
+    name: "mypy",
+    programs: inVirtualEnvironments("mypy"),
+    options: " .",
+    isWanted: (repo: string): boolean =>
+      textAtRoot(repo, "mypy.ini") !== null ||
+      textAtRoot(repo, "pyproject.toml")?.includes("[tool.mypy]") === true,
+  },
+  {
+    name: "ruff",
+    programs: inVirtualEnvironments("ruff"),
+    options: " check --no-fix --output-format concise .",
+    isWanted: (): boolean => true,
+  },
+];
+
+export function proposed(repo: string): string | null {
+  const tables = PROPOSALS.flatMap(({ name, programs, options, isWanted }) => {
+    const program = programs.find((candidate) => executableOf(repo, candidate) !== null);
+    if (program === undefined || !isWanted(repo)) return [];
+    return [`[checks.${name}]\nrun = "${program}${options}"\nnew_only = true\n`];
+  });
+  return tables.length === 0 ? null : tables.join("\n");
+}
+
+export function findingsOf(output: string): Finding[] {
+  const found: Finding[] = [];
+  let header = "";
+  for (const line of splitLines(output)) {
+    if (line.trim() === "") continue;
+    const isIndented = /^\s/.test(line);
+    const unled = isIndented ? line.replace(INDENTED_POSITION, "$1") : line;
+    const bare = unled.replace(LINE_POSITION, "");
+    if (bare === line) {
+      if (!isIndented) header = line.trim();
+      continue;
+    }
+    const key = bare.replace(/\s+/g, " ").trim();
+    found.push({ key: isIndented ? `${header}\n${key}` : key, line });
+  }
+  return found;
+}
+
+export function newFindings(before: readonly Finding[], after: readonly Finding[]): Finding[] {
+  const unmatched = new Map<string, number>();
+  for (const { key } of before) unmatched.set(key, (unmatched.get(key) ?? 0) + 1);
+  return after.filter(({ key }) => {
+    const left = unmatched.get(key) ?? 0;
+    if (left > 0) unmatched.set(key, left - 1);
+    return left === 0;
+  });
+}
+
+function listed(findings: readonly Finding[]): string {
+  const lines: string[] = [];
+  let shownHeader = "";
+  for (const { key, line } of findings) {
+    const header = key.slice(0, Math.max(key.indexOf("\n"), 0));
+    if (header !== "" && header !== shownHeader) lines.push(header);
+    shownHeader = header;
+    lines.push(line);
+  }
+  return lines.join("\n");
+}
+
+interface Comparison {
+  readonly findings: readonly Finding[];
+  readonly baseline: readonly Finding[] | undefined;
+  readonly output: string;
+}
+
+function comparedWith({ findings, baseline, output }: Comparison): { ok: boolean; output: string } {
+  if (baseline === undefined) {
+    return { ok: false, output: `${NOTHING_TO_COMPARE}\n${output.slice(-FAILED_OUTPUT_CHARS)}` };
+  }
+  const fresh = newFindings(baseline, findings);
+  const older = findings.length - fresh.length;
+  if (fresh.length === 0) {
+    return { ok: true, output: `no new findings (older ones, not listed: ${older})` };
+  }
+  const shown = listed(fresh).slice(0, FAILED_OUTPUT_CHARS);
+  const rest = older > 0 ? `\n(older findings, not listed: ${older})` : "";
+  return { ok: false, output: shown + rest };
 }
 
 export type JobUpdate = Omit<JobMsg, "type" | "channel" | "id">;
@@ -484,7 +624,9 @@ interface CheckRound {
   readonly before: string | null;
   readonly signal: AbortSignal | undefined;
   readonly report: ((job: JobUpdate) => void) | undefined;
+  readonly since: string | null;
   readonly passes: { key: string; output: string }[];
+  readonly found: { key: string; findings: readonly Finding[] }[];
 }
 
 interface DeclaredCheck extends CheckCommand {
@@ -548,11 +690,20 @@ async function runCheck(check: DeclaredCheck, round: CheckRound): Promise<CheckR
     job?.end("failed", stage);
     return { name, ok, output };
   }
-  job?.end(ok ? "done" : "failed", stage);
-  const kept = output.slice(-(ok ? PASSED_OUTPUT_CHARS : FAILED_OUTPUT_CHARS));
+  const findings = check.newOnly ? findingsOf(output) : [];
+  const verdict =
+    ok || findings.length === 0
+      ? { ok, output: output.slice(-(ok ? PASSED_OUTPUT_CHARS : FAILED_OUTPUT_CHARS)) }
+      : comparedWith({
+          findings,
+          baseline: baselines.get(JSON.stringify([key, round.since])),
+          output,
+        });
+  job?.end(verdict.ok ? "done" : "failed", stage);
   passedChecks.delete(key);
-  if (ok) round.passes.push({ key, output: kept });
-  return { name, ok, output: kept };
+  if (ok) round.passes.push({ key, output: verdict.output });
+  if (check.newOnly && (ok || findings.length > 0)) round.found.push({ key, findings });
+  return { name, ...verdict };
 }
 
 const FINGERPRINT_FRESH_FOR_MS = 1000;
@@ -567,6 +718,7 @@ export interface RunOptions {
   readonly signal?: AbortSignal;
   readonly report?: (job: JobUpdate) => void;
   readonly before?: TakenFingerprint;
+  readonly since?: string | null;
 }
 
 async function fingerprintBefore(
@@ -586,18 +738,34 @@ async function rememberPasses({ repo, before, passes }: CheckRound): Promise<voi
   }
 }
 
+async function rememberFindings(
+  { repo, found }: CheckRound,
+  treeBefore: string | null,
+): Promise<void> {
+  if (treeBefore === null || found.length === 0) return;
+  if ((await workingTreeId(repo)) !== treeBefore) return;
+  for (const { key, findings } of found) {
+    if (findings.length > MAX_BASELINE_FINDINGS) continue;
+    const entry = { key: JSON.stringify([key, treeBefore]), value: findings };
+    setBounded(baselines, entry, MAX_BASELINES);
+  }
+}
+
 export async function runChecks(
   repo: string,
-  { declared, signal, report, before: taken }: RunOptions,
+  { declared, signal, report, before: taken, since = null }: RunOptions,
 ): Promise<CheckResult[]> {
   const before = await fingerprintBefore(repo, taken);
-  const round: CheckRound = { repo, before, signal, report, passes: [] };
+  const isComparing = [...declared.commands.values()].some((command) => command.newOnly);
+  const treeBefore = isComparing ? await workingTreeId(repo) : null;
+  const round: CheckRound = { repo, before, signal, report, since, passes: [], found: [] };
   const results: CheckResult[] = [];
   for (const [name, command] of declared.commands) {
     signal?.throwIfAborted();
     results.push(await runCheck({ name, ...command }, round));
   }
   await rememberPasses(round);
+  await rememberFindings(round, treeBefore);
   return results;
 }
 

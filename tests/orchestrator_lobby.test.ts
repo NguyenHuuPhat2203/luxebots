@@ -405,6 +405,7 @@ test("test_the_developer_works_until_the_repos_checks_pass_or_the_same_failure_c
     ok.commands.set("ok", {
       argv: [process.execPath.replaceAll("\\", "/"), "-e", "0"],
       timeoutS: 30,
+      newOnly: false,
     });
     ok.commands.delete("hang");
     const [only] = await orch.runChecks(repo, ok);

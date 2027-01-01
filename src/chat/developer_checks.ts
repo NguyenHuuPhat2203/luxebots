@@ -4,10 +4,10 @@ import { chatHolder } from "../orchestrator/conductor.ts";
 import type { Orchestrator } from "../orchestrator/orchestrator.ts";
 import type { JobUpdate } from "../repo/checks.ts";
 import * as checks from "../repo/checks.ts";
-import { fingerprint } from "../repo/repo.ts";
+import { fingerprint, workingTreeId } from "../repo/repo.ts";
 import type { Trust } from "../repo/trust.ts";
 import type { Changes } from "./changes.ts";
-import { type Host, turnChecks } from "./turn_checks.ts";
+import { type Host, type TakenStart, turnChecks } from "./turn_checks.ts";
 
 export interface DeveloperCheckDependencies {
   readonly orchestrator: Pick<Orchestrator, "runChecks">;
@@ -48,20 +48,21 @@ export class DeveloperChecks {
     if (checks.fileOf(task.cwd) === null) return null;
     let isFingerprintPending = true;
     let wroteWhilePending = false;
-    const start = fingerprint(task.cwd).finally(() => {
+    const start = Promise.all([fingerprint(task.cwd), this.treeAtStart(task.cwd)]).finally(() => {
       isFingerprintPending = false;
     });
     reportedWhenAwaited(start);
     let check: ((context: StopContext) => Promise<string | null>) | null = null;
     return {
       beforeStop: async (context: StopContext): Promise<string | null> => {
-        const atStart = await start;
-        check ??= turnChecks(
-          task.cwd,
-          wroteWhilePending ? null : atStart,
-          this.hostFor(request),
+        const [atStart, tree] = await start;
+        check ??= turnChecks({
+          cwd: task.cwd,
+          fingerprint: wroteWhilePending ? null : atStart,
+          tree: wroteWhilePending ? null : tree,
+          host: this.hostFor(request),
           signal,
-        );
+        });
         return check(context);
       },
       noteFileWrite: (): void => {
@@ -73,11 +74,21 @@ export class DeveloperChecks {
     };
   }
 
+  private refusal(): checks.ChecksRefusal {
+    return this.dependencies.trust?.refusal ?? checks.NEVER_REFUSED;
+  }
+
+  private async treeAtStart(cwd: string): Promise<string | null> {
+    const declared = checks.loadOrNone(cwd, { refusal: this.refusal() });
+    const isComparing = [...(declared?.commands.values() ?? [])].some((command) => command.newOnly);
+    return isComparing ? workingTreeId(cwd) : null;
+  }
+
   private hostFor({ task, ask, signal, beforeCommands }: CheckRequest): Host {
-    const { orchestrator, changes, human, trust } = this.dependencies;
+    const { orchestrator, changes, human } = this.dependencies;
     const chat = task.channel;
     return {
-      refusal: trust?.refusal ?? checks.NEVER_REFUSED,
+      refusal: this.refusal(),
       notify: (text: string): Promise<void> => human.notify(chat, text),
       allowed: (declared: checks.Checks, commandSignal?: AbortSignal): Promise<string | null> => {
         const lines = [...declared.commands].map(
@@ -87,12 +98,12 @@ export class DeveloperChecks {
       },
       run: async (
         declared: checks.Checks,
-        before: checks.TakenFingerprint,
-        commandSignal?: AbortSignal,
+        { before, since, signal: commandSignal }: TakenStart,
       ): Promise<CheckResult[]> => {
         await beforeCommands();
         return orchestrator.runChecks(task.cwd, declared, {
           before,
+          since,
           signal: commandSignal,
           report: (job: JobUpdate): void => human.job(chat, job),
           holder: chatHolder(chat),

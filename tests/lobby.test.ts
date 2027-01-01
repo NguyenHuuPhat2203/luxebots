@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
@@ -7,6 +8,7 @@ import { IT_DEPARTMENT, Roster } from "../src/agents/roster.ts";
 import { FakeBrain } from "../src/brains/brain.ts";
 import { InMemorySessionStore } from "../src/brains/sessions.ts";
 import { Approvals } from "../src/chat/approvals.ts";
+import { DeveloperChecks, type StopCheck } from "../src/chat/developer_checks.ts";
 import { FakeChatHumans } from "../src/chat/humans.ts";
 import type { Lobby } from "../src/chat/lobby.ts";
 import {
@@ -17,18 +19,22 @@ import {
   routeForMode,
 } from "../src/chat/message_routing.ts";
 import { Steering } from "../src/chat/steering.ts";
+import { TurnAftermath } from "../src/chat/turn_aftermath.ts";
 import {
   AUTO,
   type BrainRequest,
   type BrainResult,
+  newAgentTask,
   newBrainResult,
   type RequestHooks,
   type TraceListener,
 } from "../src/core/domain.ts";
-import { CHECKS_FILE } from "../src/core/flow.ts";
+import { CHECKS_FILE, type CheckResult } from "../src/core/flow.ts";
 import { DESK } from "../src/mail/inbox.ts";
 import { Orchestrator } from "../src/orchestrator/orchestrator.ts";
+import type { ChecksRun } from "../src/orchestrator/runner.ts";
 import { EventStore } from "../src/orchestrator/store.ts";
+import { type Checks, runChecks } from "../src/repo/checks.ts";
 import { Latch } from "../src/std/aio.ts";
 import { freshHome, lobbyDependencies, newLobby, temporaryFolder } from "./support/helpers.ts";
 import { LOW_EFFORT_ROUTE } from "./support/scripts.ts";
@@ -431,4 +437,120 @@ test("test_the_router_is_asked_only_when_its_answer_can_change_where_a_message_g
   assert.equal(brain.routerCalls, 2, "words typed into a running turn are not routed again");
   assert.equal(brain.developed.at(-1)?.instruction, "and the tests");
   assert.equal(brain.developed.at(-1)?.model, brain.developed.at(-2)?.model, "on the same model");
+});
+
+const checkedTurns = (refusal: () => string | null, said: string[]): DeveloperChecks =>
+  new DeveloperChecks({
+    orchestrator: {
+      runChecks: (
+        repo: string,
+        declaredChecks: Checks,
+        run: ChecksRun = {},
+      ): Promise<CheckResult[]> =>
+        runChecks(repo, { declared: declaredChecks, since: run.since, before: run.before }),
+    },
+    trust: { refusal },
+    changes: null,
+    human: {
+      notify: async (_chat: string, text: string): Promise<void> => void said.push(text),
+      job: (): void => {},
+    },
+  });
+
+const checkOf = (developerChecks: DeveloperChecks, repo: string): StopCheck | null =>
+  developerChecks.prepare({
+    task: newAgentTask({ channel: "web:1", instruction: "x", cwd: repo }),
+    ask: async () => null,
+    signal: new AbortController().signal,
+    beforeCommands: async () => {},
+  });
+
+test("test_a_turn_is_sent_back_with_only_the_findings_its_own_change_added", async () => {
+  const repo = temporaryFolder();
+  execFileSync("git", ["init", "-q"], { cwd: repo });
+  const errors = path.join(repo, "errors.txt");
+  const checker =
+    "process.stdout.write(require('fs').readFileSync('errors.txt', 'utf-8')); process.exit(1)";
+  const argv = JSON.stringify([process.execPath.replaceAll("\\", "/"), "-e", checker]);
+  declared(repo, `[checks.types]\nrun = ${argv}\nnew_only = true\n`);
+  const developerChecks = checkedTurns(() => null, []);
+  const turn = async (...rounds: string[]): Promise<string[]> => {
+    const check = checkOf(developerChecks, repo);
+    await check?.settled();
+    const backs: string[] = [];
+    for (const text of rounds) {
+      writeFileSync(errors, text);
+      backs.push((await check?.beforeStop({ wroteFile: true })) ?? "");
+    }
+    return backs;
+  };
+  const [first] = await turn("a.ts(1,1): old\n");
+  assert.match(first, /no earlier run on these same files/);
+  const rounds = await turn(
+    "a.ts(2,1): old\na.ts(5,1): added\n",
+    "a.ts(2,1): old\na.ts(6,1): other\n",
+  );
+  for (const [position, added] of ["a.ts(5,1): added", "a.ts(6,1): other"].entries()) {
+    assert.ok(
+      rounds[position].includes(`${added}\n  (older findings, not listed: 1)`),
+      rounds[position],
+    );
+    assert.doesNotMatch(rounds[position], /: old/);
+  }
+});
+
+test("test_a_folder_without_checks_hears_once_which_it_could_declare_after_a_turn_that_left_a_change", async () => {
+  const repo = temporaryFolder();
+  mkdirSync(path.join(repo, "node_modules", ".bin"), { recursive: true });
+  writeFileSync(path.join(repo, "node_modules", ".bin", "tsc"), "");
+  writeFileSync(path.join(repo, "tsconfig.json"), "{}");
+  const said: string[] = [];
+  let refused: string | null = "this folder is not trusted (/trust)";
+  let changed: string[] = ["src/app.ts"];
+  const aftermath = new TurnAftermath({
+    changes: { files: () => changed, turnEnded: async () => [] },
+    canvas: null,
+    conductor: { wake: (): void => {}, shared: () => [], elsewhere: () => [] },
+    memory: { journalNotes: async (): Promise<void> => {} },
+    trust: { refusal: () => refused },
+    notify: async (_chat: string, text: string): Promise<void> => void said.push(text),
+  });
+  const turn = (): Promise<void> =>
+    aftermath.settle({ chat: "web:1", cwd: repo, seat: null, ended: "done", data: null });
+  assert.equal(
+    checkOf(
+      checkedTurns(() => null, said),
+      repo,
+    ),
+    null,
+    "no hook without a file",
+  );
+  await turn();
+  assert.deepEqual(said, [], "not trusted");
+  refused = null;
+  changed = [];
+  await turn();
+  assert.deepEqual(said, [], "nothing changed");
+  changed = ["src/app.ts"];
+  await turn();
+  await turn();
+  assert.equal(said.length, 1);
+  assert.match(said[0], /^no checks are declared .*Found here: tsc\. .*:\n\n\[checks\.tsc\]\n/);
+
+  const declaredRepo = temporaryFolder();
+  mkdirSync(path.join(declaredRepo, "node_modules", ".bin"), { recursive: true });
+  writeFileSync(path.join(declaredRepo, "node_modules", ".bin", "tsc"), "");
+  writeFileSync(path.join(declaredRepo, "tsconfig.json"), "{}");
+  declared(declaredRepo, "");
+  const heard: string[] = [];
+  const other = new TurnAftermath({
+    changes: { files: () => ["src/app.ts"], turnEnded: async () => [] },
+    canvas: null,
+    conductor: { wake: (): void => {}, shared: () => [], elsewhere: () => [] },
+    memory: { journalNotes: async (): Promise<void> => {} },
+    trust: null,
+    notify: async (_chat: string, text: string): Promise<void> => void heard.push(text),
+  });
+  await other.settle({ chat: "web:1", cwd: declaredRepo, seat: null, ended: "done", data: null });
+  assert.deepEqual(heard, [], "a folder with a checks file is told nothing");
 });

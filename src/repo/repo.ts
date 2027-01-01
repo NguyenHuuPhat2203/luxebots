@@ -57,6 +57,7 @@ const MAX_SEARCH_HITS = 30;
 const SEARCH_LISTING_KEPT_MS = 2000;
 const MAX_SEARCH_LISTINGS = 16;
 const FILES_HASHED_AT_ONCE = 16;
+const FILES_PER_HASH_OBJECT = 64;
 const GIT_READ_TIMEOUT_MS = 30_000;
 const MAX_GIT_OUTPUT_BYTES: number = 1 << 30;
 const MAX_GIT_ERROR_CHARS = 200;
@@ -414,6 +415,40 @@ export async function fingerprint(repo: string): Promise<string | null> {
     }
   }
   return hash.digest("hex");
+}
+
+function indexedBlobs(index: Buffer): Map<string, string> {
+  return new Map(
+    splitNul(index).map((entry) => {
+      const tab = entry.indexOf("\t");
+      return [entry.slice(tab + 1), entry.slice(0, tab).split(" ")[1]];
+    }),
+  );
+}
+
+export async function workingTreeId(repo: string): Promise<string | null> {
+  const [index, changed, untracked] = await Promise.all([
+    gitOutput(["ls-files", "-s", "-z"], repo),
+    gitOutput(["diff", "--name-only", "-z", "--relative", "--no-renames", "--no-ext-diff"], repo),
+    gitOutput(["ls-files", "-z", "--others", "--exclude-standard"], repo),
+  ]);
+  if (index === null || changed === null || untracked === null) return null;
+  const blobs = indexedBlobs(index);
+  const toHash: string[] = [];
+  for (const name of [...splitNul(changed), ...splitNul(untracked)]) {
+    const stats = statSync(path.join(repo, name), { throwIfNoEntry: false });
+    if (stats === undefined) blobs.delete(name);
+    else if (stats.isFile()) toHash.push(name);
+  }
+  for (let start = 0; start < toHash.length; start += FILES_PER_HASH_OBJECT) {
+    const batch = toHash.slice(start, start + FILES_PER_HASH_OBJECT);
+    const hashed = await gitOutput(["hash-object", "--", ...batch], repo);
+    if (hashed === null) return null;
+    const ids = hashed.toString("utf-8").split("\n");
+    for (const [position, name] of batch.entries()) blobs.set(name, ids[position]);
+  }
+  const entries = [...blobs].map(([name, id]) => `${name}${NUL}${id}`).sort(compareCodePoints);
+  return createHash("sha256").update(entries.join(NUL)).digest("hex");
 }
 
 async function gitFiles(repo: string): Promise<string[] | null> {
