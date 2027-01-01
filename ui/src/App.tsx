@@ -480,6 +480,7 @@ export default function App(p: { status: StatusBody | null }) {
                       <SettingsPanel
                         tab={tab}
                         conns={conns}
+                        personal={status?.user === ""}
                         reload={feed.loadConns}
                         onFlows={flowsMoved}
                         fetchInbox={() => {

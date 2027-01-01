@@ -330,6 +330,11 @@ export class Lobby {
     return this.turns.running(chat);
   }
 
+  /** How many chats currently have a turn running or waiting in line. */
+  activeCount(): number {
+    return this.turns.activeCount();
+  }
+
   /** The folder `chat` works in. */
   private where(chat: string): string {
     return this.copies?.where(chat) ?? this.cwd;

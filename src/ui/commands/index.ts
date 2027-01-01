@@ -10,7 +10,7 @@ import { chatSource } from "../../core/uilog.ts";
 import { isAbort } from "../../std/aio.ts";
 import { errorText } from "../../std/compat.ts";
 import { type AppCommand, type Call, type Part, partition, type Say } from "./part.ts";
-import { ADMIN, appBarred, HELP, ROUTE } from "./table.ts";
+import { ADMIN, appBarred, HELP, MOBILE_COMMANDS, ROUTE } from "./table.ts";
 
 export class Commands {
   private readonly table = new Map<string, Part[string]>();
@@ -58,7 +58,9 @@ export class Commands {
       const run = this.table.get(cmd);
       // typed in an app's chat `/logout` and the apps' commands would sign the harness out or put
       // a token on its servers; a secret was refused before it got here and is not worded here
-      if (origin && appBarred(cmd, this.apps.keys())) {
+      if (call.via === "mobile" && !MOBILE_COMMANDS.includes(cmd)) {
+        await say(`${cmd} is not allowed from mobile`);
+      } else if (origin && appBarred(cmd, this.apps.keys())) {
         await say(`${cmd}: ${ROUTE} (keys stay off ${origin.label})`);
       } else if (ADMIN.includes(cmd) && !call.admin) {
         await say(`${cmd} is for this server's admin`);

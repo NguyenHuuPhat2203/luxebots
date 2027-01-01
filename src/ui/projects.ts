@@ -4,6 +4,7 @@ import path from "node:path";
 import type { Brain } from "../brains/brain.ts";
 import { projectDir, projectsOf, userProjectDir } from "../core/home.ts";
 import type { ProjectRow } from "../core/wire.ts";
+import { inFlight } from "../orchestrator/state.ts";
 import { errorText, isDir, isFile, resolveReal } from "../std/compat.ts";
 import { BadRequest, REPO_HEADER, type Req } from "./http.ts";
 import { buildProject, type Project, type Shared } from "./project.ts";
@@ -24,7 +25,19 @@ export type Server = Omit<Shared, "editorKit" | "slots"> & {
   readonly projects: Projects;
   /** the desktop app runs this server: a page in a browser is a chat channel */
   readonly app: boolean;
+  /** this computer's hostname, shown as the default machine name in the mobile app */
+  readonly host?: string;
 };
+
+/** How many features of `p` currently have in-flight work (0 while flows are off). */
+function activeFeatureCount(p: Project): number {
+  if (!p.orch.flowsOn) return 0;
+  let count = 0;
+  for (const fid of p.orch.featureIds()) {
+    if (inFlight(p.orch.feature(fid)).length > 0) count++;
+  }
+  return count;
+}
 
 export class Projects {
   /** `${user}\0${workspace}` -> project */
@@ -154,13 +167,17 @@ export class Projects {
     return this.remote ? p.workspace : p.repo;
   }
 
-  /** What the web UI lists for `user`: every project they can switch to whose folder is still there, and how many slips wait in it (none in one not built yet). */
+  /** What the web UI lists for `user`: every project they can switch to whose folder is still there, how many slips wait in it, and how many agents are running (0 in one not built yet). */
   list(user: string): ProjectRow[] {
     return this.known(user)
       .filter((repo) => this.remote || isDir(repo))
       .map((repo) => {
         const p = this.built.get(`${user}\u0000${repo}`);
-        return { repo, waiting: p === undefined ? 0 : listSlips(p).length };
+        return {
+          repo,
+          waiting: p === undefined ? 0 : listSlips(p).length,
+          running: p === undefined ? 0 : p.lobby.activeCount() + activeFeatureCount(p),
+        };
       });
   }
 

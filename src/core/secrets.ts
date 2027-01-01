@@ -137,6 +137,19 @@ const prefixed =
 
 const plain: SecretCheck = async (value) => oneLine(value);
 
+const BASE64URL_32 = /^[A-Za-z0-9_-]{43}$/;
+
+/** A canonical unpadded base64url-encoded 32-byte key (AES-256 mobile device key). */
+const base64url32: SecretCheck = async (value) => {
+  if (!BASE64URL_32.test(value)) {
+    throw new SecretError("a base64url-encoded 32-byte key is expected");
+  }
+  const decoded = Buffer.from(value, "base64url");
+  if (decoded.byteLength !== 32 || decoded.toString("base64url") !== value) {
+    throw new SecretError("a base64url-encoded 32-byte key is expected");
+  }
+};
+
 /** Every name luxebots keeps, by name without its scope. */
 export const KNOWN: Readonly<Record<string, KnownSecret>> = {
   "anthropic.api_key": {
@@ -218,6 +231,12 @@ export const KNOWN: Readonly<Record<string, KnownSecret>> = {
     where: "/routine slack <id> <webhook url>",
     scoped: true,
     check: prefixed("https://hooks.slack.com/services/", "a Slack incoming webhook"),
+  },
+  "mobile.device_key": {
+    label: "Mobile device E2E key",
+    where: "/mobile pair",
+    scoped: true,
+    check: base64url32,
   },
 };
 

@@ -26,6 +26,7 @@ import { gateKey } from "../core/flow.ts";
 import type { GitConfig } from "../core/git_config.ts";
 import { home, memoryDir, projectDir } from "../core/home.ts";
 import type { McpConfig } from "../core/mcp.ts";
+import type { MobileDevices } from "../core/mobile.ts";
 import { NotesJournal } from "../core/notes_journal.ts";
 import type { Secrets } from "../core/secrets.ts";
 import { Settings } from "../core/settings.ts";
@@ -62,12 +63,14 @@ import { inboxCommands, routineCommands } from "./commands/inbox.ts";
 import { Commands } from "./commands/index.ts";
 import { mcpCommands } from "./commands/mcp.ts";
 import { memoryCommands } from "./commands/memory.ts";
+import { mobileCommands } from "./commands/mobile.ts";
 import { type Develop, retroCommands } from "./commands/retro.ts";
 import { secretCommands } from "./commands/secrets.ts";
 import { contextCommands, type SteerFn } from "./commands/session.ts";
 import { setupCommands } from "./commands/setup.ts";
 import { subagentCommands } from "./commands/subagent.ts";
 import { updateCommands } from "./commands/update.ts";
+import type { RemotePolicy } from "./http.ts";
 import { LIVE, SLIP } from "./lines.ts";
 import { Subagents } from "./subagents.ts";
 
@@ -362,6 +365,12 @@ export interface Shared {
   readonly git: GitConfig | null;
   /** a personal install's MCP servers for the agents; null on a company server */
   readonly mcp: McpConfig | null;
+  /** a personal install's paired mobile devices; null on a company server or light chat app */
+  readonly mobile: MobileDevices | null;
+  /** live remote-access policy for `/mobile pair` */
+  readonly remotePolicy?: RemotePolicy;
+  /** this computer's hostname override, if any */
+  readonly host?: string;
   /** the home's credentials (`core/secrets.ts`) */
   readonly secrets: Secrets;
   /** the chat apps by name (none on a company server) */
@@ -485,6 +494,7 @@ function commandsOf(
       retroCommands(p.orch, p.retro, p.changes, p.memory, develop),
       autoresearchCommands(p.autoresearch),
       memoryCommands(p.log, p.memory, place.memoryRepo, apps),
+      mobileCommands(place.remote ? null : shared.mobile, shared.remotePolicy, shared.host),
       appCommands(shared.apps),
       appChatCommands(),
     ],

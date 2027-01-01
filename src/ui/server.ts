@@ -4,7 +4,7 @@ import type { Users } from "../core/users.ts";
 import { isAbort, sleep } from "../std/aio.ts";
 import { errorText } from "../std/compat.ts";
 import type { EditorEndpoint } from "./editor/chat.ts";
-import { authed, OwnHostOnly, type Route, router, SameOrigin } from "./http.ts";
+import { authed, RemoteGate, type RemotePolicy, type Route, router, SameOrigin } from "./http.ts";
 import type { Server } from "./projects.ts";
 import { canvasRoutes } from "./routes/canvas.ts";
 import { changeRoutes } from "./routes/changes.ts";
@@ -13,6 +13,7 @@ import { codeRoutes } from "./routes/code.ts";
 import { exportRoutes } from "./routes/export.ts";
 import { featureRoutes } from "./routes/features.ts";
 import { memoryRoutes } from "./routes/memory.ts";
+import { mobileRoutes } from "./routes/mobile.ts";
 import { repoRoutes } from "./routes/repo.ts";
 import { sessionRoutes } from "./routes/session.ts";
 import { settingsRoutes } from "./routes/settings.ts";
@@ -39,11 +40,13 @@ export interface AppOptions {
   readonly users?: Users;
   readonly period?: number;
   readonly light?: boolean;
+  /** Personal install: live remote-access policy (default: off, strict OwnHostOnly + SameOrigin). */
+  readonly remote?: RemotePolicy;
 }
 
 /** `s` = the registry of projects and what they share (`compose` builds it). `editor` = the endpoint VS Code talks to. */
 export function createApp(s: Server, editor: EditorEndpoint, opts: AppOptions = {}): App {
-  const { users = null, period = CLOCK, light = false } = opts;
+  const { users = null, period = CLOCK, light = false, remote } = opts;
   const lifespan = new AbortController();
   let tasks: Promise<unknown>[] = [];
 
@@ -93,28 +96,40 @@ export function createApp(s: Server, editor: EditorEndpoint, opts: AppOptions = 
 
   async function stop(): Promise<void> {
     lifespan.abort();
+    s.mobile?.closeAllStreams();
     // the runs are aborted while the clock ends; a round of it may start one more as it ends
     await Promise.allSettled([...tasks, s.projects.stop()]);
     await s.projects.stop();
+    s.mobile?.flushReplayFloors();
   }
 
+  const off: RemotePolicy = () => ({ on: false, origins: [] });
+  const remotePolicy = remote ?? off;
+  const apiRoutes: Route[] = [
+    ...featureRoutes(s),
+    ...slipRoutes(s),
+    ...exportRoutes(s),
+    ...chatRoutes(s),
+    ...changeRoutes(s),
+    ...canvasRoutes(s),
+    ...codeRoutes(s),
+    ...repoRoutes(s),
+    ...settingsRoutes(s),
+    ...memoryRoutes(s),
+  ];
   const routes: Route[] = [
     ...staticRoutes(),
     ...sessionRoutes(users),
     ...authed(users, [
-      ...featureRoutes(s),
-      ...slipRoutes(s),
-      ...exportRoutes(s),
-      ...chatRoutes(s),
-      ...changeRoutes(s),
-      ...canvasRoutes(s),
-      ...codeRoutes(s),
-      ...repoRoutes(s),
-      ...settingsRoutes(s),
-      ...memoryRoutes(s),
+      ...apiRoutes,
+      ...(users === null ? mobileRoutes(s, apiRoutes, remotePolicy) : []),
       [["POST"], /^\/v1\/chat\/completions$/, (req, res) => editor.completions(req, res)],
     ]),
   ];
-  const handler = SameOrigin(router(routes));
-  return { handler: users === null ? OwnHostOnly(handler) : handler, start, stop };
+  const inner = router(routes);
+  return {
+    handler: users === null ? RemoteGate(remotePolicy, inner) : SameOrigin(inner),
+    start,
+    stop,
+  };
 }

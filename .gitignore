@@ -7,3 +7,5 @@ workspaces/
 release/
 desktop/node_modules/
 desktop/.cache/
+mobile/dist/
+mobile/node_modules/

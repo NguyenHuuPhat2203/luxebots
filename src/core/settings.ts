@@ -2,7 +2,8 @@
  * What `/settings` keeps, edited from the chat box: per-role model/effort overrides, how long
  * agents' conversations stay cached, whether the gated flow is on, which tool calls ask a
  * human first, whether a watchdog reviews the chat developer's turns (and on which model), what a
- * feature may cost, what all agents together may cost in a day, and how many work at once.
+ * feature may cost, what all agents together may cost in a day, how many work at once, and
+ * whether remote mobile web access is enabled (and for which browser origins).
  *
  * Precedence when a role is spawned: this file > the feature's (or lobby's) picked model.
  */
@@ -31,6 +32,48 @@ export const APPROVAL_NOTE: Record<Approval, string> = {
   "always-ask": "the developer asks before it writes a file, runs a command or starts a subagent",
 };
 
+/** Persisted remote mobile access configuration (`/settings remote`). */
+export interface RemoteConfig {
+  readonly on: boolean;
+  readonly origins: readonly string[];
+}
+
+const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]", "::1"]);
+
+/**
+ * Validate and normalize one allowed browser origin for remote mobile access: allows
+ * `https://...`, loopback `http://` (`localhost`, `127.0.0.1`, `[::1]`), or explicit `*`.
+ * Returns the normalized origin without a trailing slash, or null when refused.
+ */
+export function validRemoteOrigin(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (trimmed === "") return null;
+  if (trimmed === "*") return "*";
+  let url: URL;
+  try {
+    url = new URL(trimmed);
+  } catch {
+    return null;
+  }
+  if (url.username !== "" || url.password !== "" || url.origin === "null") return null;
+  if (url.protocol === "https:") return url.origin;
+  if (url.protocol === "http:" && LOOPBACK_HOSTS.has(url.hostname)) return url.origin;
+  return null;
+}
+
+/** Deduplicate and normalize allowed remote origins, dropping any invalid entries. */
+function cleanOrigins(raw: readonly unknown[]): string[] {
+  return [
+    ...new Set(
+      raw.flatMap((o) => {
+        if (typeof o !== "string") return [];
+        const valid = validRemoteOrigin(o);
+        return valid === null ? [] : [valid];
+      }),
+    ),
+  ];
+}
+
 interface RoleModel {
   readonly model: string | null;
   readonly effort: Effort | null;
@@ -47,9 +90,10 @@ interface Data {
   cost?: { usd: number };
   daily?: { usd: number };
   parallel?: { agents: number };
+  remote?: { on: boolean; origins: string[] };
 }
 
-const SWITCHES = ["cache", "flows", "approval"];
+const SWITCHES = ["cache", "flows", "approval", "remote"];
 
 const isObject = (x: unknown): x is Record<string, unknown> =>
   typeof x === "object" && x !== null && !Array.isArray(x);
@@ -90,6 +134,12 @@ function read(held: Record<string, unknown>): Data {
   }
   if (isObject(parallel) && Number.isInteger(parallel.agents) && Number(parallel.agents) > 0) {
     data.parallel = { agents: Number(parallel.agents) };
+  }
+  const { remote } = held;
+  if (isObject(remote)) {
+    const origins = Array.isArray(remote.origins) ? cleanOrigins(remote.origins) : [];
+    const on = remote.on === true;
+    if (on || origins.length > 0) data.remote = { on, origins };
   }
   return data;
 }
@@ -204,6 +254,20 @@ export class Settings {
     this.save(data);
   }
 
+  /** Whether remote mobile access is enabled and which browser origins are allowed (`/settings remote`). */
+  remote(): RemoteConfig {
+    const r = this.load().remote;
+    return { on: r?.on === true, origins: r ? [...r.origins] : [] };
+  }
+
+  setRemote(on: boolean, origins?: readonly string[]): void {
+    const data = this.load();
+    const kept = origins === undefined ? (data.remote?.origins ?? []) : cleanOrigins(origins);
+    if (on || kept.length > 0) data.remote = { on, origins: kept };
+    else delete data.remote;
+    this.save(data);
+  }
+
   describe(): string {
     const data = this.load();
     const lines = Object.entries(data.roles).map(
@@ -223,6 +287,11 @@ export class Settings {
         : []),
       ...(data.parallel
         ? [`parallel: at most ${data.parallel.agents} of the agents work at once`]
+        : []),
+      ...(data.remote?.on
+        ? [
+            `remote: on (${data.remote.origins.length > 0 ? data.remote.origins.join(", ") : "no origins"})`,
+          ]
         : []),
     ];
     if (lines.length === 0) {

@@ -1,6 +1,7 @@
 /** The chat box and what surrounds it: status, the project switch, the one input, what was said, the live stream. */
 import { randomUUID } from "node:crypto";
 import type { ServerResponse } from "node:http";
+import { hostname } from "node:os";
 import { ForkRefused } from "../../chat/context.ts";
 import { asEffort, asImageType, type Image } from "../../core/domain.ts";
 import { chatSource } from "../../core/uilog.ts";
@@ -43,7 +44,7 @@ function attached(raw: unknown): Image[] | string | null {
 }
 
 export function chatRoutes(
-  s: Pick<Server, "projects" | "auth" | "apps" | "nothing" | "meter" | "luxebots" | "app">,
+  s: Pick<Server, "projects" | "auth" | "apps" | "nothing" | "meter" | "luxebots" | "app" | "host">,
 ): Route[] {
   const { projects, auth, apps, nothing, meter, luxebots } = s;
   const cur = (req: Req): Project => projects.of(req);
@@ -74,6 +75,7 @@ export function chatRoutes(
       email: req.user.admin ? auth.email() : "",
       flows: p.orch.flowsOn,
       copies: await copies,
+      host: s.host ?? hostname(),
     };
     sendJson(res, body);
   }
@@ -141,8 +143,8 @@ export function chatRoutes(
         chat,
         kit: nothing,
         admin: req.user.admin,
-        via: "web",
-        origin: host === "" ? undefined : `${req.scheme}://${host}`,
+        via: req.via ?? "web",
+        origin: req.via === "mobile" || host === "" ? undefined : `${req.scheme}://${host}`,
       });
       return sendJson(res, { ok: true });
     }

@@ -1,6 +1,15 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { routineLine, settingsLine, type When, whenLine } from "../../ui/src/lines.ts";
+import {
+  mobileRenameLine,
+  mobileRevokeLine,
+  mobileUrlLine,
+  remoteLine,
+  routineLine,
+  settingsLine,
+  type When,
+  whenLine,
+} from "../../ui/src/lines.ts";
 
 const w: When = { every: "daily", day: "mon", time: "09:30", n: "30", unit: "m" };
 
@@ -35,4 +44,51 @@ test("test_Settings_forms_send_the_lines_a_person_would_type", () => {
     routineLine("custom", { ...w, every: "weekly" }, "haiku", "a\nb"),
     "/routine add weekly mon 09:30 haiku a\nb",
   );
+});
+
+test("test_remoteLine_formats_settings_remote_commands", () => {
+  const cases: readonly [string, boolean, string, string][] = [
+    ["off with empty origins", false, "", "/settings remote off"],
+    ["off ignores leftover origins", false, "https://mobile.example.com", "/settings remote off"],
+    [
+      "on with single origin",
+      true,
+      "https://mobile.example.com",
+      "/settings remote on https://mobile.example.com",
+    ],
+    [
+      "on with comma and whitespace separated origins",
+      true,
+      " https://a.example.com, https://b.example.com ",
+      "/settings remote on https://a.example.com https://b.example.com",
+    ],
+    [
+      "on with newline and multiple commas",
+      true,
+      "https://a.example.com,\n  http://localhost:5173 , , *",
+      "/settings remote on https://a.example.com http://localhost:5173 *",
+    ],
+    ["on with whitespace only", true, "   ", ""],
+    ["on with commas only", true, " , , ", ""],
+  ];
+  for (const [name, on, origins, want] of cases) {
+    assert.equal(remoteLine(on, origins), want, name);
+  }
+});
+
+test("test_mobile_command_lines_format_url_revoke_and_rename", () => {
+  assert.equal(
+    mobileUrlLine(" https://pc.tailnet.ts.net "),
+    "/mobile url https://pc.tailnet.ts.net",
+  );
+  assert.equal(mobileUrlLine(""), "");
+  assert.equal(mobileUrlLine("   "), "");
+
+  assert.equal(mobileRevokeLine("ab12"), "/mobile revoke ab12");
+  assert.equal(mobileRevokeLine("  ab12  "), "/mobile revoke ab12");
+  assert.equal(mobileRevokeLine("   "), "");
+
+  assert.equal(mobileRenameLine("ab12", " My Phone "), "/mobile rename ab12 My Phone");
+  assert.equal(mobileRenameLine("ab12", "   "), "");
+  assert.equal(mobileRenameLine("", "Phone"), "");
 });

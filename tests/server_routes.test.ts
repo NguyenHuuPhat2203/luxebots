@@ -499,7 +499,7 @@ test("test_a_new_task_goes_to_who_the_human_picked_and_its_project_says_how_many
     assert.deepEqual([f.state, f.chat], ["spec_gate", "web:0000000a"]);
     rmSync(gone, { recursive: true });
     const rows = await (await fetch(`${server.url}/api/projects`)).json();
-    assert.deepEqual(rows, [{ repo: project.repo, waiting: 1 }]); // a folder that is gone is not listed
+    assert.deepEqual(rows, [{ repo: project.repo, waiting: 1, running: 0 }]); // a folder that is gone is not listed
   } finally {
     await server.close();
   }

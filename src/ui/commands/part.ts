@@ -3,8 +3,8 @@ import type { Toolkit } from "../../core/domain.ts";
 
 export type Say = (text: string) => Promise<void>;
 
-/** Where a command was typed: the web UI (the owner's), VS Code, or a chat app's bridge. */
-export type Via = "web" | "editor" | "app";
+/** Where a command was typed: the web UI (the owner's), VS Code, a chat app's bridge, or a paired mobile device. */
+export type Via = "web" | "editor" | "app" | "mobile";
 
 /**
  * What differs from one call to the next, as `Commands.run` takes it. `chat` = the lobby chat

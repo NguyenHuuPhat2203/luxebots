@@ -19,6 +19,7 @@ import { Steering } from "../../src/chat/steering.ts";
 import { Watchdog } from "../../src/chat/watchdog.ts";
 import { compose, type Personal } from "../../src/cli.ts";
 import { home } from "../../src/core/home.ts";
+import { MobileDevices } from "../../src/core/mobile.ts";
 import { Secrets } from "../../src/core/secrets.ts";
 import { Settings } from "../../src/core/settings.ts";
 import { UiLog } from "../../src/core/uilog.ts";
@@ -223,12 +224,13 @@ export interface PersonalApp {
   /** the default project */
   project: Project;
   repo: string;
+  mobile: MobileDevices | null;
 }
 
 export function personalApp(
   dir: string,
   brain: Brain,
-  opts: Partial<Pick<Personal, "inbox" | "bots" | "git" | "mcp">> & {
+  opts: Partial<Pick<Personal, "inbox" | "bots" | "git" | "mcp" | "mobile">> & {
     auth?: ClaudeAuth;
     /** the store the app is built over (default: the one in the test's home) */
     secrets?: Secrets;
@@ -242,12 +244,18 @@ export function personalApp(
   flowsOn();
   const repo = opts.repo ?? path.join(dir, "repo");
   mkdirSync(repo, { recursive: true });
+  const secrets = opts.secrets ?? Secrets.in(home());
+  const mobile =
+    opts.mobile !== undefined
+      ? opts.mobile
+      : new MobileDevices({ file: path.join(home(), "mobile.json"), secrets });
   const personal = {
     repo,
     inbox: opts.inbox ?? null,
     bots: opts.bots ?? null,
     git: opts.git ?? null,
     mcp: opts.mcp ?? null,
+    mobile,
   };
   const { app, projects } = compose(
     {
@@ -256,14 +264,14 @@ export function personalApp(
       users: null,
       personal,
       editorTools: opts.editorTools,
-      secrets: opts.secrets,
+      secrets,
       app: opts.app,
     },
     { period: opts.period },
   );
   const project = projects.for("", "");
   project.trust.set(true);
-  return { app, projects, project, repo };
+  return { app, projects, project, repo, mobile };
 }
 
 /** Where a command is typed in the web UI's default chat: the owner's, no editor tools. */

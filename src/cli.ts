@@ -31,10 +31,11 @@ import { asEffort, EFFORTS } from "./core/domain.ts";
 import { GitConfig } from "./core/git_config.ts";
 import { home, sealHome } from "./core/home.ts";
 import { McpConfig } from "./core/mcp.ts";
+import { MobileDevices } from "./core/mobile.ts";
 import { luxebotsView, ownRelease, VERSION } from "./core/release.ts";
 import { Secrets } from "./core/secrets.ts";
 import { migrateSecrets } from "./core/secrets_migration.ts";
-import { PARALLEL, Settings } from "./core/settings.ts";
+import { PARALLEL, type RemoteConfig, Settings, validRemoteOrigin } from "./core/settings.ts";
 import { Users } from "./core/users.ts";
 import type { LuxebotsView } from "./core/wire.ts";
 import { INBOX_CHAT, Inbox } from "./mail/inbox.ts";
@@ -48,6 +49,7 @@ import { SlackChat } from "./ui/chat_apps/slack_chat.ts";
 import { TelegramChat } from "./ui/chat_apps/telegram_chat.ts";
 import { EditorEndpoint } from "./ui/editor/chat.ts";
 import { EDITOR_TOOLS, type EditorTools, NO_TOOLS } from "./ui/editor/tools.ts";
+import type { RemotePolicy } from "./ui/http.ts";
 import type { Shared } from "./ui/project.ts";
 import { Projects } from "./ui/projects.ts";
 import { type App, type AppOptions, createApp } from "./ui/server.ts";
@@ -64,8 +66,8 @@ import { ApiError, Client } from "./ui/tui/client.ts";
 import type { Terminal, TerminalInput } from "./ui/tui/screen.ts";
 
 const USAGE =
-  "usage: luxebots [-h] [--version] [--port PORT] [--open] {serve,user,secret,chat} ...\n" +
-  "       luxebots serve [--port PORT]\n" +
+  "usage: luxebots [-h] [--version] [--port PORT] [--host ADDR] [--remote ORIGIN]... [--open] {serve,user,secret,chat} ...\n" +
+  "       luxebots serve [--port PORT] [--host ADDR]\n" +
   "       luxebots user {add,remove,list} [name] [--admin]\n" +
   "       luxebots secret {list,set,drop} [name] [--no-check]\n" +
   "       luxebots chat [--port PORT] [--continue] [--model MODEL] [--effort EFFORT] [-p TEXT]";
@@ -84,6 +86,8 @@ export interface Personal {
   readonly git: GitConfig | null;
   /** the owner's MCP servers for the agents (`<home>/mcp.json`); null: none here (tests) */
   readonly mcp: McpConfig | null;
+  /** paired mobile devices (`<home>/mobile.json`); null: none (company server or terminal chat) */
+  readonly mobile?: MobileDevices | null;
 }
 
 /** What a process is made of: its identity, its brain, and a personal install's or a company server's own. */
@@ -104,6 +108,14 @@ interface Parts {
   readonly luxebots?: () => LuxebotsView;
   /** the desktop app runs it (`--app`); default: no */
   readonly app?: boolean;
+  /** extra browser origins allowed for remote mobile access (`--remote`), combined with `settings.json` */
+  readonly remoteOrigins?: readonly string[];
+}
+
+/** Combine persisted `settings.json` remote config with optional `--remote` CLI origins. */
+function effectiveRemote(saved: RemoteConfig, extra: readonly string[]): RemoteConfig {
+  if (extra.length === 0) return saved;
+  return { on: true, origins: [...new Set([...(saved.on ? saved.origins : []), ...extra])] };
 }
 
 /**
@@ -114,7 +126,7 @@ interface Parts {
  */
 export function compose(
   parts: Parts,
-  opts: Pick<AppOptions, "period" | "light"> = {},
+  opts: Pick<AppOptions, "period" | "light" | "remote"> = {},
 ): { app: App; projects: Projects } {
   const { auth, users, personal, editorTools } = parts;
   const settings = new Settings(path.join(home(), "settings.json"));
@@ -152,6 +164,9 @@ export function compose(
     null;
   const git = personal?.git ?? null;
   const mcp = personal?.mcp ?? null;
+  const mobile = personal?.mobile ?? null;
+  const extra = parts.remoteOrigins ?? [];
+  const remote: RemotePolicy = opts.remote ?? (() => effectiveRemote(settings.remote(), extra));
   const luxebots = parts.luxebots ?? (() => luxebotsView());
   const botFactory = parts.bots ?? personal?.bots ?? null;
   const apps = new Map((botFactory?.(hub) ?? []).map((b) => [b.name, b] as const));
@@ -162,6 +177,8 @@ export function compose(
     inbox,
     git,
     mcp,
+    mobile,
+    remotePolicy: users ? undefined : remote,
     secrets,
     apps,
     nothing,
@@ -177,10 +194,10 @@ export function compose(
   );
   if (personal) projects.for("", ""); // the default project exists from the start
   const shell = { nothing, meter, luxebots, app: parts.app ?? false };
-  const server = { projects, auth, inbox, git, mcp, secrets, apps, ...shell };
+  const server = { projects, auth, inbox, git, mcp, mobile, secrets, apps, ...shell };
   const app = createApp(server, editor, {
-    ...(users ? { users } : {}),
     ...opts,
+    ...(users ? { users } : { remote }),
   });
   return { app, projects };
 }
@@ -257,7 +274,7 @@ function chatParts(secrets: Secrets, repo: string): Parts {
     auth,
     brain,
     users: null,
-    personal: { repo, inbox: null, bots: null, git: null, mcp },
+    personal: { repo, inbox: null, bots: null, git: null, mcp, mobile: null },
     editorTools: editorToolsFromEnv(),
     secrets,
   };
@@ -281,6 +298,7 @@ function personalParts(secrets: Secrets): Parts {
     bots,
     git: new GitConfig(path.join(root, "git.json"), { secrets }),
     mcp,
+    mobile: new MobileDevices({ file: path.join(root, "mobile.json"), secrets }),
   };
   return {
     auth,
@@ -415,6 +433,9 @@ export async function runSecret(
 /** The port the server listens on unless told otherwise. */
 const DEFAULT_PORT = 8765;
 
+/** The address the server binds to unless told otherwise. */
+const DEFAULT_HOST = "127.0.0.1";
+
 /**
  * Listen on `port` (it rejects when the port is taken), claim the home (`HomeTaken` when a
  * live record names another process), and only then start the app's lifespan: a process that
@@ -422,11 +443,16 @@ const DEFAULT_PORT = 8765;
  * holds the app, until the server closes. A request that comes before `start` is answered: its
  * project is built when asked for, and `start` leaves a built one as it is.
  */
-async function bind(app: App, port: number, kind: ServerRecord["kind"]): Promise<Server> {
+async function bind(
+  app: App,
+  port: number,
+  kind: ServerRecord["kind"],
+  host = DEFAULT_HOST,
+): Promise<Server> {
   const server = createServer(app.handler);
   const listening = Promise.withResolvers<void>();
   server.once("error", listening.reject);
-  server.listen(port, "127.0.0.1", listening.resolve);
+  server.listen(port, host, listening.resolve);
   await listening.promise;
   const at = server.address();
   const { pid } = process;
@@ -487,8 +513,8 @@ function onSignals(stop: () => Promise<void>, code: number): () => void {
 }
 
 /** `bind` as the server, and the signals stop both and end the process. */
-async function listen(app: App, port: number): Promise<Server> {
-  const server = await bind(app, port, "server");
+async function listen(app: App, port: number, host = DEFAULT_HOST): Promise<Server> {
+  const server = await bind(app, port, "server", host);
   onSignals(async () => {
     await shutdown(server, () => app.stop());
     dropRecord(process.pid);
@@ -686,12 +712,22 @@ async function chatCommand(values: Values, port: number): Promise<number> {
   return code;
 }
 
+/** Brackets raw IPv6 literals when formatting a host into an `http://` URL. */
+export function formatHost(host: string): string {
+  return host.includes(":") && !host.startsWith("[") ? `[${host}]` : host;
+}
+
 /**
  * `luxebots` and `luxebots serve`: the app of this home (`build` makes what it is made of, once
  * nobody else serves the home), until a signal ends it. `open`: the page is opened in the
  * browser once it listens, or at once when this home's app already runs.
  */
-async function serve(build: () => Parts, port: number, open: boolean): Promise<number> {
+async function serve(
+  build: () => Parts,
+  port: number,
+  open: boolean,
+  host = DEFAULT_HOST,
+): Promise<number> {
   const live = await liveRecord();
   if (live && open) {
     openBrowser(`http://127.0.0.1:${live.port}`);
@@ -706,13 +742,27 @@ async function serve(build: () => Parts, port: number, open: boolean): Promise<n
   const parts = build();
   const { app } = compose(parts);
   const root = home();
+  const browserHost = host === "0.0.0.0" || host === "::" ? "127.0.0.1" : host;
+  const shownHost = formatHost(host);
   console.log(
     parts.personal
-      ? `repo ${resolveReal(parts.personal.repo)}\nhome ${root}\nhttp://127.0.0.1:${port}`
-      : `company server\nhome ${root}\nhttp://127.0.0.1:${port}`,
+      ? `repo ${resolveReal(parts.personal.repo)}\nhome ${root}\nhttp://${shownHost}:${port}`
+      : `company server\nhome ${root}\nhttp://${shownHost}:${port}`,
   );
+  if (parts.personal !== null) {
+    const active = effectiveRemote(
+      new Settings(path.join(root, "settings.json")).remote(),
+      parts.remoteOrigins ?? [],
+    );
+    if (active.on) {
+      console.error(
+        `luxebots: remote mobile access is ON for origins [${active.origins.join(", ")}] ` +
+          "(E2E encrypted on /api/mobile/*; local routes remain loopback-only)",
+      );
+    }
+  }
   try {
-    await listen(app, port);
+    await listen(app, port, host);
   } catch (e) {
     const taken = (e as NodeJS.ErrnoException).code === "EADDRINUSE";
     if (!taken && !(e instanceof ClaimError)) throw e;
@@ -725,7 +775,7 @@ async function serve(build: () => Parts, port: number, open: boolean): Promise<n
   // the first look at what is new, so the page that opens knows
   parts.luxebots?.();
   void parts.auth.cli.view();
-  if (open) openBrowser(`http://127.0.0.1:${port}`);
+  if (open) openBrowser(`http://${formatHost(browserHost)}:${port}`);
   return 0;
 }
 
@@ -749,6 +799,21 @@ async function run(argv: string[]): Promise<number> {
   if (!Number.isInteger(port)) {
     throw new UsageError(`argument --port: invalid int value: '${values.port}'`);
   }
+  const rawHost = values.host;
+  if (rawHost !== undefined && rawHost.trim() === "") {
+    throw new UsageError("argument --host: cannot be empty");
+  }
+  const host = rawHost?.trim() ?? DEFAULT_HOST;
+  const remoteOrigins: string[] = [];
+  for (const raw of values.remote ?? []) {
+    const valid = validRemoteOrigin(raw);
+    if (valid === null) {
+      throw new UsageError(
+        `argument --remote: invalid origin '${raw}' (use https://..., http://localhost[:port], http://127.0.0.1[:port], http://[::1][:port], or *)`,
+      );
+    }
+    remoteOrigins.push(valid);
+  }
 
   // before anything reads a credential, whatever an older luxebots kept elsewhere moves into the store
   const secrets = cmd === "user" ? null : await moved();
@@ -770,10 +835,15 @@ async function run(argv: string[]): Promise<number> {
   }
   const store = secrets ?? Secrets.in(home());
   if (cmd !== "serve")
-    return serve(() => ({ ...personalParts(store), app: values.app }), port, values.open);
+    return serve(
+      () => ({ ...personalParts(store), app: values.app, remoteOrigins }),
+      port,
+      values.open,
+      host,
+    );
   if (users.all().length === 0)
     throw new UsageError("no users yet: luxebots user add <name> --admin");
-  return serve(() => serverParts(users, store), port, values.open);
+  return serve(() => serverParts(users, store), port, values.open, host);
 }
 
 /** The command line: runs `argv` (without `node` and the script), answers the exit code. */
@@ -803,6 +873,8 @@ export async function shutdown(
 
 const OPTIONS = {
   port: { type: "string" },
+  host: { type: "string" },
+  remote: { type: "string", multiple: true },
   admin: { type: "boolean", default: false },
   continue: { type: "boolean", default: false },
   model: { type: "string" },

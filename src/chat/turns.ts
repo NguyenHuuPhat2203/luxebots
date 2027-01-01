@@ -138,4 +138,9 @@ export class Turns {
   running(chat: string): boolean {
     return this.handles.has(chat);
   }
+
+  /** How many chats currently have a turn running or waiting in line. */
+  activeCount(): number {
+    return this.handles.size;
+  }
 }

@@ -165,6 +165,11 @@ export const COMMANDS: readonly CommandRow[] = [
     "[<file|feature|topic|#id> | forget <id> [why] | keep <id> | rm <id|file.md> | apply <n> | export]",
     "facts the team recorded (with sources) and the auto memory's files; export for Obsidian",
   ],
+  [
+    "/mobile",
+    "[url <https://...> | pair [origin] | revoke <id> | rename <id> <name>]",
+    "paired mobile devices, this computer's public HTTPS URL, and 5-minute QR pairing",
+  ],
   appRow("telegram", "chat from Telegram: a bot you make with @BotFather"),
   appRow("discord", "chat from Discord DMs: a bot you make in the Discord developer portal"),
   appRow(
@@ -188,9 +193,33 @@ export const ADMIN: readonly string[] = [
   "/settings",
   "/agents",
   "/secret",
+  "/mobile",
   "/slack",
   "/subagent",
   "/autoresearch",
+];
+
+/** Slash commands allowed when typed from a paired mobile device (`via: "mobile"`). */
+export const MOBILE_COMMANDS: readonly string[] = [
+  "/help",
+  "/new",
+  "/clear",
+  "/compact",
+  "/steer",
+  "/btw",
+  "/flow",
+  "/approve",
+  "/reject",
+  "/retry",
+  "/fix",
+  "/cancel",
+  "/delete",
+  "/urgent",
+  "/subagent",
+  "/search",
+  "/learn",
+  "/retro",
+  "/stats",
 ];
 
 /** What `Commands` tells a chat app's chat that types `/logout` or an app's own command: where to type it. */
@@ -244,5 +273,5 @@ export function secretRefusal(said: string, via: Via): string | null {
  * and is the owner's: `Commands` asks this only of a line that came through a bridge.
  */
 export function appBarred(cmd: string, apps: Iterable<string>): boolean {
-  return cmd === "/logout" || [...apps].some((name) => cmd === `/${name}`);
+  return cmd === "/logout" || cmd === "/mobile" || [...apps].some((name) => cmd === `/${name}`);
 }

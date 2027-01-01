@@ -12,6 +12,7 @@ import Scorecard from "./Scorecard";
  *  applies a proposal of the scorecard). Connections show only when the server offers them (`conns`). */
 type Props = {
   conns: Conns | null;
+  personal: boolean;
   reload: () => void;
   onFlows: () => void;
   fetchInbox: () => void;
@@ -23,7 +24,14 @@ const TABS: Record<Tab, (p: Props) => ReactNode> = {
   account: () => <Account />,
   models: (p) => <Models onFlows={p.onFlows} />,
   connections: (p) =>
-    p.conns && <Connections conns={p.conns} reload={p.reload} fetchInbox={p.fetchInbox} />,
+    p.conns && (
+      <Connections
+        conns={p.conns}
+        personal={p.personal}
+        reload={p.reload}
+        fetchInbox={p.fetchInbox}
+      />
+    ),
   routines: () => <Routines />,
   scorecard: (p) => <Scorecard apply={p.retroApply} />,
 };

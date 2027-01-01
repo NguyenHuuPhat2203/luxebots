@@ -13,11 +13,21 @@ import {
   EFFORTS,
   Role,
 } from "../../core/domain.ts";
-import { APPROVAL_NOTE, PARALLEL, type Settings, WATCHDOG_MODEL } from "../../core/settings.ts";
+import {
+  APPROVAL_NOTE,
+  PARALLEL,
+  type Settings,
+  validRemoteOrigin,
+  WATCHDOG_MODEL,
+} from "../../core/settings.ts";
 import type { SettingsStatus } from "../../core/wire.ts";
 import { DEFAULT_LIMITS } from "../../orchestrator/state.ts";
 import type { Trust } from "../../repo/trust.ts";
 import { type Part, partition, type Say, words } from "./part.ts";
+
+const REMOTE_USAGE =
+  "usage: /settings remote on <origin...> | off " +
+  "(allow mobile web origins: https://..., http://localhost[:port], http://127.0.0.1[:port], http://[::1][:port], or *)";
 
 /** /settings | /settings <role> <model> [effort] | /settings <role> default */
 async function settingsCmd(
@@ -25,7 +35,7 @@ async function settingsCmd(
   parts: string[],
   say: Say,
   flowsOn: () => Promise<void>,
-): Promise<void> {
+): Promise<undefined | false> {
   const roles: string[] = Object.values(Role);
   if (parts.length === 0) {
     await say(s.describe());
@@ -107,6 +117,32 @@ async function settingsCmd(
       s.setParallel(arg === "default" ? null : Number(arg));
       await say(s.describe());
     }
+  } else if (parts[0] === "remote") {
+    const arg = parts[1] ?? "";
+    if (arg === "off") {
+      s.setRemote(false);
+      await say(s.describe());
+    } else if (arg === "on") {
+      const raw = parts.slice(2);
+      const origins: string[] = [];
+      const bad: string[] = [];
+      for (const item of raw) {
+        const valid = validRemoteOrigin(item);
+        if (valid === null) bad.push(item);
+        else origins.push(valid);
+      }
+      if (raw.length === 0 || bad.length > 0) {
+        await say(
+          bad.length > 0 ? `${REMOTE_USAGE} (invalid origin: ${bad.join(", ")})` : REMOTE_USAGE,
+        );
+        return false;
+      }
+      s.setRemote(true, origins);
+      await say(s.describe());
+    } else {
+      await say(REMOTE_USAGE);
+      return false;
+    }
   } else if (!roles.includes(parts[0]) && !CREW.some((c) => c.name === parts[0])) {
     const crew = CREW.map((c) => c.name).join(", ");
     await say(`unknown role ${parts[0]}; roles: ${roles.join(", ")}; subagents: ${crew}`);
@@ -185,6 +221,7 @@ export function settingsStatus(s: Settings, spent_today: number): SettingsStatus
     const { model, effort } = s.role(name);
     return { name, subagent, reader: !subagent && !CODER_ROLES.has(name as Role), model, effort };
   };
+  const remote = s.remote();
   return {
     roles: [
       ...Object.values(Role).map((r) => row(r, false)),
@@ -201,5 +238,6 @@ export function settingsStatus(s: Settings, spent_today: number): SettingsStatus
     daily: s.dailyLimit(),
     spent_today,
     parallel: s.parallel(),
+    remote: { on: remote.on, origins: [...remote.origins] },
   };
 }

@@ -77,6 +77,8 @@ export interface StatusBody {
   flows: boolean;
   /** Whether a new task can work in a copy of its own: the project's folder is a git repository, on this server's disk. */
   copies: boolean;
+  /** This computer's hostname (`os.hostname()`), used as the default machine name in the mobile app. */
+  host: string;
 }
 
 /** The copy of the code a chat's task works in: a git worktree of the project on a branch of its own. */
@@ -95,10 +97,11 @@ export interface CopyView {
 /** What a human does with a task's copy: brings it into the folder, makes it a request to merge, has the agent put both sides together. */
 export type CopyTo = "folder" | "pr" | "mix";
 
-/** One row of GET /api/projects: a project the requester can switch to, and how many slips wait for a human in it. */
+/** One row of GET /api/projects: a project the requester can switch to, how many slips wait for a human in it, and how many agents are running. */
 export interface ProjectRow {
   repo: string;
   waiting: number;
+  running: number;
 }
 
 /** The Claude Code installed on the server's machine (`brains/claude_cli.ts`). */
@@ -226,6 +229,12 @@ export interface McpStatus {
   limit: number;
 }
 
+/** Opt-in remote mobile access state (`/settings remote on <origin...> | off`). */
+export interface RemoteStatus {
+  on: boolean;
+  origins: string[];
+}
+
 /** One role or subagent of GET /api/settings; `model`, `effort` null = the default. */
 export interface RoleSetting {
   name: string;
@@ -258,6 +267,8 @@ export interface SettingsStatus {
   spent_today: number;
   /** How many agents work at once, null = the default (`/settings parallel`). */
   parallel: number | null;
+  /** Whether remote mobile access is enabled and which browser origins are allowed (`/settings remote`). */
+  remote: RemoteStatus;
 }
 
 /** Where mail comes from: Outlook (Microsoft Graph), Gmail, or the mock mailbox that stands in for one. */
@@ -975,4 +986,100 @@ export interface AreaReply<S = unknown> {
   reply: string;
   ok: boolean;
   status: S;
+}
+
+/** One paired mobile device, as GET /api/mobile shows it. Never holds its key. */
+export interface MobileDeviceView {
+  id: string;
+  name: string;
+  /** 6-character Short Authentication String (`XXX-XXX`) verified during pairing. */
+  sas: string;
+  /** Unix milliseconds when the device was paired. */
+  created_at: number;
+  /** Unix milliseconds of the last authenticated RPC or stream open, or null before any. */
+  last_seen_at: number | null;
+}
+
+/** GET /api/mobile (local only, personal install): remote public URL, paired devices, and active pairing ticket state. */
+export interface MobileStatus {
+  public_url: string | null;
+  devices: MobileDeviceView[];
+  pairing_active: boolean;
+  /** Unix milliseconds when the active pairing ticket expires, or null when none is active. */
+  pairing_expires_at: number | null;
+}
+
+/** Pairing payload encoded as base64url in the `#pair=` URL fragment (never sent to the static host). */
+export interface PairingPayload {
+  v: 1;
+  url: string;
+  name: string;
+  token: string;
+  pub: string;
+}
+
+/** POST /api/mobile/pair/start (local only): single-use 5-minute pairing ticket and pure SVG QR code. */
+export interface PairingStartBody {
+  ticket_id: string;
+  expires_at: number;
+  qr_svg: string;
+  pair_url: string;
+}
+
+/** POST /api/mobile/pair/finish (remote HTTPS): phone ephemeral P-256 public key and ticket token. */
+export interface PairingFinishBody {
+  v: 1;
+  token: string;
+  pub: string;
+  device_name: string;
+}
+
+/** Encrypted outer envelope shared by POST /api/mobile/rpc (both directions), POST /api/mobile/stream open, and pairing confirmation. */
+export interface E2eEnvelope {
+  v: 1;
+  device_id: string;
+  seq: number;
+  ts: number;
+  nonce: string;
+  ct: string;
+}
+
+/** POST /api/mobile/pair/finish reply: assigned device id, SAS verification code, and encrypted confirmation envelope. */
+export interface PairingFinishReply {
+  v: 1;
+  device_id: string;
+  host: string;
+  sas: string;
+  confirm: E2eEnvelope;
+}
+
+/** Decrypted plaintext inside a client-to-server POST /api/mobile/rpc envelope. */
+export interface E2eRpcRequest {
+  method: "GET" | "POST" | "DELETE";
+  path: string;
+  repo?: string;
+  body?: unknown;
+}
+
+/** Decrypted plaintext inside a server-to-client POST /api/mobile/rpc envelope. */
+export interface E2eRpcResponse {
+  status: number;
+  content_type: string;
+  body?: unknown;
+  body_b64?: string;
+  text?: string;
+}
+
+/** Decrypted plaintext inside a client-to-server POST /api/mobile/stream envelope. */
+export interface E2eStreamOpen {
+  repo: string;
+  stream_id: string;
+}
+
+/** One encrypted SSE `data:` frame emitted by POST /api/mobile/stream wrapping a `ChannelMsg`. */
+export interface E2eStreamFrame {
+  v: 1;
+  seq: number;
+  nonce: string;
+  ct: string;
 }

@@ -1,0 +1,17 @@
+{
+  "name": "luxebots",
+  "short_name": "luxebots",
+  "description": "Pocket dispatch deck for luxebots machines",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#161513",
+  "theme_color": "#161513",
+  "icons": [
+    {
+      "src": "/assets/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}

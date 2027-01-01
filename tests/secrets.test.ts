@@ -230,4 +230,22 @@ test("test_a_value_marked_unreadable_shows_so_until_set_and_put_runs_the_check_o
   );
   await secrets.put("inbox.slack_webhook", "https://hooks.slack.com/services/T/B/x");
   assert.equal(calls.length, 2); // none of them went to the network
+
+  // mobile.device_key is scoped and requires a canonical 32-byte base64url key
+  const validKey = Buffer.alloc(32, 0x5a).toString("base64url");
+  await assert.rejects(secrets.put("mobile.device_key", validKey), SecretError);
+  await assert.rejects(secrets.put("mobile.device_key:dev1", "too-short"), /32-byte/);
+  await assert.rejects(secrets.put("mobile.device_key:dev1", `${validKey}=`), /32-byte/);
+  await assert.rejects(
+    secrets.put("mobile.device_key:dev1", Buffer.alloc(32, 0xfb).toString("base64").slice(0, 43)),
+    /32-byte/,
+  );
+  await secrets.put("mobile.device_key:dev1", validKey);
+  assert.equal(secrets.get("mobile.device_key:dev1"), validKey);
+  const mobileRow = secrets.list().find((r) => r.name === "mobile.device_key:dev1");
+  assert.deepEqual(
+    [mobileRow?.label, mobileRow?.where, mobileRow?.set],
+    ["Mobile device E2E key:dev1", "/mobile pair", true],
+  );
+  assert.equal(calls.length, 2);
 });

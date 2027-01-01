@@ -4,7 +4,8 @@ import type { IncomingHttpHeaders, IncomingMessage, ServerResponse } from "node:
 import path from "node:path";
 import { LOCAL, type User, type Users } from "../core/users.ts";
 import { isAbort } from "../std/aio.ts";
-import type { Json } from "../std/compat.ts";
+import { errorText, type Json } from "../std/compat.ts";
+import type { Via } from "./commands/part.ts";
 
 type Handler = (req: IncomingMessage, res: ServerResponse) => void | Promise<void>;
 
@@ -72,6 +73,89 @@ export function OwnHostOnly(next: Handler): Handler {
     const host = req.headers.host;
     if (host === undefined || !OWN_HOST.test(host)) {
       return sendJson(res, { error: "this server answers only its own address" }, 403);
+    }
+    return next(req, res);
+  };
+}
+
+/**
+ * Personal install local-only gate: refuses any request proxied through a reverse proxy or tunnel
+ * (`X-Forwarded-For` or `X-Forwarded-Host`, even when the proxy rewrites `Host` to `127.0.0.1`),
+ * then enforces `OwnHostOnly` and `SameOrigin`.
+ */
+export function LocalOnly(next: Handler): Handler {
+  const direct = OwnHostOnly(SameOrigin(next));
+  return (req, res) => {
+    if (
+      req.headers["x-forwarded-for"] !== undefined ||
+      req.headers["x-forwarded-host"] !== undefined
+    ) {
+      return sendJson(res, { error: "this route is local only" }, 403);
+    }
+    return direct(req, res);
+  };
+}
+
+/** The ONLY 3 paths that `RemoteGate` may expose remotely when remote mobile access is enabled. */
+const REMOTE_MOBILE_PATH = /^\/api\/mobile\/(?:pair\/finish|rpc|stream)$/;
+
+function pathnameOf(url: string | undefined): string | null {
+  const raw = url ?? "/";
+  const q = raw.indexOf("?");
+  const p = q < 0 ? raw : raw.slice(0, q);
+  try {
+    return decodeURIComponent(p);
+  } catch {
+    return null;
+  }
+}
+
+/** Live remote-access policy checked on every request by `RemoteGate`. */
+export type RemotePolicy = () => { readonly on: boolean; readonly origins: readonly string[] };
+
+/**
+ * Personal install gate: every path outside `/api/mobile/{pair/finish,rpc,stream}` ALWAYS runs
+ * through `LocalOnly` (even when `policy().on === true`). For those 3 encrypted mobile endpoints,
+ * when remote access is on, preserves requests without an `Origin` and same-origin loopback
+ * requests, checks cross-origin requests against the explicit allowlist, sets CORS headers, and
+ * answers `OPTIONS` preflight with 204. Fails closed to `LocalOnly` if `policy()` throws.
+ */
+export function RemoteGate(policy: RemotePolicy, next: Handler): Handler {
+  const localOnly = LocalOnly(next);
+  return (req, res) => {
+    const pathname = pathnameOf(req.url);
+    if (pathname === null || !REMOTE_MOBILE_PATH.test(pathname)) {
+      return localOnly(req, res);
+    }
+    let current: ReturnType<RemotePolicy>;
+    try {
+      current = policy();
+    } catch (e) {
+      console.error(`luxebots: remote policy failed, failing closed: ${errorText(e)}`);
+      return localOnly(req, res);
+    }
+    if (!current.on) return localOnly(req, res);
+    const origin = req.headers.origin;
+    if (origin === undefined) return next(req, res);
+    const host = req.headers.host;
+    if (
+      host !== undefined &&
+      OWN_HOST.test(host) &&
+      netloc(origin).toLowerCase() === host.toLowerCase()
+    ) {
+      return next(req, res);
+    }
+    const allowed = current.origins.includes("*") || current.origins.includes(origin);
+    if (!allowed) return sendJson(res, { error: "origin not allowed" }, 403);
+    res.setHeader("access-control-allow-origin", origin);
+    res.setHeader("access-control-allow-methods", "POST, OPTIONS");
+    res.setHeader("access-control-allow-headers", "content-type");
+    res.setHeader("access-control-max-age", "86400");
+    res.setHeader("vary", "Origin");
+    if (req.method === "OPTIONS") {
+      res.writeHead(204);
+      res.end();
+      return;
     }
     return next(req, res);
   };
@@ -158,6 +242,116 @@ async function dispatch(routes: readonly Route[], req: Req, res: ServerResponse)
   sendPlain(res, 404, "Not Found");
 }
 
+/** Synthetic in-process request inputs for `dispatchLocal`. */
+export interface LocalRequest {
+  readonly method: string;
+  readonly url: string;
+  readonly repo?: string;
+  readonly body?: unknown;
+  readonly via?: Via;
+}
+
+/** Captured in-process HTTP response returned by `dispatchLocal`. */
+export interface LocalResponse {
+  readonly status: number;
+  readonly contentType: string;
+  readonly body: Buffer;
+}
+
+class MemoryResponse {
+  statusCode = 200;
+  headersSent = false;
+  private readonly headers = new Map<string, string>();
+  private readonly chunks: Buffer[] = [];
+
+  setHeader(name: string, value: string | number | readonly string[]): this {
+    this.headers.set(name.toLowerCase(), Array.isArray(value) ? value.join(", ") : String(value));
+    return this;
+  }
+
+  getHeader(name: string): string | undefined {
+    return this.headers.get(name.toLowerCase());
+  }
+
+  writeHead(
+    status: number,
+    reasonOrHeaders?: string | Record<string, string | number | readonly string[]>,
+    maybeHeaders?: Record<string, string | number | readonly string[]>,
+  ): this {
+    this.statusCode = status;
+    this.headersSent = true;
+    const bag = typeof reasonOrHeaders === "string" ? maybeHeaders : reasonOrHeaders;
+    if (bag) {
+      for (const [k, v] of Object.entries(bag)) this.setHeader(k, v);
+    }
+    return this;
+  }
+
+  write(chunk: Buffer | Uint8Array | string, encoding?: BufferEncoding): boolean {
+    this.headersSent = true;
+    this.chunks.push(
+      Buffer.isBuffer(chunk)
+        ? chunk
+        : typeof chunk === "string"
+          ? Buffer.from(chunk, encoding ?? "utf-8")
+          : Buffer.from(chunk),
+    );
+    return true;
+  }
+
+  end(
+    chunk?: Buffer | Uint8Array | string | (() => void),
+    encoding?: BufferEncoding | (() => void),
+  ): this {
+    this.headersSent = true;
+    if (chunk !== undefined && typeof chunk !== "function") {
+      this.write(chunk, typeof encoding === "string" ? encoding : undefined);
+    }
+    return this;
+  }
+
+  result(): LocalResponse {
+    return {
+      status: this.statusCode,
+      contentType: this.headers.get("content-type") ?? "",
+      body: Buffer.concat(this.chunks),
+    };
+  }
+}
+
+/** Dispatches a synthetic request directly against `routes` in-process without opening a socket. */
+export async function dispatchLocal(
+  routes: readonly Route[],
+  input: LocalRequest,
+): Promise<LocalResponse> {
+  const headers: IncomingHttpHeaders = { host: "127.0.0.1" };
+  if (input.repo !== undefined) {
+    headers[REPO_HEADER] = encodeURIComponent(input.repo);
+  }
+  const raw = {
+    method: input.method,
+    url: input.url,
+    headers,
+    socket: { remoteAddress: "127.0.0.1" },
+  } as unknown as IncomingMessage;
+  const req = new Req(raw, { hasBody: input.body !== undefined, value: input.body });
+  req.user = LOCAL;
+  req.via = input.via;
+  const res = new MemoryResponse();
+  try {
+    await dispatch(routes, req, res as unknown as ServerResponse);
+  } catch (e) {
+    if (e instanceof BadRequest) {
+      sendJson(res as unknown as ServerResponse, { error: e.message }, 400);
+    } else {
+      console.error(e);
+      if (res.headersSent) res.end();
+      else sendPlain(res as unknown as ServerResponse, 500, "Internal Server Error");
+    }
+  }
+  return res.result();
+}
+
 /** The request as a handler sees it. */
 export class Req {
   readonly raw: IncomingMessage;
@@ -166,9 +360,15 @@ export class Req {
   readonly query: URLSearchParams;
   params: Record<string, string> = {};
   user: User = LOCAL;
+  via?: Via;
+  private readonly syntheticBody?: { readonly hasBody: boolean; readonly value: unknown };
 
-  constructor(raw: IncomingMessage) {
+  constructor(
+    raw: IncomingMessage,
+    syntheticBody?: { readonly hasBody: boolean; readonly value: unknown },
+  ) {
     this.raw = raw;
+    this.syntheticBody = syntheticBody;
     this.method = raw.method ?? "GET";
     const url = raw.url ?? "/";
     const q = url.indexOf("?");
@@ -213,6 +413,14 @@ export class Req {
 
   /** The body as a JSON object; anything else is a `BadRequest`. */
   async json(): Promise<Json> {
+    if (this.syntheticBody !== undefined) {
+      if (!this.syntheticBody.hasBody) throw new BadRequest("the body is not valid JSON");
+      const value = this.syntheticBody.value;
+      if (value === null || typeof value !== "object" || Array.isArray(value)) {
+        throw new BadRequest("the body must be a JSON object");
+      }
+      return value as Json;
+    }
     const chunks: Buffer[] = [];
     for await (const c of this.raw) chunks.push(c as Buffer);
     let body: unknown;

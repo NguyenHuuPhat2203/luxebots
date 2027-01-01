@@ -80,6 +80,7 @@ test("test_the_areas_have_their_shape_and_a_posted_line_runs_in_its_area_only_fo
         "daily",
         "spent_today",
         "parallel",
+        "remote",
       ]);
       assert.equal(s.flows, true); // the helper turns it on: the real default is off
       assert.equal(s.approval, "yolo");

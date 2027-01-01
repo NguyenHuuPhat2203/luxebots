@@ -151,6 +151,22 @@ details.card[open] > summary::after { transform: rotate(45deg); }
 .git-connect ol { display: flex; flex-direction: column; gap: var(--s-1); }
 .git-connect summary { cursor: pointer; color: var(--muted); }
 .git-connect details input { width: 100%; margin-top: var(--s-2); }
+/* Mobile access: crisp white QR frame for phone cameras in any theme, 6-char SAS pill, and inline device actions */
+.mobile-qr { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-4); padding: var(--s-3); border: 1px solid var(--border2); border-radius: var(--r-md); background: var(--surface); }
+.mobile-qr-frame { flex: none; padding: 12px; border-radius: var(--r-md); background: #fff; box-shadow: var(--shadow); line-height: 0; }
+.mobile-qr-frame img { display: block; width: 200px; height: 200px; }
+.mobile-qr-meta { flex: 1 1 220px; display: flex; flex-direction: column; gap: var(--s-2); }
+.mobile-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); }
+.mobile-actions button { display: inline-flex; align-items: center; gap: 6px; }
+.mobile-sas { display: inline-block; padding: 2px 8px; border-radius: var(--r-xs); border: 1px solid var(--border2); background: var(--code-bg); font: 600 var(--t-mono) var(--mono); letter-spacing: .06em; }
+.mobile-sas-card { display: flex; flex-direction: column; gap: var(--s-2); padding: var(--s-3); border: 1px solid color-mix(in srgb, var(--success) 45%, transparent); border-radius: var(--r-md); background: color-mix(in srgb, var(--success) 10%, var(--surface)); }
+.mobile-sas-card strong { display: inline-flex; align-items: center; gap: 6px; color: var(--success); }
+.mobile-sas-row { display: flex; align-items: center; gap: var(--s-3); }
+.mobile-sas-row .mobile-sas { font-size: 16px; padding: 4px 12px; border-color: var(--accent); color: var(--fg); }
+.card-list li.mobile-device-new { padding-left: var(--s-2); border-left: 2px solid var(--success); }
+.mobile-device-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); }
+.mobile-danger { background: color-mix(in srgb, var(--danger) 18%, var(--raised)); color: var(--danger); }
+@media (hover: hover) { .mobile-danger:hover:not(:disabled) { background: color-mix(in srgb, var(--danger) 28%, var(--raised)); } }
 .steps { margin: var(--s-2) 0; padding-left: 1.2em; color: var(--muted); font-size: var(--t-label); }
 .card > button { align-self: flex-start; }
 .settings a { color: var(--fg); text-decoration: underline; } /* the text colour, underlined: not the browser's blue, nor its visited violet, nor the human's gold */
