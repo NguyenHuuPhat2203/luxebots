@@ -35,6 +35,8 @@ import type { Approvals } from "./approvals.ts";
 
 export const DEFAULT_MAX = 10;
 export const DEFAULT_BUDGET_USD = 5;
+export const DEFAULT_BASELINE_RUNS = 3;
+const SHOWN_DIGITS = 4;
 const MAX_FAILURES_IN_A_ROW = 3;
 const METRIC_LIMIT_S = 600;
 const MAX_GOAL_CHARS = 1000;
@@ -47,7 +49,7 @@ const RUN_ID_BYTES = 3;
 const UNWATCHED_DENIED = ["WebSearch", "WebFetch"];
 
 export const USAGE =
-  'usage: /autoresearch <goal> --metric "<command>" [--lower|--higher] [--max N] [--budget <usd>] | status | stop | discard';
+  'usage: /autoresearch <goal> --metric "<command>" [--lower|--higher] [--max N] [--budget <usd>] [--baseline N] | status | stop | discard';
 
 export type Direction = "lower" | "higher";
 
@@ -57,6 +59,7 @@ export interface AutoresearchGoal {
   readonly direction: Direction;
   readonly maxTries: number;
   readonly budgetUsd: number;
+  readonly baselineRuns: number;
 }
 
 interface Flags {
@@ -66,6 +69,7 @@ interface Flags {
   lower: boolean;
   max: string | null;
   budget: string | null;
+  baseline: string | null;
 }
 
 const valueFlag = (name: string, value: string): RegExp =>
@@ -83,15 +87,20 @@ function flagsOf(typed: string): Flags {
   const lower = take(/\s--lower(?=\s)/) !== null;
   const max = take(valueFlag("max", "(\\S+)"))?.[1] ?? null;
   const budget = take(valueFlag("budget", "\\$?(\\S+)"))?.[1] ?? null;
-  return { goal: oneLine(rest, MAX_GOAL_CHARS), metric, higher, lower, max, budget };
+  const baseline = take(valueFlag("baseline", "(\\S+)"))?.[1] ?? null;
+  return { goal: oneLine(rest, MAX_GOAL_CHARS), metric, higher, lower, max, budget, baseline };
 }
 
-function flagProblem({ goal, higher, lower, max, budget }: Flags, command: string): string | null {
+const BASELINE_FLAG_RULE = "--baseline is a whole number of baseline runs, 1 or more";
+
+function flagProblem(flags: Flags, command: string): string | null {
+  const { goal, higher, lower, max, budget, baseline } = flags;
   if (goal === "") return `no goal given. ${USAGE}`;
   if (command === "") return `--metric needs the command that prints the metric. ${USAGE}`;
   if (higher && lower) return "--lower and --higher exclude each other";
   if (max !== null && !/^\d+$/.test(max)) return "--max is a whole number of tries, 1 or more";
   if (budget !== null && !/^\d+(\.\d+)?$/.test(budget)) return "--budget is an amount in USD";
+  if (baseline !== null && !/^\d+$/.test(baseline)) return BASELINE_FLAG_RULE;
   return null;
 }
 
@@ -107,15 +116,36 @@ export function parseGoal(typed: string): AutoresearchGoal | string {
     direction: flags.higher ? "higher" : "lower",
     maxTries: flags.max === null ? DEFAULT_MAX : Number(flags.max),
     budgetUsd: flags.budget === null ? DEFAULT_BUDGET_USD : Number(flags.budget),
+    baselineRuns: flags.baseline === null ? DEFAULT_BASELINE_RUNS : Number(flags.baseline),
   };
   if (spec.maxTries < 1) return "--max is a whole number of tries, 1 or more";
   if (spec.budgetUsd <= 0) return "--budget is an amount in USD above 0";
+  if (spec.baselineRuns < 1) return BASELINE_FLAG_RULE;
   return spec;
 }
 
-export function improves(direction: Direction, value: number, best: number): boolean {
-  return direction === "lower" ? value < best : value > best;
+export type Verdict = "supported" | "not decided" | "no gain seen";
+
+export interface Comparison {
+  readonly direction: Direction;
+  readonly value: number;
+  readonly best: number;
+  readonly spread: number;
 }
+
+export function verdictOf({ direction, value, best, spread }: Comparison): Verdict {
+  const gain: number = direction === "lower" ? best - value : value - best;
+  if (gain > spread) return "supported";
+  return spread > 0 && Math.abs(gain) <= spread ? "not decided" : "no gain seen";
+}
+
+function medianOf(values: readonly number[]): number {
+  const sorted: number[] = [...values].sort((low, high) => low - high);
+  const middle: number = Math.floor(sorted.length / 2);
+  return sorted.length % 2 === 1 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2;
+}
+
+const shown = (value: number): number => Number(value.toPrecision(SHOWN_DIGITS));
 
 export class AutoResearchError extends Error {
   override name = "AutoResearchError";
@@ -125,7 +155,7 @@ interface Attempt {
   readonly number: number;
   readonly summary: string;
   readonly value: number | null;
-  readonly kind: "kept" | "reverted" | "failed";
+  readonly kind: "kept" | "undecided" | "reverted" | "failed";
   readonly result: string;
   readonly sha: string | null;
 }
@@ -142,6 +172,7 @@ interface Run {
   readonly tries: Attempt[];
   name: string | null;
   baseline: number | null;
+  spread: number;
   best: number | null;
   spentUsd: number;
   hasWorktree: boolean;
@@ -183,6 +214,20 @@ function triesTable(name: string, tries: readonly Attempt[]): string {
   );
 }
 
+function baselineWords(run: Run): string {
+  const runs: number = run.spec.baselineRuns;
+  return runs === 1
+    ? "baseline measured once, so its own noise is not known"
+    : `baseline measured ${runs} times, spread ${shown(run.spread)}`;
+}
+
+function keepRule(run: Run): string {
+  const putBack = "anything else puts every file back as it was";
+  return run.spread > 0
+    ? `a value better than the best by more than ${shown(run.spread)} (how far the baseline moved between its own ${run.spec.baselineRuns} runs) keeps your change (it commits it), ${putBack}. A move of ${shown(run.spread)} or less either way is recorded as not decided, not as a failure.`
+    : `a better value keeps your change (it commits it), ${putBack}.`;
+}
+
 function developerBrief(run: Run): string {
   const { spec } = run;
   const name: string = run.name ?? "metric";
@@ -193,7 +238,7 @@ function developerBrief(run: Run): string {
       ` \`${spec.metric}\` in this folder; the last line of its output that reads \`METRIC ${name}=<number>\` is the value.` +
       " You may run it yourself to see how a change does.",
     "Make ONE focused change that you expect to move the metric, then say in one or two sentences what you tried and why.",
-    "When you stop, the harness measures: a better value keeps your change (it commits it), anything else puts every file back as it was.",
+    `When you stop, the harness measures: ${keepRule(run)}`,
     "So never commit, reset or clean, and do not edit what the metric measures with (its script, its benchmark, its tests): change the code under test. The web is closed here.",
     "",
     `Baseline ${name}=${run.baseline}. Best so far ${name}=${run.best}.`,
@@ -213,19 +258,36 @@ function attemptLine(run: Run, attempt: Attempt): string {
     : `${head}: ${oneLine(attempt.summary, MAX_LINE_SUMMARY_CHARS)}`;
 }
 
+function scopeLines(run: Run): string[] {
+  if (run.name === null) return [];
+  const undecided: Attempt[] = run.tries.filter((attempt) => attempt.kind === "undecided");
+  const numbers: string = undecided.map((attempt) => `#${attempt.number}`).join(", ");
+  return [
+    ...(undecided.length > 0
+      ? [
+          `Not decided: ${numbers} moved ${run.name} by no more than the baseline's own spread (${shown(run.spread)}). One measurement cannot tell that from noise: a steadier metric or more runs would.`,
+        ]
+      : []),
+    `Measured: each try once with \`${run.spec.metric}\`, ${baselineWords(run)}. A try without gain is one measurement that showed none, not proof that the idea cannot work.`,
+  ];
+}
+
 function runSummary(run: Run): string {
   const kept: Attempt[] = run.tries.filter((attempt) => attempt.kind === "kept");
+  const undecided: number = run.tries.filter((attempt) => attempt.kind === "undecided").length;
   const numbers: string =
     run.name === null
       ? "nothing was measured"
       : `${run.name} ${run.baseline} -> ${run.best} (${run.spec.direction} is better)`;
+  const open: string = undecided > 0 ? `, ${undecided} not decided` : "";
   return [
     `${run.branch} ended: ${run.why}`,
-    `${numbers}; ${kept.length} of ${run.tries.length} tries kept, ${money(run.spentUsd)} spent`,
+    `${numbers}; ${kept.length} of ${run.tries.length} tries kept${open}, ${money(run.spentUsd)} of ${money(run.spec.budgetUsd)} spent`,
     ...kept.map(
       (attempt) =>
         `- ${attempt.sha?.slice(0, SHORT_SHA_LENGTH)} ${oneLine(attempt.summary, MAX_LINE_SUMMARY_CHARS)} (${run.name}=${attempt.value})`,
     ),
+    ...scopeLines(run),
     `Look: git log ${run.branch}, worktree ${run.dir}. Nothing is merged or pushed: merge the branch yourself, or /autoresearch discard removes it.`,
   ].join("\n");
 }
@@ -287,7 +349,7 @@ export class AutoResearch {
     const metric: string =
       run.name === null
         ? "baseline not measured yet"
-        : `${run.name}: baseline ${run.baseline}, best ${run.best} (${spec.direction} is better)`;
+        : `${run.name}: baseline ${run.baseline}, best ${run.best} (${spec.direction} is better; ${baselineWords(run)})`;
     const kept: number = run.tries.filter((attempt) => attempt.kind === "kept").length;
     const state: string = run.why === null ? "is running" : `ended: ${run.why}`;
     return [
@@ -332,6 +394,7 @@ export class AutoResearch {
       tries: [],
       name: null,
       baseline: null,
+      spread: 0,
       best: null,
       spentUsd: 0,
       hasWorktree: false,
@@ -375,14 +438,11 @@ export class AutoResearch {
   private async tryRepeatedly(run: Run, signal: AbortSignal): Promise<string> {
     const { spec } = run;
     await this.createWorktree(run, signal);
-    const base: Measured = await this.measure(run, signal);
-    if (!base.ok) return `the baseline did not measure: ${base.why}`;
-    run.name = base.name;
-    run.baseline = base.value;
-    run.best = base.value;
+    const why: string | null = await this.measureBaseline(run, signal);
+    if (why !== null) return `the baseline did not measure: ${why}`;
     await this.dependencies.notify(
       run.chat,
-      `${run.branch}: baseline ${base.name}=${base.value} (${spec.direction} is better), up to ${spec.maxTries} tries, ${money(spec.budgetUsd)}`,
+      `${run.branch}: baseline ${run.name}=${run.baseline} (${spec.direction} is better; ${baselineWords(run)}), up to ${spec.maxTries} tries, ${money(spec.budgetUsd)}`,
     );
     let failures = 0;
     for (let number = 1; number <= spec.maxTries; number++) {
@@ -395,6 +455,20 @@ export class AutoResearch {
         return `${MAX_FAILURES_IN_A_ROW} failed tries in a row`;
     }
     return `all ${spec.maxTries} tries done`;
+  }
+
+  private async measureBaseline(run: Run, signal: AbortSignal): Promise<string | null> {
+    const values: number[] = [];
+    for (let count = 0; count < run.spec.baselineRuns; count++) {
+      const measured: Measured = await this.measure(run, signal);
+      if (!measured.ok) return measured.why;
+      run.name = measured.name;
+      values.push(measured.value);
+    }
+    run.baseline = medianOf(values);
+    run.spread = Math.max(...values) - Math.min(...values);
+    run.best = run.baseline;
+    return null;
   }
 
   private async attempt(run: Run, number: number, signal: AbortSignal): Promise<Attempt> {
@@ -425,9 +499,17 @@ export class AutoResearch {
   ): Promise<Attempt> {
     const { number, summary, measured } = tried;
     const unkept = { number, summary, value: measured.value, kind: "reverted", sha: null } as const;
-    if (run.best === null || !improves(run.spec.direction, measured.value, run.best)) {
+    const verdict: Verdict = verdictOf({
+      direction: run.spec.direction,
+      value: measured.value,
+      best: run.best ?? measured.value,
+      spread: run.spread,
+    });
+    if (verdict !== "supported") {
       await restoreWorktree({ worktreesRoot: this.worktreesRoot(), dir: run.dir });
-      return { ...unkept, result: "reverted" };
+      return verdict === "not decided"
+        ? { ...unkept, kind: "undecided", result: "not decided, put back" }
+        : { ...unkept, result: "no gain seen, put back" };
     }
     const message: string = redactTokens(
       `autoresearch(${run.id}): ${oneLine(summary, MAX_COMMIT_SUMMARY_CHARS)} (${measured.name}=${measured.value})`,

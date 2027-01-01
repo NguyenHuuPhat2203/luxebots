@@ -10,10 +10,12 @@ import {
   AutoResearch,
   AutoResearchError,
   type AutoresearchGoal,
+  DEFAULT_BASELINE_RUNS,
   DEFAULT_BUDGET_USD,
   DEFAULT_MAX,
   parseGoal,
   type Started,
+  verdictOf,
 } from "../src/chat/autoresearch.ts";
 import { FakeChatHumans } from "../src/chat/humans.ts";
 import { type BrainRequest, type BrainResult, newBrainResult } from "../src/core/domain.ts";
@@ -37,13 +39,22 @@ console.log("METRIC score=" + fs.readFileSync("value.txt", "utf8").trim());
 console.log("done");
 `;
 
-function makeRepo(): string {
+const driftingMetric = (counterFile: string, drifts: readonly number[]): string =>
+  `const fs = require("node:fs");
+const counterFile = ${JSON.stringify(counterFile)};
+const runs = fs.existsSync(counterFile) ? Number(fs.readFileSync(counterFile, "utf8")) : 0;
+fs.writeFileSync(counterFile, String(runs + 1));
+const drift = ${JSON.stringify(drifts)}[runs] ?? 0;
+console.log("METRIC score=" + (Number(fs.readFileSync("value.txt", "utf8")) + drift));
+`;
+
+function makeRepo(metricScript: string = METRIC_JS): string {
   const repo = path.join(temporaryFolder(), "repo");
   mkdirSync(repo);
   git(repo, "init", "-b", "main");
   git(repo, "config", "user.name", "Tester");
   git(repo, "config", "user.email", "tester@local");
-  writeFileSync(path.join(repo, "metric.js"), METRIC_JS);
+  writeFileSync(path.join(repo, "metric.js"), metricScript);
   writeFileSync(path.join(repo, "value.txt"), "10\n");
   git(repo, "add", "-A");
   git(repo, "commit", "-m", "init");
@@ -113,6 +124,7 @@ const spec = (over: Partial<AutoresearchGoal> = {}): AutoresearchGoal => ({
   direction: "lower",
   maxTries: 5,
   budgetUsd: 5,
+  baselineRuns: DEFAULT_BASELINE_RUNS,
   ...over,
 });
 
@@ -178,7 +190,15 @@ test("test_a_run_keeps_the_tries_that_improve_the_metric_puts_back_the_others_an
   assert.equal(readFileSync(path.join(harness.repo, "value.txt"), "utf-8"), "10\n");
   assert.equal(git(harness.repo, "rev-list", "--count", "main"), "1");
   assert.ok(run.notes.includes("#1 score=7 kept: change 1"), run.notes.join("\n"));
-  assert.match(run.summary, /score 10 -> 7 \(lower is better\); 1 of 1 tries kept, \$0\.25 spent/);
+  assert.match(
+    run.summary,
+    /score 10 -> 7 \(lower is better\); 1 of 1 tries kept, \$0\.25 of \$5\.00 spent/,
+  );
+  assert.match(run.summary, /Measured: each try once with `node metric\.js`, baseline measured 3/);
+  assert.equal(
+    run.notes[0],
+    `${run.branch}: baseline score=10 (lower is better; baseline measured 3 times, spread 0), up to 1 tries, $5.00`,
+  );
   assert.match(run.summary, new RegExp(`git log autoresearch/${run.id}`));
   assert.match(run.summary, /Nothing is merged or pushed/);
   assert.equal(brain.requests[0].cwd, run.dir);
@@ -186,6 +206,7 @@ test("test_a_run_keeps_the_tries_that_improve_the_metric_puts_back_the_others_an
   assert.match(brain.requests[0].instruction, /Goal: make the score smaller/);
   assert.match(brain.requests[0].instruction, /node metric\.js/);
   assert.match(brain.requests[0].instruction, /Baseline score=10\. Best so far score=10\./);
+  assert.match(brain.requests[0].instruction, /a better value keeps your change/);
   assert.match(brain.requests[0].instruction, /Tries so far:\nnone yet/);
   assert.equal(harness.sessions.get(`autoresearch:${run.id}`, "software-engineer"), "s1");
   await discard(run);
@@ -201,8 +222,12 @@ test("test_a_run_keeps_the_tries_that_improve_the_metric_puts_back_the_others_an
   assert.equal(readFileSync(path.join(run.dir, "value.txt"), "utf-8"), "10\n");
   assert.equal(existsSync(path.join(run.dir, "junk.txt")), false);
   assert.equal(git(harness.repo, "rev-list", "--count", run.branch), "1");
-  assert.ok(run.notes.includes(`#1 score=15 reverted: change ${from + 1}`), run.notes.join("\n"));
+  assert.ok(
+    run.notes.includes(`#1 score=15 no gain seen, put back: change ${from + 1}`),
+    run.notes.join("\n"),
+  );
   assert.match(run.summary, /score 10 -> 10 \(lower is better\); 0 of 1 tries kept/);
+  assert.match(run.summary, /not proof that the idea cannot work/);
   await discard(run);
 
   brain.queue({ edit: touch("silent.txt") });
@@ -254,7 +279,7 @@ test("test_a_run_keeps_the_tries_that_improve_the_metric_puts_back_the_others_an
   run = await finish(harness, spec({ maxTries: 10, budgetUsd: 1 }));
   assert.equal(turns() - from, 2);
   assert.match(run.summary, /ended: the \$1\.00 budget is spent/);
-  assert.match(run.summary, /\$1\.20 spent/);
+  assert.match(run.summary, /\$1\.20 of \$1\.00 spent/);
   assert.deepEqual(
     brain.requests.slice(from).map((q) => q.limits.maxBudgetUsd),
     [1, 0.4],
@@ -265,14 +290,17 @@ test("test_a_run_keeps_the_tries_that_improve_the_metric_puts_back_the_others_an
   from = turns();
   brain.queue({ edit: value(7) }, { edit: value(12) });
   run = await finish(harness, spec({ direction: "higher", maxTries: 2 }));
-  assert.ok(run.notes.includes(`#1 score=7 reverted: change ${from + 1}`), run.notes.join("\n"));
+  assert.ok(
+    run.notes.includes(`#1 score=7 no gain seen, put back: change ${from + 1}`),
+    run.notes.join("\n"),
+  );
   assert.ok(run.notes.includes(`#2 score=12 kept: change ${from + 2}`), run.notes.join("\n"));
   assert.match(run.summary, /score 10 -> 12 \(higher is better\); 1 of 2 tries kept/);
   const second = brain.requests[from + 1];
   assert.equal(second.session.sessionId, "s1");
   assert.match(
     second.instruction,
-    new RegExp(`\\| 1 \\| change ${from + 1} \\| 7 \\| reverted \\|`),
+    new RegExp(`\\| 1 \\| change ${from + 1} \\| 7 \\| no gain seen, put back \\|`),
   );
   await discard(run);
 
@@ -283,6 +311,58 @@ test("test_a_run_keeps_the_tries_that_improve_the_metric_puts_back_the_others_an
   run = await finish(harness, spec());
   assert.equal(turns(), from);
   assert.match(run.summary, /ended: the baseline did not measure: no METRIC/);
+});
+
+test("test_a_try_inside_the_spread_of_the_baseline_is_not_decided_and_put_back_and_the_summary_says_what_was_measured", async () => {
+  const counterFile = path.join(temporaryFolder(), "metric-runs.txt");
+  const brain = new Developer(
+    { edit: value(9.8) },
+    { edit: value(9) },
+    { edit: value(9.3) },
+    { edit: value(12) },
+  );
+  const harness = rig(brain, { repo: makeRepo(driftingMetric(counterFile, [0, 0.4, -0.1])) });
+  const run = await finish(harness, spec({ maxTries: 4 }));
+  const notes = run.notes.join("\n");
+
+  assert.match(
+    run.notes[0],
+    /baseline score=10 \(lower is better; baseline measured 3 times, spread 0\.5\)/,
+  );
+  assert.ok(run.notes.includes("#1 score=9.8 not decided, put back: change 1"), notes);
+  assert.ok(run.notes.includes("#2 score=9 kept: change 2"), notes);
+  assert.ok(run.notes.includes("#3 score=9.3 not decided, put back: change 3"), notes);
+  assert.ok(run.notes.includes("#4 score=12 no gain seen, put back: change 4"), notes);
+  assert.equal(readFileSync(path.join(run.dir, "value.txt"), "utf-8"), "9\n");
+  assert.equal(git(harness.repo, "rev-list", "--count", run.branch), "2");
+  assert.match(
+    run.summary,
+    /score 10 -> 9 \(lower is better\); 1 of 4 tries kept, 2 not decided, \$0\.00 of \$5\.00 spent/,
+  );
+  assert.match(
+    run.summary,
+    /Not decided: #1, #3 moved score by no more than the baseline's own spread \(0\.5\)/,
+  );
+  assert.match(run.summary, /baseline measured 3 times, spread 0\.5\. A try without gain is one/);
+  assert.match(brain.requests[0].instruction, /better than the best by more than 0\.5/);
+  assert.match(brain.requests[0].instruction, /recorded as not decided, not as a failure/);
+  assert.match(harness.research.status(), /baseline 10, best 9 \(lower is better; baseline/);
+  await harness.research.discard();
+
+  const once = rig(new Developer({ edit: value(9.9) }));
+  const single = await finish(once, spec({ maxTries: 1, baselineRuns: 1 }));
+  assert.ok(single.notes.includes("#1 score=9.9 kept: change 1"), single.notes.join("\n"));
+  assert.match(single.summary, /baseline measured once, so its own noise is not known/);
+
+  const lower = { direction: "lower", best: 10 } as const;
+  assert.equal(verdictOf({ ...lower, value: 9, spread: 0.5 }), "supported");
+  assert.equal(verdictOf({ ...lower, value: 9.5, spread: 0.5 }), "not decided");
+  assert.equal(verdictOf({ ...lower, value: 10.5, spread: 0.5 }), "not decided");
+  assert.equal(verdictOf({ ...lower, value: 11, spread: 0.5 }), "no gain seen");
+  assert.equal(verdictOf({ ...lower, value: 10, spread: 0 }), "no gain seen");
+  assert.equal(verdictOf({ ...lower, value: 9.99, spread: 0 }), "supported");
+  assert.equal(verdictOf({ direction: "higher", best: 10, value: 11, spread: 0.5 }), "supported");
+  assert.equal(verdictOf({ direction: "higher", best: 10, value: 9, spread: 0.5 }), "no gain seen");
 });
 
 test("test_a_discarded_run_says_that_git_could_not_delete_its_branch", async () => {
@@ -369,6 +449,7 @@ test("test_flags_are_taken_from_anywhere_in_what_was_typed_and_the_last_metric_l
       direction: "higher",
       maxTries: 4,
       budgetUsd: 2.5,
+      baselineRuns: DEFAULT_BASELINE_RUNS,
     },
   );
   assert.deepEqual(parseGoal("--metric=npm\u0020 shorten the loop"), {
@@ -377,6 +458,7 @@ test("test_flags_are_taken_from_anywhere_in_what_was_typed_and_the_last_metric_l
     direction: "lower",
     maxTries: DEFAULT_MAX,
     budgetUsd: DEFAULT_BUDGET_USD,
+    baselineRuns: DEFAULT_BASELINE_RUNS,
   });
   assert.deepEqual(parseGoal("tăng tốc --metric 'node a.js'"), {
     goal: "tăng tốc",
@@ -384,13 +466,15 @@ test("test_flags_are_taken_from_anywhere_in_what_was_typed_and_the_last_metric_l
     direction: "lower",
     maxTries: DEFAULT_MAX,
     budgetUsd: DEFAULT_BUDGET_USD,
+    baselineRuns: DEFAULT_BASELINE_RUNS,
   });
-  assert.deepEqual(parseGoal("  go   --metric   x  "), {
+  assert.deepEqual(parseGoal("  go   --metric   x  --baseline 5 "), {
     goal: "go",
     metric: "x",
     direction: "lower",
     maxTries: DEFAULT_MAX,
     budgetUsd: DEFAULT_BUDGET_USD,
+    baselineRuns: 5,
   });
   assert.equal((parseGoal("go --metric x --budget 0.01") as AutoresearchGoal).budgetUsd, 0.01);
 
@@ -404,6 +488,8 @@ test("test_flags_are_taken_from_anywhere_in_what_was_typed_and_the_last_metric_l
   assert.match(String(parseGoal("go --metric x --budget 0")), /above 0/);
   assert.match(String(parseGoal("go --metric x --budget -1")), /--budget is an amount/);
   assert.match(String(parseGoal("go --metric x --budget lots")), /--budget is an amount/);
+  assert.match(String(parseGoal("go --metric x --baseline 0")), /--baseline is a whole number/);
+  assert.match(String(parseGoal("go --metric x --baseline 2.5")), /--baseline is a whole number/);
 
   assert.deepEqual(readMetric("METRIC a=1\nnoise\n  METRIC a=2.5e1\r\nMETRIC a=oops\ndone"), {
     name: "a",

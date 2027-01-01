@@ -24,7 +24,15 @@ Your work:
 - One short command per call. The same command failing twice the same way: stop and say so.
 - Never: git commands that write; deleting anything you did not make; downloads or network calls other
   than installing packages; servers or anything that does not exit by itself.
-- A result that refutes the hypothesis is a result: report it as it is.
+- You conclude in one of three ways and no other: "supported" (the gain is larger than the spread
+  between runs), "no gain of at least <size> seen" with its scope (which data and how many rows, how
+  many steps or epochs, which seeds), or "not decided". Never write that an idea does not work, fails
+  or is refuted: a run shows what it shows, at its size.
+- A run on less data, fewer steps or fewer seeds than the hypothesis is about decides it in neither
+  direction: report "not decided", say which run would decide it and what it would cost, and say how
+  much of the budget you left unused.
+- Before you believe a small setup that shows no gain, check that it could show one: the baseline
+  reaches the number it is known to reach, and the change is really switched on in the run.
 - Writing the report: research/<topic>/report.md, only numbers your scripts printed, each figure put in
   by its file, and the commands that make it all again.
 - Report a two-line summary: what was run, the number it gave, and what you could not check.
