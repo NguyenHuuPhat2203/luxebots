@@ -1,10 +1,14 @@
 import { main } from "../src/cli.ts";
-import { CORE_LISTENING } from "./identity.ts";
+import { CORE_LISTENING, type CoreListening } from "./identity.ts";
 
 process.parentPort.on("message", (): void => {
   const stopHandlerRan: boolean = process.emit("SIGTERM");
   if (!stopHandlerRan) process.exit(0);
 });
-const exitCode: number = await main(process.argv.slice(2));
+let accessKey: string | null = null;
+const exitCode: number = await main(process.argv.slice(2), (key: string): void => {
+  accessKey = key;
+});
 if (exitCode !== 0) process.exit(exitCode);
-process.parentPort.postMessage(CORE_LISTENING);
+const listening: CoreListening = { state: CORE_LISTENING, accessKey };
+process.parentPort.postMessage(listening);

@@ -45,6 +45,7 @@ import { type BotApi, TelegramChat } from "../../src/server/chat_apps/telegram_c
 import type { Call } from "../../src/server/commands/part.ts";
 import type { EditorTools } from "../../src/server/editor/tools.ts";
 import { isReadMethod, PROJECT_HEADER } from "../../src/server/http.ts";
+import { LocalAccess } from "../../src/server/local_access.ts";
 import type { Project } from "../../src/server/project.ts";
 import type { Projects } from "../../src/server/projects.ts";
 import type { App } from "../../src/server/server.ts";
@@ -292,6 +293,8 @@ export interface PersonalApp {
   repo: string;
 }
 
+export const OWNER_KEY: string = "the-key-of-the-computer-the-tests-run-on-0";
+
 export function personalApp(
   dir: string,
   brain: Brain,
@@ -301,9 +304,9 @@ export function personalApp(
     repo?: string;
     clockPeriodSeconds?: number;
     editorTools?: EditorTools;
-    app?: boolean;
     models?: ModelInfo[];
     sendsRequestsAsWritten?: boolean;
+    sendsNoKey?: boolean;
   } = {},
 ): PersonalApp {
   const auth = options.auth ?? new FakeAuth();
@@ -325,7 +328,7 @@ export function personalApp(
       personal,
       editorTools: options.editorTools,
       secrets: options.secrets,
-      app: options.app,
+      access: new LocalAccess(OWNER_KEY),
       models: new ClaudeModels(auth, { ask: async () => options.models ?? [] }),
     },
     { period: options.clockPeriodSeconds },
@@ -333,8 +336,17 @@ export function personalApp(
   const project = projects.projectOf("", "");
   project.trust.grant();
   approveWithoutAsking(project.settings);
-  const served: App = options.sendsRequestsAsWritten ? app : behindAPage(app, projects);
+  const keyed: App = options.sendsNoKey ? app : sendingTheKey(app);
+  const served: App = options.sendsRequestsAsWritten ? keyed : behindAPage(keyed, projects);
   return { app: served, projects, project, repo };
+}
+
+function sendingTheKey(app: App): App {
+  const handler = (request: IncomingMessage, response: ServerResponse): void => {
+    request.headers.authorization ??= `Bearer ${OWNER_KEY}`;
+    app.handler(request, response);
+  };
+  return { ...app, handler };
 }
 
 function behindAPage(app: App, projects: Projects): App {

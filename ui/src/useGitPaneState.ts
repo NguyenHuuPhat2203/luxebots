@@ -29,7 +29,7 @@ function useChangedFiles(chat: string): ChangedFiles {
   return useMemo(() => ({ changedFile, setChangedFile }), [changedFile, setChangedFile]);
 }
 
-export function useGitPaneState({ nav, show, channel, tabs, panes }: Workspace): GitPaneState {
+export function useGitPaneState({ nav, show, tabs, panes }: Workspace): GitPaneState {
   const [gitTab, setGitTab] = useState<GitTab>("changes");
   const [asked, setAsked] = useState<NewBranchRequest>(null);
   const [commit, setCommit] = useState("");
@@ -39,9 +39,9 @@ export function useGitPaneState({ nav, show, channel, tabs, panes }: Workspace):
     (file: string): void => {
       setChangedFile(file);
       setGitTab("changes");
-      show(channel ? "changes" : "git");
+      show("git");
     },
-    [setChangedFile, show, channel],
+    [setChangedFile, show],
   );
   const branchFrom = useCallback(
     (from: string, label: string): void => {

@@ -89,7 +89,7 @@ type HowProps = {
   teamOn: boolean;
   onTurnOn: (() => void) | null;
   signedOut: boolean;
-  onSignIn: (() => void) | null;
+  onSignIn: () => void;
   approval: Approval | null;
   onApproval: ((mode: Approval) => void) | null;
 };
@@ -97,12 +97,10 @@ type HowProps = {
 function SignInFirst({ onSignIn }: Pick<HowProps, "onSignIn">): ReactNode {
   return (
     <p className="how" role="status">
-      Sign in first{!onSignIn && " in the luxebots app"}, so the agents can work.{" "}
-      {onSignIn && (
-        <button type="button" onClick={onSignIn}>
-          Sign in
-        </button>
-      )}
+      Sign in first, so the agents can work.{" "}
+      <button type="button" onClick={onSignIn}>
+        Sign in
+      </button>
     </p>
   );
 }

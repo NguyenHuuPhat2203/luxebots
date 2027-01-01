@@ -22,7 +22,7 @@ export type SettingsSheet = {
 };
 
 export function useSettingsSheet(
-  { initial, refresh, channel, connections }: Workspace,
+  { initial, refresh, feed }: Workspace,
   { sending }: Conversation,
 ): SettingsSheet {
   const [sheet, setSheet] = useState<SettingsTab | null>(null);
@@ -38,17 +38,18 @@ export function useSettingsSheet(
     [initial],
   );
   const { send } = sending;
+  const { connections } = feed;
   const open = useCallback(
     (panel: Opens, text: string): void => {
-      if (panel === "search" || (panel === "memory" && !channel)) {
+      if (panel === "search" || panel === "memory") {
         setPing({ target: panel });
         return;
       }
       const unavailable = panel === "connections" && !connections;
-      if (channel || panel === "memory" || hidden.includes(panel) || unavailable) void send(text);
+      if (hidden.includes(panel) || unavailable) void send(text);
       else setSheet(panel);
     },
-    [channel, hidden, connections, send],
+    [hidden, connections, send],
   );
   return useMemo(
     () => ({ sheet, setSheet, closeSheet, ping, gear, hidden, open }),

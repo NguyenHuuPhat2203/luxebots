@@ -26,6 +26,7 @@ import { SlackChat } from "./chat_apps/slack_chat.ts";
 import { TelegramChat } from "./chat_apps/telegram_chat.ts";
 import { EditorEndpoint } from "./editor/endpoint.ts";
 import { type EditorTools, NO_TOOLS } from "./editor/tools.ts";
+import { LocalAccess } from "./local_access.ts";
 import type { Project, Shared } from "./project.ts";
 import { Projects } from "./projects.ts";
 import { type App, type AppOptions, createApp } from "./server.ts";
@@ -48,8 +49,8 @@ export interface Parts {
   readonly bots?: (hub: Hub) => Bridge[];
   readonly editorTools?: EditorTools;
   readonly secrets?: Secrets;
+  readonly access?: LocalAccess;
   readonly luxebots?: () => LuxebotsView;
-  readonly app?: boolean;
   readonly models?: ClaudeModels;
 }
 
@@ -66,7 +67,7 @@ interface Install {
   readonly usage: MachineUsage | null;
   readonly hubAccess: Pick<Hub, "serverUser" | "noToolsKit">;
   readonly isAdmin: (name: string) => boolean;
-  readonly appAccess: Pick<AppOptions, "users">;
+  readonly appAccess: Pick<AppOptions, "keyholders">;
 }
 
 function companyInstall(users: Users): Install {
@@ -79,18 +80,18 @@ function companyInstall(users: Users): Install {
       noToolsKit: NO_TOOLS,
     },
     isAdmin: (name: string) => users.all().some((user) => user.name === name && user.admin),
-    appAccess: { users },
+    appAccess: { keyholders: users },
   };
 }
 
-function personalInstall(): Install {
+function personalInstall(access: LocalAccess): Install {
   return {
     nothing: null,
     defaultParallel: DEFAULT_PARALLEL,
     usage: new MachineUsage(),
     hubAccess: {},
     isAdmin: () => false,
-    appAccess: {},
+    appAccess: { keyholders: access },
   };
 }
 
@@ -137,7 +138,10 @@ function hubOf({ projects, install, auth }: HubDependencies): Hub {
 
 export function compose(parts: Parts, options: ComposeOptions = {}): Composed {
   const { auth, users, personal, editorTools } = parts;
-  const install: Install = users ? companyInstall(users) : personalInstall();
+  const secrets: Secrets = parts.secrets ?? Secrets.inHome(homeDir());
+  const install: Install = users
+    ? companyInstall(users)
+    : personalInstall(parts.access ?? LocalAccess.inStore(secrets));
   const settings: Settings = new Settings(path.join(homeDir(), "settings.json"));
   const meter: Meter = new Meter({
     file: path.join(homeDir(), "spend.json"),
@@ -154,7 +158,7 @@ export function compose(parts: Parts, options: ComposeOptions = {}): Composed {
     inbox,
     git: personal?.git ?? null,
     mcp: personal?.mcp ?? null,
-    secrets: parts.secrets ?? Secrets.inHome(homeDir()),
+    secrets,
     apps,
     nothing: install.nothing,
     editorKit: (chat: string) => editor.toolkitOf(chat),
@@ -174,7 +178,7 @@ export function compose(parts: Parts, options: ComposeOptions = {}): Composed {
     { tools: editorTools ?? "mcp" },
   );
   if (personal) projects.projectOf("", "");
-  const context = { ...shared, projects, app: parts.app ?? false };
+  const context = { ...shared, projects };
   return { app: createApp(context, editor, { ...install.appAccess, ...options }), projects };
 }
 
@@ -243,11 +247,12 @@ export function serverParts(
 
 export interface ChatPartsOptions {
   readonly secrets: Secrets;
+  readonly access: LocalAccess;
   readonly repo: string;
   readonly editorTools: EditorTools | undefined;
 }
 
-export function chatParts({ secrets, repo, editorTools }: ChatPartsOptions): Parts {
+export function chatParts({ secrets, access, repo, editorTools }: ChatPartsOptions): Parts {
   const { auth, mcp, brain } = personalBaseOf(secrets);
   return {
     auth,
@@ -256,6 +261,7 @@ export function chatParts({ secrets, repo, editorTools }: ChatPartsOptions): Par
     personal: { repo, inbox: null, bots: null, git: null, mcp },
     editorTools,
     secrets,
+    access,
   };
 }
 

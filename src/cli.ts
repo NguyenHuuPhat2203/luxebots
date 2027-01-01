@@ -15,6 +15,7 @@ import type { SecretRow } from "./core/wire.ts";
 import type * as Composition from "./server/compose.ts";
 import type { Composed, ComposeOptions, Parts } from "./server/compose.ts";
 import { EDITOR_TOOLS, type EditorTools } from "./server/editor/tools.ts";
+import { holdsKey, LocalAccess } from "./server/local_access.ts";
 import type { App } from "./server/server.ts";
 import {
   ClaimError,
@@ -47,8 +48,8 @@ function composition(): typeof Composition {
 }
 
 const USAGE: string =
-  "usage: luxebots [-h] [--version] [--port PORT] [--open] {serve,user,secret,chat} ...\n" +
-  "       luxebots serve [--port PORT]\n" +
+  "usage: luxebots [-h] [--version] [--port PORT] {serve,user,secret,chat} ...\n" +
+  "       luxebots serve [--port PORT] [--open]\n" +
   "       luxebots user {add,remove,list} [name] [--admin]\n" +
   "       luxebots secret {list,set,drop} [name] [--no-check]\n" +
   "       luxebots chat [--port PORT] [--continue] [--model MODEL] [--effort EFFORT] [-p TEXT]";
@@ -62,7 +63,6 @@ const OPTIONS = {
   print: { type: "string", short: "p" },
   "no-check": { type: "boolean", default: false },
   open: { type: "boolean", default: false },
-  app: { type: "boolean", default: false },
   version: { type: "boolean", default: false },
   help: { type: "boolean", short: "h", default: false },
 } as const;
@@ -328,6 +328,7 @@ export interface ChatDeps {
   env: NodeJS.ProcessEnv;
   cwd: string;
   build: () => App | Promise<App>;
+  accessKey: () => string | Promise<string>;
   fallbackPort?: number;
 }
 
@@ -344,10 +345,19 @@ type Probe =
   | { readonly found: "other"; readonly error: ApiError }
   | { readonly found: "nothing"; readonly error: unknown };
 
-async function probeServer(port: number, repo: string): Promise<Probe> {
+interface Target {
+  readonly port: number;
+  readonly repo: string;
+  readonly key: string;
+}
+
+async function probeServer({ port, repo, key }: Target): Promise<Probe> {
   const { ApiError: ServerError, Client } = await import("./server/tui/client.ts");
   try {
-    const status = await new Client(`http://127.0.0.1:${port}`, repo).status();
+    if (!(await holdsKey({ port, key }))) {
+      return { found: "other", error: new ServerError(0, "it does not hold this home's key") };
+    }
+    const status = await new Client(`http://127.0.0.1:${port}`, repo, { key }).status();
     return typeof status?.project === "string"
       ? { found: "luxebots" }
       : { found: "other", error: new ServerError(0, "not luxebots") };
@@ -357,16 +367,15 @@ async function probeServer(port: number, repo: string): Promise<Probe> {
 }
 
 async function rivalPort(
-  port: number,
+  target: Target,
   options: { isPortNamed: boolean },
-  repo: string,
 ): Promise<number | null> {
   const end: number = Date.now() + RIVAL_WAIT_MS;
   do {
     const live: ServerRecord | null = options.isPortNamed ? null : await liveRecord();
     if (live) return live.port;
-    const probe: Probe = await probeServer(port, repo);
-    if (probe.found === "luxebots") return port;
+    const probe: Probe = await probeServer(target);
+    if (probe.found === "luxebots") return target.port;
     if (probe.found === "other") return null;
     await sleep(RIVAL_POLL_MS);
   } while (Date.now() < end);
@@ -381,6 +390,7 @@ interface OwnApp {
 interface Joined {
   readonly port: number;
   readonly own: OwnApp | null;
+  readonly key: string;
 }
 
 interface Attempt {
@@ -389,17 +399,12 @@ interface Attempt {
   readonly probe: Probe;
 }
 
-interface Target {
-  readonly port: number;
-  readonly repo: string;
-}
-
 async function startOwnApp(
   args: ChatArgs,
   dependencies: ChatDeps,
   target: Target,
 ): Promise<Attempt | null> {
-  const { port, repo } = target;
+  const { port } = target;
   const { errorOutput } = dependencies;
   const elsewhere: ServerRecord | null = args.port === undefined ? null : await liveRecord();
   if (elsewhere !== null && elsewhere.port !== args.port) {
@@ -415,16 +420,12 @@ async function startOwnApp(
     errorOutput.write(`luxebots chat: nothing answered on port ${port}: the app runs here\n`);
     return { port, own, probe: { found: "luxebots" } };
   } catch (error) {
-    const other: number | null = await rivalPort(
-      port,
-      { isPortNamed: args.port !== undefined },
-      repo,
-    );
+    const other: number | null = await rivalPort(target, { isPortNamed: args.port !== undefined });
     if (other === null) {
       errorOutput.write(`luxebots chat: cannot listen on port ${port}: ${errorText(error)}\n`);
       return null;
     }
-    return { port: other, own: null, probe: await probeServer(other, repo) };
+    return { port: other, own: null, probe: await probeServer({ ...target, port: other }) };
   }
 }
 
@@ -432,9 +433,7 @@ function unreachableLine(port: number, probe: Exclude<Probe, { found: "luxebots"
   if (probe.found === "nothing") {
     return `luxebots chat: cannot reach port ${port}: ${errorText(probe.error)}\n`;
   }
-  return probe.error.status === 401
-    ? `luxebots chat: port ${port} is a company server, which is not supported yet\n`
-    : `luxebots chat: port ${port} is not a luxebots server (${probe.error.message})\n`;
+  return `luxebots chat: port ${port} is not this home's luxebots (${probe.error.message})\n`;
 }
 
 async function joinApp(
@@ -442,19 +441,23 @@ async function joinApp(
   dependencies: ChatDeps,
   repo: string,
 ): Promise<Joined | null> {
-  const port: number =
-    args.port ?? (await liveRecord())?.port ?? dependencies.fallbackPort ?? DEFAULT_PORT;
-  const probe: Probe = await probeServer(port, repo);
+  const [key, live] = await Promise.all([
+    dependencies.accessKey(),
+    args.port === undefined ? liveRecord() : null,
+  ]);
+  const port: number = args.port ?? live?.port ?? dependencies.fallbackPort ?? DEFAULT_PORT;
+  const target: Target = { port, repo, key };
+  const probe: Probe = await probeServer(target);
   const attempt: Attempt | null =
     probe.found === "nothing"
-      ? await startOwnApp(args, dependencies, { port, repo })
+      ? await startOwnApp(args, dependencies, target)
       : { port, own: null, probe };
   if (attempt === null) return null;
   if (attempt.probe.found !== "luxebots") {
     dependencies.errorOutput.write(unreachableLine(attempt.port, attempt.probe));
     return null;
   }
-  return attempt;
+  return { port: attempt.port, own: attempt.own, key };
 }
 
 async function stopOwnApp(own: OwnApp | null): Promise<void> {
@@ -473,7 +476,7 @@ export async function chat(args: ChatArgs, dependencies: ChatDeps): Promise<numb
     const { Client } = await import("./server/tui/client.ts");
     const { runChat } = await import("./server/tui/terminal_chat.ts");
     return await runChat({
-      client: new Client(`http://127.0.0.1:${joined.port}`, repo),
+      client: new Client(`http://127.0.0.1:${joined.port}`, repo, { key: joined.key }),
       input: dependencies.input,
       output: dependencies.output,
       errorOutput: dependencies.errorOutput,
@@ -489,9 +492,14 @@ export async function chat(args: ChatArgs, dependencies: ChatDeps): Promise<numb
   }
 }
 
-export function chatApp(cwd: string, secrets: Secrets = Secrets.inHome(homeDir())): Composed {
+export function chatApp(
+  cwd: string,
+  secrets: Secrets = Secrets.inHome(homeDir()),
+  access: LocalAccess = LocalAccess.inStore(secrets),
+): Composed {
   const parts: Parts = composition().chatParts({
     secrets,
+    access,
     repo: cwd,
     editorTools: editorToolsFromEnv(),
   });
@@ -568,11 +576,16 @@ function secretsOnce(root: string): SecretsOnce {
   };
 }
 
+export type Announce = (accessKey: string) => void;
+
+function announceToNobody(): void {}
+
 interface Invocation {
   readonly values: Values;
   readonly rest: readonly string[];
   readonly port: number;
   readonly secrets: SecretsOnce;
+  readonly announce: Announce;
 }
 
 async function chatCommand({ values, port, secrets }: Invocation): Promise<number> {
@@ -581,6 +594,11 @@ async function chatCommand({ values, port, secrets }: Invocation): Promise<numbe
     throw new UsageError(invalidChoice("argument --effort", effort, [...EFFORTS, AUTO]));
   }
   let isOwned: boolean = false;
+  let opened: Promise<LocalAccess> | null = null;
+  const access = (): Promise<LocalAccess> => {
+    opened ??= secrets().then((store: Secrets): LocalAccess => LocalAccess.inStore(store));
+    return opened;
+  };
   const code: number = await chat(
     {
       port: values.port === undefined ? undefined : port,
@@ -597,8 +615,9 @@ async function chatCommand({ values, port, secrets }: Invocation): Promise<numbe
       cwd: process.cwd(),
       build: async (): Promise<App> => {
         isOwned = true;
-        return chatApp(process.cwd(), await secrets()).app;
+        return chatApp(process.cwd(), await secrets(), await access()).app;
       },
+      accessKey: async (): Promise<string> => (await access()).key,
     },
   );
   if (isOwned) await flushAndExit(code);
@@ -663,11 +682,17 @@ const serveOptionsOf = ({ port, values }: Invocation): ServeOptions => ({
 });
 
 function servePersonal(invocation: Invocation): Promise<number> {
-  const { secrets, values } = invocation;
-  const parts = (opened: Secrets): Parts => ({
-    ...composition().personalParts(opened, editorToolsFromEnv()),
-    app: values.app,
-  });
+  const { secrets, values, announce } = invocation;
+  if (values.open) {
+    throw new UsageError(
+      "--open is for luxebots serve: on this computer luxebots opens in its app",
+    );
+  }
+  const parts = (opened: Secrets): Parts => {
+    const access: LocalAccess = LocalAccess.inStore(opened);
+    announce(access.key);
+    return { ...composition().personalParts(opened, editorToolsFromEnv()), access };
+  };
   return serve({ secrets, parts }, serveOptionsOf(invocation));
 }
 
@@ -709,7 +734,7 @@ function portOf(value: string | undefined): number {
   return port;
 }
 
-async function run(argv: string[]): Promise<number> {
+async function run(argv: string[], announce: Announce): Promise<number> {
   const { values, positionals } = parse(argv);
   if (values.help) {
     console.log(USAGE);
@@ -731,13 +756,13 @@ async function run(argv: string[]): Promise<number> {
     return 0;
   }
   const runner = command === null ? servePersonal : RUNNERS[command];
-  return runner({ values, rest, port, secrets: secretsOnce(homeDir()) });
+  return runner({ values, rest, port, secrets: secretsOnce(homeDir()), announce });
 }
 
-export async function main(argv: string[]): Promise<number> {
+export async function main(argv: string[], announce: Announce = announceToNobody): Promise<number> {
   process.env.NoDefaultCurrentDirectoryInExePath = "1";
   try {
-    return await run(argv);
+    return await run(argv, announce);
   } catch (error) {
     if (error instanceof StartRefused) {
       console.error(`luxebots: ${error.message}`);

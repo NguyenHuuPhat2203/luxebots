@@ -3,7 +3,7 @@ import { createReadStream, statSync } from "node:fs";
 import type { IncomingHttpHeaders, IncomingMessage, ServerResponse } from "node:http";
 import path from "node:path";
 import { pipeline } from "node:stream";
-import { LOCAL_USER, type User, type Users } from "../core/users.ts";
+import { LOCAL_USER, type User } from "../core/users.ts";
 import { isAbort } from "../std/aio.ts";
 import type { Json } from "../std/values.ts";
 import { MAX_ATTACHMENTS, MAX_PDF_BYTES } from "./images.ts";
@@ -172,17 +172,24 @@ function isStillAllowed(response: ServerResponse): boolean {
   }
 }
 
-export function authed(users: Users | null, routes: readonly HttpRoute[]): HttpRoute[] {
+export interface Keyholders {
+  userOfKey(key: string): User | null;
+}
+
+export interface Door {
+  readonly keyholders: Keyholders;
+  readonly refusal: string;
+}
+
+export function authed({ keyholders, refusal }: Door, routes: readonly HttpRoute[]): HttpRoute[] {
   const guard =
     (handler: RouteHandler): RouteHandler =>
     async (request: Req, response: ServerResponse): Promise<void> => {
-      const user: User | null = users ? users.userOfKey(sentKey(request)) : LOCAL_USER;
-      if (user === null) return sendJson(response, { error: "luxebots: unknown key" }, 401);
+      const key: string = sentKey(request);
+      const user: User | null = keyholders.userOfKey(key);
+      if (user === null) return sendJson(response, { error: refusal }, 401);
       request.user = user;
-      if (users) {
-        const key: string = sentKey(request);
-        keyChecks.set(response, () => users.userOfKey(key)?.name === user.name);
-      }
+      keyChecks.set(response, () => keyholders.userOfKey(key)?.name === user.name);
       return handler(request, response);
     };
   return routes.map(

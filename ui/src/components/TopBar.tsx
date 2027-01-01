@@ -1,5 +1,5 @@
 import { type ReactNode, useRef, useState } from "react";
-import { PANES } from "../pane_layout.ts";
+import { IDS, PANES } from "../pane_layout.ts";
 import { setTheme, useDismiss, useMenuKeys } from "../shared.tsx";
 import type { PanesApi } from "../usePanes.ts";
 import Icon, { type IconName } from "./Icon.tsx";
@@ -30,7 +30,7 @@ type TopBarProps = {
   back: (() => void) | null;
   forward: (() => void) | null;
   search: ReactNode;
-  office: ShownToggle | null;
+  office: ShownToggle;
   tools: ShownToggle | null;
   children: ReactNode;
 };
@@ -64,19 +64,17 @@ export default function TopBar({
       </div>
       {search}
       <div className="bar-right">
-        {office && (
-          <button
-            type="button"
-            className="icon-button named office-button"
-            title="Office: the agents at their desks"
-            aria-label="Office"
-            aria-pressed={office.isOn}
-            onClick={office.toggle}
-          >
-            <Icon name="building-2" />
-            <span>Office</span>
-          </button>
-        )}
+        <button
+          type="button"
+          className="icon-button named office-button"
+          title="Office: the agents at their desks"
+          aria-label="Office"
+          aria-pressed={office.isOn}
+          onClick={office.toggle}
+        >
+          <Icon name="building-2" />
+          <span>Office</span>
+        </button>
         {children}
         <ViewMenu panes={panes} />
         <button
@@ -135,23 +133,21 @@ function ViewMenuItems({ panes, onDone }: ViewMenuItemsProps): ReactNode {
   const isLight = document.documentElement.dataset.theme === "light";
   return (
     <>
-      {panes.offered
-        .filter((id) => id !== "chat")
-        .map((id): ReactNode => {
-          const isPaneOpen = panes.isOpen(id);
-          return (
-            <button
-              type="button"
-              role="menuitemcheckbox"
-              key={id}
-              aria-checked={isPaneOpen}
-              onClick={(): void => panes.setOpen(id, !isPaneOpen)}
-            >
-              <span>{PANES[id].title}</span>
-              {isPaneOpen && <Icon name="check" />}
-            </button>
-          );
-        })}
+      {IDS.filter((id) => id !== "chat").map((id): ReactNode => {
+        const isPaneOpen = panes.isOpen(id);
+        return (
+          <button
+            type="button"
+            role="menuitemcheckbox"
+            key={id}
+            aria-checked={isPaneOpen}
+            onClick={(): void => panes.setOpen(id, !isPaneOpen)}
+          >
+            <span>{PANES[id].title}</span>
+            {isPaneOpen && <Icon name="check" />}
+          </button>
+        );
+      })}
       <hr />
       <button
         type="button"

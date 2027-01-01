@@ -8,11 +8,11 @@ import {
   useSyncExternalStore,
 } from "react";
 import {
-  CHANNEL,
   chatOnly,
   closePane,
   evenSplit,
   flatten,
+  IDS,
   initial,
   isOpen,
   type Layout,
@@ -24,7 +24,6 @@ import {
   parseLayout,
   resize,
   type Side,
-  WHOLE,
   type Zone,
 } from "./pane_layout";
 import { useStored, useStoredText } from "./useStored";
@@ -44,31 +43,7 @@ const isNarrow = (): boolean => narrowQuery().matches;
 
 export type FocusAfter = { id: PaneId; lost?: boolean };
 
-type PaneKind = {
-  offered: readonly PaneId[];
-  key: string;
-  tools: string;
-  first: string;
-  read: (raw: string | null) => Layout;
-};
-
-const AS_WHOLE: PaneKind = {
-  offered: WHOLE,
-  key: "layout",
-  tools: "tools",
-  first: "on",
-  read: (raw: string | null): Layout => parseLayout(raw),
-};
-const AS_CHANNEL: PaneKind = {
-  offered: CHANNEL,
-  key: "channel-layout",
-  tools: "channel-tools",
-  first: "off",
-  read: (raw: string | null): Layout => parseLayout(raw, CHANNEL),
-};
-
 export type PanesApi = {
-  offered: readonly PaneId[];
   view: Layout;
   narrow: boolean;
   visible: ReadonlySet<PaneId>;
@@ -94,17 +69,14 @@ type Kept = {
   pick: PaneId;
   setPick: (id: PaneId) => void;
   narrow: boolean;
-  offered: readonly PaneId[];
-  first: string;
 };
 
-function useKeptLayout(isChannel: boolean): Kept {
-  const { offered, key, tools, first, read } = isChannel ? AS_CHANNEL : AS_WHOLE;
-  const [layout, setLayout] = useStored(key, read, JSON.stringify);
-  const [side, setSide] = useStoredText(tools, first);
+function useKeptLayout(): Kept {
+  const [layout, setLayout] = useStored("layout", parseLayout, JSON.stringify);
+  const [side, setSide] = useStoredText("tools", "on");
   const [pick, setPick] = useState<PaneId>("chat");
   const narrow = useSyncExternalStore(watchNarrow, isNarrow);
-  return { layout, setLayout, side, setSide, pick, setPick, narrow, offered, first };
+  return { layout, setLayout, side, setSide, pick, setPick, narrow };
 }
 
 type Shown = Pick<PanesApi, "view" | "visible" | "tools">;
@@ -125,7 +97,7 @@ function useToggles(
   tools: boolean,
   focusAfter: { current: FocusAfter | null },
 ): Toggles {
-  const { layout, setLayout, setSide, setPick, narrow, offered, first } = kept;
+  const { layout, setLayout, setSide, setPick, narrow } = kept;
   const show = useCallback(
     (id: PaneId): void => {
       setLayout((current) => openPane(current, id));
@@ -139,19 +111,19 @@ function useToggles(
       focusAfter.current = { id: "chat", lost: true };
     if (tools && narrow) setPick("chat");
     else if (tools) setSide("off");
-    else if (narrow || onScreen(layout).size === 1) show(offered[1]);
+    else if (narrow || onScreen(layout).size === 1) show(IDS[1]);
     else setSide("on");
-  }, [tools, narrow, layout, offered, show, setPick, setSide, focusAfter]);
+  }, [tools, narrow, layout, show, setPick, setSide, focusAfter]);
   const setOpen = useCallback(
     (id: PaneId, shouldOpen: boolean): void =>
       shouldOpen ? show(id) : setLayout((current) => closePane(current, id)),
     [show, setLayout],
   );
   const reset = useCallback((): void => {
-    setLayout(initial(offered));
+    setLayout(initial());
     setPick("chat");
-    setSide(first);
-  }, [offered, first, setLayout, setPick, setSide]);
+    setSide("on");
+  }, [setLayout, setPick, setSide]);
   return useMemo(
     () => ({ show, toggleTools, setOpen, reset }),
     [show, toggleTools, setOpen, reset],
@@ -187,16 +159,15 @@ function layoutEdits(
   };
 }
 
-export function usePanes(isChannel: boolean): PanesApi {
-  const kept = useKeptLayout(isChannel);
-  const { layout, setLayout, narrow, offered } = kept;
+export function usePanes(): PanesApi {
+  const kept = useKeptLayout();
+  const { layout, setLayout, narrow } = kept;
   const { view, visible, tools } = useShown(kept);
   const focusAfter = useRef<FocusAfter | null>(null);
   const toggles = useToggles(kept, tools, focusAfter);
   const edits = useMemo(() => layoutEdits(setLayout, focusAfter), [setLayout]);
   return useMemo(
     () => ({
-      offered,
       view,
       narrow,
       visible,
@@ -205,6 +176,6 @@ export function usePanes(isChannel: boolean): PanesApi {
       ...toggles,
       ...edits,
     }),
-    [offered, view, narrow, visible, tools, layout, toggles, edits],
+    [view, narrow, visible, tools, layout, toggles, edits],
   );
 }

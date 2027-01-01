@@ -21,7 +21,7 @@ import {
 } from "electron";
 import { CORE_STOP_MS, DEFAULT_PORT } from "../src/core/defaults.ts";
 import { sealFolder } from "../src/core/home.ts";
-import { APP_ID, CHECKOUT_APP_ID, CORE_LISTENING, ORIGIN } from "./identity.ts";
+import { APP_ID, CHECKOUT_APP_ID, CORE_LISTENING, type CoreListening, ORIGIN } from "./identity.ts";
 
 const APP_USER_MODEL_ID: string = app.isPackaged ? APP_ID : CHECKOUT_APP_ID;
 const IS_MAC: boolean = process.platform === "darwin";
@@ -134,6 +134,21 @@ function coreEnvironment(): NodeJS.ProcessEnv {
   return { ...environment, PATH: `${process.env.PATH}:/opt/homebrew/bin:/usr/local/bin` };
 }
 
+function isListening(message: unknown): message is CoreListening {
+  return (
+    typeof message === "object" &&
+    message !== null &&
+    "state" in message &&
+    message.state === CORE_LISTENING
+  );
+}
+
+function sendAccessKey(own: Session, key: string): void {
+  own.webRequest.onBeforeSendHeaders({ urls: [`${ORIGIN}/*`] }, (request, answer) =>
+    answer({ requestHeaders: { ...request.requestHeaders, authorization: `Bearer ${key}` } }),
+  );
+}
+
 function showPage(): void {
   if (mainWindow) {
     void mainWindow.loadURL(ORIGIN);
@@ -148,7 +163,7 @@ function startCore({ keepLog }: { keepLog: boolean }): void {
   let errorTail = "";
   const child = utilityProcess.fork(
     path.join(import.meta.dirname, "core.ts"),
-    ["--port", String(DEFAULT_PORT), "--app"],
+    ["--port", String(DEFAULT_PORT)],
     { cwd: DATA_DIR, env: coreEnvironment(), stdio: "pipe", serviceName: "luxebots core" },
   );
   core = child;
@@ -158,7 +173,9 @@ function startCore({ keepLog }: { keepLog: boolean }): void {
     errorTail = (errorTail + text).slice(-ERROR_TAIL_CHARACTERS);
   });
   child.on("message", (message: unknown) => {
-    if (message === CORE_LISTENING) showPage();
+    if (!isListening(message)) return;
+    if (message.accessKey !== null) sendAccessKey(session.defaultSession, message.accessKey);
+    showPage();
   });
   child.on("exit", (exitCode) => {
     core = null;

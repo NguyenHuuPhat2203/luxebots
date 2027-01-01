@@ -34,6 +34,7 @@ import {
   companyApp,
   eventually,
   freshHome,
+  OWNER_KEY,
   personalApp,
   startServer,
   temporaryFolder,
@@ -103,6 +104,7 @@ async function printChat({ port, build, fallbackPort }: PrintChat): Promise<Prin
       env: {},
       cwd: temporaryFolder(),
       build,
+      accessKey: (): string => OWNER_KEY,
       fallbackPort: fallbackPort ?? (port === undefined ? await unusedPort() : undefined),
     },
   );
@@ -310,7 +312,10 @@ async function checkChatRefusesACompanyServer(): Promise<void> {
       build: () => assert.fail("it builds nothing"),
     });
     assert.equal(outcome.code, 1);
-    assert.match(outcome.stderr, /is a company server, which is not supported yet/);
+    assert.match(
+      outcome.stderr,
+      /is not this home's luxebots \(it does not hold this home's key\)/,
+    );
     assert.equal(outcome.stdout, "");
   } finally {
     await server.close();
@@ -328,7 +333,10 @@ async function checkChatRefusesWhatIsNotALuxebotsServer(): Promise<void> {
     const { port } = other.address() as AddressInfo;
     const outcome = await printChat({ port, build: () => assert.fail("it builds nothing") });
     assert.equal(outcome.code, 1);
-    assert.match(outcome.stderr, /is not a luxebots server \(HTTP 404\)/);
+    assert.match(
+      outcome.stderr,
+      /is not this home's luxebots \(it does not hold this home's key\)/,
+    );
   } finally {
     other.close();
   }
@@ -530,6 +538,7 @@ async function checkAChatRecordsItselfWhileItRuns(): Promise<void> {
       env: { TERM: "xterm" },
       cwd: temporaryFolder(),
       fallbackPort: own,
+      accessKey: (): string => OWNER_KEY,
       build: () => {
         built++;
         return personalApp(temporaryFolder(), reply("said to the second chat")).app;
@@ -571,6 +580,7 @@ async function checkLeavingAChatAbortsTheRunItStarted(): Promise<void> {
       env: { TERM: "xterm" },
       cwd: repo,
       fallbackPort: own,
+      accessKey: (): string => OWNER_KEY,
       build: () => app,
     },
   );

@@ -68,6 +68,7 @@ export interface LiveStream {
 
 interface ClientOptions {
   retryMs?: number;
+  key?: string;
 }
 
 function ignore(): void {}
@@ -119,15 +120,18 @@ export class Client {
   readonly url: string;
   readonly repo: string;
   private readonly retryMs: number;
+  private readonly key: string | null;
 
-  constructor(url: string, repo: string, { retryMs = RETRY_MS }: ClientOptions = {}) {
+  constructor(url: string, repo: string, { retryMs = RETRY_MS, key }: ClientOptions = {}) {
     this.url = url;
     this.repo = repo;
     this.retryMs = retryMs;
+    this.key = key ?? null;
   }
 
   private headers(): Record<string, string> {
-    return { [PROJECT_HEADER]: encodeURIComponent(this.repo) };
+    const naming: Record<string, string> = { [PROJECT_HEADER]: encodeURIComponent(this.repo) };
+    return this.key === null ? naming : { ...naming, authorization: `Bearer ${this.key}` };
   }
 
   private async parseReply<Body>(response: Response): Promise<Body> {

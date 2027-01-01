@@ -15,11 +15,13 @@ import {
   SameOrigin,
   sendJson,
 } from "../src/server/http.ts";
+import { LocalAccess } from "../src/server/local_access.ts";
 import { sleep } from "../src/std/aio.ts";
 import {
   companyApp,
   eventually,
   freshHome,
+  OWNER_KEY,
   personalApp,
   startServer,
   temporaryFolder,
@@ -130,16 +132,26 @@ async function authedLetsAPersonalInstallThroughAndACompanyServerOnlyWithAKnownK
       },
     ],
   ];
-  const open = await startServer({ handler: router(authed(null, routes)) });
+  const own = new LocalAccess(OWNER_KEY);
+  const personal = await startServer({
+    handler: router(authed({ keyholders: own, refusal: "no key" }, routes)),
+  });
   try {
-    assert.equal((await fetch(`${open.url}/x`)).status, 200);
+    const keyless = await fetch(`${personal.url}/x`);
+    assert.deepEqual([keyless.status, await keyless.json()], [401, { error: "no key" }]);
+    const wrong = { authorization: `Bearer ${OWNER_KEY.replace("0", "1")}` };
+    assert.equal((await fetch(`${personal.url}/x`, { headers: wrong })).status, 401);
+    const right = { authorization: `Bearer ${OWNER_KEY}` };
+    assert.equal((await fetch(`${personal.url}/x`, { headers: right })).status, 200);
   } finally {
-    await open.close();
+    await personal.close();
   }
 
   const users = new Users(path.join(temporaryFolder(), "users.json"));
   const key = users.add("alice");
-  const closed = await startServer({ handler: router(authed(users, routes)) });
+  const closed = await startServer({
+    handler: router(authed({ keyholders: users, refusal: "luxebots: unknown key" }, routes)),
+  });
   try {
     assert.equal((await fetch(`${closed.url}/x`)).status, 401);
     const bearer = await fetch(`${closed.url}/x`, {

@@ -7,7 +7,6 @@ import { FakeBrain } from "../src/brains/brain.ts";
 import { type BrainRequest, newBrainResult, Role } from "../src/core/domain.ts";
 import { homeDir } from "../src/core/home.ts";
 import { Users } from "../src/core/users.ts";
-import type { StatusBody } from "../src/core/wire.ts";
 import { Inbox } from "../src/mail/inbox.ts";
 import type { ChatBridge } from "../src/server/chat_apps/chat_bridge.ts";
 import type { Project } from "../src/server/project.ts";
@@ -545,25 +544,5 @@ test("test_a_new_task_goes_to_who_the_human_picked_and_its_project_says_how_many
     );
   } finally {
     await server.close();
-  }
-});
-
-test("test_only_a_server_the_desktop_app_runs_tells_a_browser_that_it_is_a_chat_channel", async () => {
-  const users = new Users(path.join(temporaryFolder(), "users.json"));
-  const headers = { authorization: `Bearer ${users.add("alice")}` };
-  for (const [app, said] of [
-    [personalApp(temporaryFolder(), new FakeBrain(), { app: true }).app, true],
-    [personalApp(temporaryFolder(), new FakeBrain()).app, false],
-    [companyApp(users).app, false],
-  ] as const) {
-    const server = await startServer(app);
-    try {
-      const status = (await (
-        await fetch(`${server.url}/api/status`, { headers })
-      ).json()) as StatusBody;
-      assert.equal(status.isDesktopApp, said);
-    } finally {
-      await server.close();
-    }
   }
 });

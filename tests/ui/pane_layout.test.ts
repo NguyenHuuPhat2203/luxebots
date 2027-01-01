@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   activate,
-  CHANNEL,
   chatOnly,
   clampShare,
   closePane,
@@ -10,6 +9,7 @@ import {
   flatten,
   type Group,
   groups,
+  IDS,
   initial,
   type Layout,
   MIN_SHARE,
@@ -24,7 +24,6 @@ import {
   parseLayout,
   resize,
   type Tree,
-  WHOLE,
   zoneAt,
 } from "../../ui/src/pane_layout.ts";
 
@@ -51,7 +50,7 @@ const col = (...kids: Tree[]): Tree => ({
 });
 const lay = (root: Tree, closed: PaneId[] = []): Layout => ({
   root,
-  closed: [...closed, ...WHOLE.filter((id) => !paneIds(root).includes(id) && !closed.includes(id))],
+  closed: [...closed, ...IDS.filter((id) => !paneIds(root).includes(id) && !closed.includes(id))],
 });
 
 function sound(layout: Layout): Layout {
@@ -62,7 +61,7 @@ function sound(layout: Layout): Layout {
   for (const closedId of layout.closed)
     assert.ok(!ids.includes(closedId), `${closedId} is both open and closed`);
   assert.equal(new Set(layout.closed).size, layout.closed.length);
-  assert.deepEqual([...ids, ...layout.closed].sort(), [...WHOLE].sort());
+  assert.deepEqual([...ids, ...layout.closed].sort(), [...IDS].sort());
   const walk = (tree: Tree): void => {
     if (tree.kind === "tabs") {
       assert.ok(tree.ids.length > 0, "an empty group");
@@ -581,14 +580,6 @@ test("test_a_saved_layout_comes_back_repaired_migrated_or_as_the_default_when_br
   assert.deepEqual(parseLayout("true"), initial());
   const only = sound(parseLayout(JSON.stringify({ root: tabs(["chat"]), closed: [] })));
   assert.ok(["files", "chat", "work"].every((id) => paneIds(only.root).includes(id as PaneId)));
-  assert.equal(
-    show(initial(CHANNEL).root),
-    "row(chat,changes)",
-    "a chat channel has its own two panes: none of the others comes back into what it saved, or into its default",
-  );
-  assert.deepEqual(parseLayout(null, CHANNEL), initial(CHANNEL));
-  const shut = JSON.stringify(closePane(initial(CHANNEL), "changes"));
-  assert.deepEqual(parseLayout(shut, CHANNEL), { root: tabs(["chat"]), closed: ["changes"] });
 });
 
 test("test_a_narrow_screen_flattens_the_layout_and_a_default_group_keeps_the_shown_tab_in_front", () => {
@@ -623,7 +614,7 @@ test("test_a_narrow_screen_flattens_the_layout_and_a_default_group_keeps_the_sho
       files: { ...PANES.files, start: false },
       canvas: { ...PANES.canvas, start: false },
     } as const;
-    const layout = sound(initial(WHOLE, table));
+    const layout = sound(initial(table));
     assert.equal(
       show(layout.root),
       "row(chat,{work*,git})",

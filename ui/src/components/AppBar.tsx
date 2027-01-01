@@ -7,7 +7,7 @@ import TopBar from "./TopBar.tsx";
 
 export default function AppBar({ app }: { app: AppModel }): ReactNode {
   const { workspace, settings, middle, layout, tasks } = app;
-  const { feed, channel, panes, side, nav, connections } = workspace;
+  const { feed, panes, side, nav } = workspace;
   const { ping } = settings;
   return (
     <TopBar
@@ -16,7 +16,7 @@ export default function AppBar({ app }: { app: AppModel }): ReactNode {
       onSide={side.toggle}
       back={nav.back}
       forward={nav.forward}
-      office={channel ? null : { isOn: middle.officeOn, toggle: middle.toggleOffice }}
+      office={{ isOn: middle.officeOn, toggle: middle.toggleOffice }}
       tools={layout.tools}
       search={
         <Search
@@ -27,7 +27,7 @@ export default function AppBar({ app }: { app: AppModel }): ReactNode {
         />
       }
     >
-      {!channel && <Memory ping={ping?.target === "memory" ? ping : null} />}
+      <Memory ping={ping?.target === "memory" ? ping : null} />
       <Bell
         notes={feed.notes}
         features={feed.features}
@@ -35,7 +35,7 @@ export default function AppBar({ app }: { app: AppModel }): ReactNode {
         selected={nav.selected}
         onChat={nav.setSelected}
         onSlip={tasks.openSlip}
-        connections={connections}
+        connections={feed.connections}
         setSheet={settings.setSheet}
         ended={feed.turns.ended}
         titles={app.titles}

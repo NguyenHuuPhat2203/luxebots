@@ -1,9 +1,19 @@
 import type { RequestListener, ServerResponse } from "node:http";
-import type { Users } from "../core/users.ts";
+import { Users } from "../core/users.ts";
 import { isAbort, sleep } from "../std/aio.ts";
 import { errorText } from "../std/errors.ts";
 import type { EditorEndpoint } from "./editor/endpoint.ts";
-import { authed, type HttpRoute, OwnHostOnly, type Req, router, SameOrigin } from "./http.ts";
+import {
+  authed,
+  BadRequest,
+  type HttpRoute,
+  OwnHostOnly,
+  type Req,
+  router,
+  SameOrigin,
+  sendJson,
+} from "./http.ts";
+import { KEYLESS_REFUSAL, type LocalAccess } from "./local_access.ts";
 import type { AppContext } from "./projects.ts";
 import { canvasRoutes } from "./routes/canvas.ts";
 import { challengeRoutes } from "./routes/challenge.ts";
@@ -22,6 +32,7 @@ import { slipRoutes } from "./routes/slips.ts";
 import { staticRoutes } from "./routes/static.ts";
 
 const CLOCK_PERIOD_S: number = 5;
+const UNKNOWN_KEY_REFUSAL: string = "luxebots: unknown key";
 
 export interface App {
   readonly handler: RequestListener;
@@ -30,7 +41,7 @@ export interface App {
 }
 
 export interface AppOptions {
-  readonly users?: Users;
+  readonly keyholders: Users | LocalAccess;
   readonly period?: number;
   readonly light?: boolean;
 }
@@ -79,40 +90,66 @@ async function runClock(
   }
 }
 
-function routesOf(context: AppContext, editor: EditorEndpoint, users: Users | null): HttpRoute[] {
+function guardedRoutes(context: AppContext, editor: EditorEndpoint): HttpRoute[] {
+  return [
+    ...featureRoutes(context),
+    ...slipRoutes(context),
+    ...exportRoutes(context),
+    ...challengeRoutes(context),
+    ...chatRoutes(context),
+    ...changeRoutes(context),
+    ...canvasRoutes(context),
+    ...codeRoutes(context),
+    ...repoRoutes(context),
+    ...machineRoutes(context),
+    ...settingsRoutes(context),
+    ...memoryRoutes(context),
+    ...metricRoutes(context),
+    [
+      ["POST"],
+      /^\/v1\/chat\/completions$/,
+      (request: Req, response: ServerResponse): Promise<void> =>
+        editor.completions(request, response),
+    ],
+  ];
+}
+
+function companyRoutes(users: Users, guarded: readonly HttpRoute[]): HttpRoute[] {
   return [
     ...staticRoutes(),
     ...sessionRoutes(users),
-    ...authed(users, [
-      ...featureRoutes(context),
-      ...slipRoutes(context),
-      ...exportRoutes(context),
-      ...challengeRoutes(context),
-      ...chatRoutes(context),
-      ...changeRoutes(context),
-      ...canvasRoutes(context),
-      ...codeRoutes(context),
-      ...repoRoutes(context),
-      ...machineRoutes(context),
-      ...settingsRoutes(context),
-      ...memoryRoutes(context),
-      ...metricRoutes(context),
-      [
-        ["POST"],
-        /^\/v1\/chat\/completions$/,
-        (request: Req, response: ServerResponse): Promise<void> =>
-          editor.completions(request, response),
-      ],
+    ...authed({ keyholders: users, refusal: UNKNOWN_KEY_REFUSAL }, guarded),
+  ];
+}
+
+function personalRoutes(access: LocalAccess, guarded: readonly HttpRoute[]): HttpRoute[] {
+  async function hello(request: Req, response: ServerResponse): Promise<void> {
+    const proof: string | null = access.proofOf({
+      port: request.raw.socket.localPort ?? 0,
+      nonce: request.query.get("nonce") ?? "",
+    });
+    if (proof === null) throw new BadRequest("a nonce of 16 to 128 of A-Z a-z 0-9 _ - is expected");
+    sendJson(response, { proof });
+  }
+
+  async function ownKey(_request: Req, response: ServerResponse): Promise<void> {
+    sendJson(response, { key: access.key });
+  }
+
+  return [
+    [["GET"], /^\/api\/hello$/, hello],
+    ...authed({ keyholders: access, refusal: KEYLESS_REFUSAL }, [
+      ...staticRoutes(),
+      ...sessionRoutes(null),
+      [["GET"], /^\/api\/local-key$/, ownKey],
+      ...guarded,
     ]),
   ];
 }
 
-export function createApp(
-  context: AppContext,
-  editor: EditorEndpoint,
-  options: AppOptions = {},
-): App {
-  const { users = null, period = CLOCK_PERIOD_S, light = false } = options;
+export function createApp(context: AppContext, editor: EditorEndpoint, options: AppOptions): App {
+  const { keyholders, period = CLOCK_PERIOD_S, light = false } = options;
+  const users: Users | null = keyholders instanceof Users ? keyholders : null;
   const lifespan: AbortController = new AbortController();
   let tasks: Promise<unknown>[] = [];
 
@@ -130,6 +167,11 @@ export function createApp(
     await context.projects.stop();
   }
 
-  const handler = SameOrigin(router(routesOf(context, editor, users)));
+  const guarded: HttpRoute[] = guardedRoutes(context, editor);
+  const routes: HttpRoute[] =
+    keyholders instanceof Users
+      ? companyRoutes(keyholders, guarded)
+      : personalRoutes(keyholders, guarded);
+  const handler = SameOrigin(router(routes));
   return { handler: users === null ? OwnHostOnly(handler) : handler, start, stop };
 }

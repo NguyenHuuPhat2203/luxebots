@@ -95,7 +95,6 @@ export interface StatusBody {
   project: string;
   projects: string[];
   user: string;
-  isDesktopApp: boolean;
   admin: boolean;
   hasRoutines: boolean;
   preview: string | null;
