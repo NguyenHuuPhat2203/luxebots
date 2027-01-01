@@ -67,7 +67,7 @@
     <div class="diagram-container">
       <svg viewBox="0 0 1280 640" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="runtime-title runtime-desc">
         <title id="runtime-title">Processes and where they run</title>
-        <desc id="runtime-desc">A home has only one app: the process listens on its port and writes server.json before it runs; the browser, the terminal chat and VS Code talk to it over HTTP and SSE, it runs child processes (claude, codex, agy, checks, the app under test, the QA browser) and talks out to messaging and mail services; the company server differs from the personal install in a personal key for each user, no OpenAI or Google, one shared Slack bot but no other bots, inbox or routines, and no reading of the server's disk.</desc>
+        <desc id="runtime-desc">A home has only one app: the process listens on its port and writes server.json before it runs; the app window (or a company user's browser), the terminal chat and VS Code talk to it over HTTP and SSE, it runs child processes (claude, codex, agy, checks, the app under test, the QA browser) and talks out to messaging and mail services; the company server differs from the personal install in a personal key for each user, no OpenAI or Google, one shared Slack bot but no other bots, inbox or routines, and no reading of the server's disk.</desc>
         <defs>
           <marker id="arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/></marker>
           <marker id="arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#bf4520"/></marker>
@@ -126,7 +126,7 @@
         <!-- Window: browser -->
         <rect x="48" y="72" width="176" height="56" rx="6" fill="#f5f5f5"/>
         <rect x="48" y="72" width="176" height="56" rx="6" fill="rgba(79,93,117,0.10)" stroke="#5a6580" stroke-width="1"/>
-        <text x="136" y="96" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">App window, browser</text>
+        <text x="136" y="96" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">App window</text>
         <text x="136" y="112" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">ui/dist · React</text>
 
         <!-- Window: terminal chat -->

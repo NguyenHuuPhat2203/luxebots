@@ -9,9 +9,11 @@ Diagrams: [editor-tools](../diagrams/editor-tools.html), [channels](../diagrams/
 (2026-11-06, `server/editor/endpoint.ts` `EditorEndpoint`, `POST /v1/chat/completions`; `editor/turn.ts` is one turn across requests, `editor/completion.ts` the request read once and the reply JSON):
 luxebots shows up in Copilot Chat's model picker through a BYOK Custom Endpoint (`docs/vscode.chatLanguageModels.json`, pasted into `%APPDATA%/Code/User/chatLanguageModels.json`).
 
+On a personal install `apiKey` there must be this computer's key (Settings, Keys & tokens, **Copy for VS Code**), which VS Code sends as `Authorization: Bearer`; until then VS Code shows the 401 sentence, which says so. See "This computer's key" in [auth-and-settings.md](auth-and-settings.md). On a company server it is the user's personal key.
+
 The server listens on the user's machine, so every browser tab can reach it. `SameOrigin` (2026-11-16, middleware of `createApp`)
 refuses (403) every write request (`POST`, `DELETE`) whose `Origin` header differs from the host the request was sent to, that is, one sent by another site's page.
-VS Code and scripts send no `Origin`, so they pass; the web UI sends its own `Origin`. Before, a `text/plain` `POST` from any page was accepted as a command.
+VS Code and scripts send no `Origin`, so this check lets them pass (the key is asked of them all the same); the web UI sends its own `Origin`. Before, a `text/plain` `POST` from any page was accepted as a command.
 
 - The endpoint speaks OpenAI Chat Completions. One request = one lobby turn: it takes the last user message, leaves Copilot's system prompt and history to the editor (the session lives in luxebots, one chat per editor conversation), and `reasoning_effort` -> effort. A `messages` that is not a list is read as empty and answered 400 (no user message); a message with null content reads as "". The turn runs in the workspace the editor names, else the default project, and the web UI switches to it.
 - The stream = every message of the chat while the turn's jobs run; each piece of the reply is sent as it arrives, as one delta. SSE lines are separated with `\n`: Copilot logs each `\r` as bad JSON. The stream ends with `[DONE]`. A feature the chat follows shows each agent as two lines (its start; its finish with tools, cost and time): its words, tools and diffs stay in the web UI, and a result text that repeats the gate slip is not printed again.

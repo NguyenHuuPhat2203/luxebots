@@ -15,8 +15,8 @@ States: **fixed** (with the test that pins it), **partly** (the rest is in `NOTE
 | EDGE-1 | high | Another site could open folders as projects with a GET | fixed: `test_a_request_another_site_caused_reaches_no_api_route_by_any_method` |
 | EDGE-2 | high | The Git pane could run programs a repo's config names | fixed: `test_a_repo_whose_own_config_names_a_filter_has_no_git_read_run_in_it` |
 | EDGE-3 | high | The page could be framed | fixed: `test_an_answer_may_not_be_framed_kept_or_sniffed` |
-| EDGE-4 | medium | A personal install is open to the machine's other accounts, its state included | partly: the home is no project (`test_the_home_is_no_project_and_a_project_around_it_does_not_show_it`); no key on loopback, open |
-| EDGE-5 | medium | The terminal chat trusts whatever answers; `/export` overwrote files | partly: no overwrite (`test_a_paste_a_history_tab_completion_the_keys_and_model_commands_and_export_work_as_the_composer_says`); proof of identity open |
+| EDGE-4 | medium | A personal install is open to the machine's other accounts, its state included | fixed: the home is no project (`test_the_home_is_no_project_and_a_project_around_it_does_not_show_it`), and in 0.10.0 every route asks this computer's key (`test_a_personal_install_answers_only_hello_to_a_caller_without_this_computers_key`); a program of the same account can open the store, open |
+| EDGE-5 | medium | The terminal chat trusts whatever answers; `/export` overwrote files | fixed: no overwrite (`test_a_paste_a_history_tab_completion_the_keys_and_model_commands_and_export_work_as_the_composer_says`), and since 0.10.0 the key is sent only to an app that proves at `/api/hello` that it holds it (`test_a_chat_sends_its_key_to_no_port_that_does_not_prove_it_holds_it`, `test_hello_proves_the_key_for_the_port_it_listens_on_so_a_relay_on_another_port_proves_nothing`) |
 | EDGE-6 | medium | Two users' editor chats could share tools | fixed: `test_two_users_whose_chats_have_the_same_id_keep_their_own_editor_tools` |
 | EDGE-7 | medium | One editor request could freeze the server | fixed: `test_a_megabyte_of_unclosed_tags_is_read_in_one_pass`; body limit open |
 | EDGE-8 | medium | Asset requests could fill memory | fixed: `test_an_asset_is_served_only_under_the_exact_name_it_is_listed_by_and_the_page_has_a_policy` |
@@ -48,7 +48,7 @@ States: **fixed** (with the test that pins it), **partly** (the rest is in `NOTE
 | Id | Severity | Finding | State |
 | --- | --- | --- | --- |
 | STORE-1 | high | A repo's own `icacls.exe` could run at start | fixed: `test_no_program_of_the_folder_luxebots_starts_in_stands_in_for_one_of_windows` |
-| STORE-2 | medium | Any account on the machine can use a personal install | open (as EDGE-4) |
+| STORE-2 | medium | Any account on the machine can use a personal install | fixed in 0.10.0: every request needs this computer's key (as EDGE-4) |
 | STORE-3 | medium | The desktop app sealed only part of its data | partly: the data folder is sealed (no test); the agents' fence covers the home only |
 | STORE-4 | medium | Web tab cookies are stored unencrypted | open |
 | STORE-5 | medium | Migration backups kept live keys | fixed by taking the kept values out of the copies: `test_the_kept_keys_are_taken_out_of_the_copies_older_starts_left_and_everything_else_stays`; values the store does not hold stay |

@@ -139,8 +139,8 @@ footer { margin-top: 64px; color: var(--muted); font-size: 13px; }
 <section id="quick">
 <h2>Quick start</h2>
 <ol class="steps">
-  <li>Install once: <code>npm install</code> in the luxebots folder and in <code>ui/</code>, then <code>npm run build</code> in <code>ui/</code>.</li>
-  <li>Run <code>npm start</code>, then open <a href="http://127.0.0.1:8765">http://127.0.0.1:8765</a>.</li>
+  <li>Install <a href="#install">the app</a>. From the source folder instead: <code>npm install</code> in the luxebots folder, in <code>ui/</code> and in <code>desktop/</code>, then <code>npm run build</code> in <code>ui/</code>.</li>
+  <li>Open the app (from the source folder: <code>cd desktop &amp;&amp; npm start</code>). Its window is where you work; there is no page to open in a browser.</li>
   <li>Click the <strong>Settings</strong> gear (bottom left), the <strong>Account</strong> tab, and choose <strong>Use subscription</strong> (a Claude plan) or <strong>Use API key</strong>.</li>
   <li>Click <strong>New task</strong>, type your request into the composer and press <kbd>Enter</kbd>. <strong>Single</strong> with the software engineer is the default: the developer works on the project that is open in the left column, in <a href="#copies">a copy of the code of its own</a>.</li>
   <li>When a turn ends and the developer has written files, a <strong>slip</strong> (a sheet of yellow paper) appears above the composer. <strong>Approve</strong> keeps the change. <strong>Ask for changes</strong>, with words, puts the files back as they were, and the developer tries again.</li>
@@ -154,8 +154,9 @@ footer { margin-top: 64px; color: var(--muted); font-size: 13px; }
 <pre><code>cd luxebots                  <span class="c"># the folder you cloned</span>
 npm install
 cd ui &amp;&amp; npm install &amp;&amp; npm run build &amp;&amp; cd ..
-npm start                    <span class="c"># http://127.0.0.1:8765</span>
-npm start -- --port 8766     <span class="c"># run on another port</span></code></pre>
+cd desktop &amp;&amp; npm install
+npm start                    <span class="c"># the app's window, on this checkout</span></code></pre>
+<p><code>npm start</code> in the luxebots folder (<code>npm start -- --port 8766</code> for another port) runs the server without a window, for VS Code and the terminal chat. It serves no page to a browser.</p>
 <ul>
   <li>The server listens on <code>127.0.0.1</code> only. When it starts, it prints <code>repo …</code>, <code>home …</code> and the web address. Press <kbd>Ctrl</kbd>+<kbd>C</kbd> to stop: it cancels the running turns and jobs and waits for them to stop, for 5 seconds at most.</li>
   <li><strong>Each data folder (home) runs only one app</strong>. The app writes its name into <code>.luxebots/server.json</code> when it starts and removes it when it stops. Running <code>npm start</code> or <code>serve</code> while the home already has a server or a <a href="#terminal">terminal chat</a> running is refused, and the message says who holds it, for example <code>luxebots: this home is already served by a server (pid 1234) on port 8765</code>. The reason: two apps on one home would write to the same database, and the digest and routines would go out twice. A process that is killed hard (kill, power loss) may leave a <code>server.json</code> behind; a record whose process is dead, or whose port no luxebots answers on, is ignored, so deleting it when no app is running is safe.</li>
@@ -169,7 +170,16 @@ npm start -- --port 8766     <span class="c"># run on another port</span></code>
   <li>When a new version writes this data differently from an older one, it converts it once, at its first start. The files it changes are first copied to <code>.luxebots/pre-field-names/&lt;time&gt;/</code>. To go back, stop luxebots, copy those files back, delete <code>.luxebots/data-format</code> and run the previous version (keys are taken out of those copies once they are encrypted: set them again).</li>
   <li>Before you start a newer version, quit the running one (for example from its tray icon); if it still runs while the data is in the older form, the new one says so and converts nothing.</li>
   <li><strong>Only your account can open that folder</strong>: at start-up, luxebots closes <code>.luxebots/</code> to the other accounts on the machine (Windows: it drops inherited permissions and leaves only you, SYSTEM and Administrators). If it cannot, it prints one warning line and still runs. An agent cannot open this folder with the file-reading tool either.</li>
-  <li><strong>The personal install listens only to this machine</strong>: open the web UI with <code>http://127.0.0.1:8765</code> or <code>http://localhost:8765</code>. Any other address (a domain name that points at your machine, an IP on the LAN) gets <code>this server answers only its own address</code>.</li>
+  <li><strong>The personal install listens only to this machine</strong>, at <code>127.0.0.1</code> and <code>localhost</code>. Any other address (a domain name that points at your machine, an IP on the LAN) gets <code>this server answers only its own address</code>.</li>
+  <li><strong>It answers only those who send <a href="#key">this computer's key</a></strong>. A browser that opens <code>http://127.0.0.1:8765</code> gets a short refusal instead of a page.</li>
+</ul>
+<h3 id="key">This computer's key</h3>
+<p>luxebots makes one key for your computer and asks for it from every program that calls it, so that other accounts of the computer cannot use your luxebots.</p>
+<ul>
+  <li><strong>The app's window</strong> needs nothing from you, and the <a href="#terminal">terminal chat</a> gets the key by itself.</li>
+  <li><strong>VS Code</strong> needs it once: Settings › Connections › <strong>Keys &amp; tokens</strong> › <strong>This computer's key</strong> › <strong>Copy for VS Code</strong>, then put it as <code>apiKey</code> of the luxebots model (see <a href="#vscode">VS Code</a>).</li>
+  <li><strong>A new key:</strong> press <strong>Drop</strong> on that row (or run <code>luxebots secret drop local.access_key</code>), then quit luxebots and start it again. Give VS Code the new one.</li>
+  <li>It does not stop a program that runs as you: that program can read what luxebots keeps.</li>
 </ul>
 <h3>The app for Windows</h3>
 <p>luxebots as an app you install, with its own window. <code>cd desktop &amp;&amp; npm install &amp;&amp; npm run build</code> makes the installer: <code>release/luxebots-&lt;version&gt;-setup.exe</code>, about 125 MB, and the same app to run without installing (below). The machine needs no Node; it needs Claude Code.</p>
@@ -212,9 +222,8 @@ npm start -- --port 8766     <span class="c"># run on another port</span></code>
   <li>A chat from VS Code works in the workspace VS Code has open.</li>
   <li>A chat from the <a href="#terminal">terminal</a> (<code>luxebots chat</code>) works in the folder you are standing in when you run the command. The chat shows in the task list, with <code>From Terminal</code> under its title.</li>
   <li>The projects in the left column are every repo luxebots has ever worked in, VS Code workspaces included. Click one and the page switches to that project. To take one off the list, point at it and click the cross: its folder and its tasks stay, its routines stop, and adding the folder again brings it back. The first project (<code>workspaces</code>) has no cross.</li>
-  <li>Another repo (personal install only; the company server has no <strong>+</strong>): click the <strong>+</strong> (<strong>Add a project</strong>) beside <strong>Projects</strong>. The desktop app opens the system's folder dialog. A browser asks for the full path of the folder: type or paste it (for example <code>D:/Work/my-app</code>; the quotes of "Copy as path" are fine too), then press <kbd>Enter</kbd>.
+  <li>Another repo (personal install only; the company server has no <strong>+</strong>): click the <strong>+</strong> (<strong>Add a project</strong>) beside <strong>Projects</strong>. The desktop app opens the system's folder dialog.
     <ul>
-      <li>A relative path, or a folder that does not exist, is refused with the reason right under the box; what you typed stays so you can fix it.</li>
       <li>Once added, the repo stays in the list, also after the server restarts.</li>
     </ul>
   </li>
@@ -336,7 +345,6 @@ npm start -- --port 8766     <span class="c"># run on another port</span></code>
   <circle class="wf-num" cx="204" cy="330" r="9"/><text class="num" x="204" y="334">8</text>
   <circle class="wf-num" cx="466" cy="56" r="9"/><text class="num" x="466" y="60">9</text>
 </svg>
-<p id="beside"><strong>While the desktop app runs, a browser is a chat channel into it</strong>, like Slack or the terminal. <code>http://127.0.0.1:8765</code> then shows your projects and tasks, the chat with its slips, Search, the bell and the <strong>Changes</strong> tab, so you can give work, read a change and approve it. Opening files and web pages, Team, Files, Git, Canvas, Office, Memory, Settings and adding a project are in the app. Without the desktop app (a company server, <code>npm start</code>, the portable program) a browser shows everything.</p>
 <ol class="legend">
   <li>The top bar; in the desktop app it is also the window's title bar. From the left: the button that folds the left column to the projects' squares and back (<kbd>Ctrl</kbd>+<kbd>B</kbd>; drag the column's edge to make it wider or narrower), <strong>Back</strong> and <strong>Forward</strong> through the chats you opened, and the search box in the middle. At the right: <a href="#office"><strong>Office</strong></a>, <strong>Memory</strong> (what the agents remember), <strong>Notifications</strong> (the bell), the <strong>View</strong> menu, and at the end the button that hides the tools at the right and brings them back (<kbd>Ctrl</kbd>+<kbd>\</kbd>); unless the window is very wide only their icons show. In the View menu, tick <strong>Team</strong>, <strong>Files</strong>, <strong>Canvas</strong> or <strong>Git</strong> to show or hide that tool; switch between the light and the dark theme (dark is the default); or choose <strong>Reset layout</strong>.</li>
   <li>The left column: <strong>New task</strong> (<kbd>Ctrl</kbd>+<kbd>N</kbd> in the desktop app), then your projects. Each has a square in a colour of its own and its name, and a gold number says how many slips wait there. Click one to switch to it; point at it to see its folder. The <strong>+</strong> adds a project (<a href="#install">see below</a>); the company server has no <strong>+</strong>.</li>
@@ -379,7 +387,7 @@ npm start -- --port 8766     <span class="c"># run on another port</span></code>
   <li><strong>Drag and drop</strong>: drag a tab and drop it on a card. Dropped in the middle, it becomes a tab of that card; dropped near an edge (the outer quarter), the card splits off on that side. Drag the gap between two cards to resize; double-click the gap to even them out.</li>
   <li><strong>Keyboard</strong>: each card has a ⋯ menu (or the context-menu key on a tab) with <strong>Move left/right/up/down</strong> (pins the tab to the window edge), <strong>Join …</strong> (merges it into another card) and <strong>Close</strong>. The gap takes <kbd>←</kbd> <kbd>→</kbd> (or <kbd>↑</kbd> <kbd>↓</kbd>; add <kbd>Shift</kbd> for a bigger step) and <kbd>Enter</kbd> to even out.</li>
   <li>The browser remembers the layout. The Chat card keeps the text you are composing and its scroll position wherever you drag it. The other tabs are built only while they are shown, so after you switch tabs and come back, Git reloads.</li>
-  <li><strong>Adding a project.</strong> The <strong>+</strong> beside <strong>Projects</strong> (personal install only; the company server has none). The desktop app opens the system's folder dialog. A browser asks for the folder's full path: see <a href="#install">Which repo the work happens in</a>.</li>
+  <li><strong>Adding a project.</strong> The <strong>+</strong> beside <strong>Projects</strong> (personal install only; the company server has none). The desktop app opens the system's folder dialog.</li>
   <li>A narrow window (up to 900px, like a phone): there is one card with Chat, Team, Files, Canvas and Git as tabs, and the left column is a drawer that the top bar's button opens (picking a chat closes it). Drag and drop does not work. The saved layout is still there when the window is wide again.</li>
 </ul>
 <h3 id="middle">Files and web pages beside the chat</h3>
@@ -396,7 +404,7 @@ npm start -- --port 8766     <span class="c"># run on another port</span></code>
 </ul>
 <h4 id="browser">A web page</h4>
 <ul>
-  <li>Most of all for the app the developer is building: type its address and press <kbd>Enter</kbd>, for example <code>localhost:5173</code>. In the luxebots desktop app it is a full browser, and any site opens; luxebots opened in a web browser shows only an app on this machine (<code>localhost</code>, <code>127.0.0.1</code>, <code>[::1]</code>), and cannot point.</li>
+  <li>Most of all for the app the developer is building: type its address and press <kbd>Enter</kbd>, for example <code>localhost:5173</code>. In the luxebots desktop app it is a full browser, and any site opens; luxebots opened in a web browser (a company server) shows only an app on your own machine (<code>localhost</code>, <code>127.0.0.1</code>, <code>[::1]</code>), and cannot point.</li>
   <li><strong>Point</strong> (desktop app): press it, click a button, a title or a picture on the page, and write what should change: "make this bigger", "why is this blue?". Click the next part and do the same. <strong>Send to the agent</strong> sends them all as one message, with a picture of the page that has the numbers on it. <kbd>Esc</kbd> stops pointing, and the page works as usual again.</li>
   <li>In the desktop app it has its own sign-ins, apart from your usual browser. It cannot open luxebots itself, and sites get no camera, microphone, location or notifications.</li>
   <li>A task that works in its own copy of the code: start the app from that copy to see the task's version. Ask the agent to start it and to tell you the address.</li>
@@ -445,7 +453,7 @@ npm start -- --port 8766     <span class="c"># run on another port</span></code>
       <li><strong>Fetch</strong> asks the remote what is new, <strong>Pull</strong> takes it, <strong>Push</strong> sends your commits, after asking you. They sign in with the GitHub or GitLab you connected, else as git does on your machine.</li>
       <li><strong>Cherry-pick</strong> copies one commit onto your branch; <strong>Revert</strong> takes one back with a new commit.</li>
       <li>Nothing you have not committed is written over, and nothing is forced. When two sides changed the same lines, everything is put back as it was and luxebots names the files. While an agent works in your folder, or a change in it waits for your answer, its branch cannot be changed.</li>
-      <li>The repo's own git hooks do not run on these commits and pushes (with Git LFS, push with git itself). Not on the company server, and not in a browser beside the desktop app.</li>
+      <li>The repo's own git hooks do not run on these commits and pushes (with Git LFS, push with git itself). Not on the company server.</li>
     </ul>
   </li>
   <li id="canvas"><strong>Canvas</strong>: the figures your agents made, to look at closely, to change by hand and to answer on the picture itself. The list is at the right; a figure opens large in a tab beside the chat.
@@ -1065,7 +1073,8 @@ node /path/to/luxebots/src/cli.ts chat -p "run the tests"   <span class="c"># se
 <ul>
   <li><strong>Which app does it join?</strong> If the home already has a server (or another terminal chat) running, the chat joins it, on whatever port. If not, the chat starts a light app on port 8765 and stops it when you quit. The light app works in the current folder, has no mailbox, no chat apps, and does nothing by itself when nobody calls (no resuming unfinished work, no routines). <code>--port N</code> means exactly that port; if no luxebots answers on N but the home runs on another port, it is refused (if a luxebots answers on N, the chat joins it). With <code>--port</code> the chat does not read <code>server.json</code> to find the port.</li>
   <li>Running <code>npm start</code> while a terminal chat holds the home is refused (see <a href="#install">Install and run</a>).</li>
-  <li>The company server is not supported yet: the terminal has no place to enter a personal key.</li>
+  <li>The chat takes <a href="#key">this computer's key</a> from luxebots' own files by itself (on Windows it starts about half a second later for that) and sends it only to your own luxebots. When something else answers on the port, it says <code>port &lt;n&gt; is not this home's luxebots</code> and sends nothing.</li>
+  <li>The company server is not supported: the terminal has no place to enter a personal key.</li>
   <li>When the chat started the app itself, quitting the chat (<code>/quit</code>, <kbd>Ctrl</kbd>+<kbd>C</kbd> twice, <kbd>Ctrl</kbd>+<kbd>D</kbd>) also stops the turns and jobs that your messages started: nothing is left running or writing files after you go. The chat quits a few seconds late if the work does not stop at once (5 seconds at most).</li>
 </ul>
 <h3>Keys</h3>
@@ -1110,6 +1119,7 @@ node /path/to/luxebots/src/cli.ts chat -p "run the tests"   <span class="c"># se
 <ol class="steps">
   <li>Keep the luxebots server running (port 8765).</li>
   <li>Paste the entry in <code>docs/vscode.chatLanguageModels.json</code> into <code>%APPDATA%/Code/User/chatLanguageModels.json</code>. If it runs on another port, change the port in <code>url</code>.</li>
+  <li>Put <a href="#key">this computer's key</a> in place of the <code>apiKey</code> text: in luxebots, Settings › Connections › <strong>Keys &amp; tokens</strong> › <strong>Copy for VS Code</strong>. Without it VS Code shows a message that says where to find it.</li>
   <li>In Copilot Chat, choose the model <strong>luxebots</strong>.</li>
 </ol>
 <ul>

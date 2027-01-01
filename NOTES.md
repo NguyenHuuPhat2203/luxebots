@@ -59,8 +59,8 @@ The results, finding by finding, are in `docs/research/2026-12-31-security-revie
 
 - **STORE-5.** The older plain copies keep what is not a value the store holds now (an older or losing value of a key, one shorter than 4 characters, other secrets in an `.env`), and databases and files over 4 MB are not read. Only the kept values can be told apart from a user's own lines.
 - **PAGE-3.** A geographic chart makes the page fetch country outlines from `https://cdn.plot.ly`. Serving Plotly's outline files from the app was not done; it would mean shipping them.
-- **EDGE-4, STORE-2.** A personal install asks no key on `127.0.0.1`, so who on the machine may use it is not checked. The owner decided on 2027-01-01 to do it later, as its own change: the page in a browser and VS Code would then need the key.
-- **EDGE-5.** The terminal chat does not check that what answers on the port is this home's luxebots. It waits for the same change as EDGE-4.
+- **EDGE-4, STORE-2.** Fixed in 0.10.0: a personal install asks this computer's key of every caller. What stays open: a program that runs as the same account can open the credential store and take the key.
+- **EDGE-5.** Fixed in 0.10.0: the terminal chat sends the key only to an app that proves at `GET /api/hello` that it holds it.
 - **EDGE-7.** The 256 MiB body limit of `/v1/chat/completions` is unchanged. The quadratic reading is gone; the limit itself was not revisited.
 - **EDGE-9.** A non-streamed editor reply runs to its end after the user's key stops being valid. It has no ping to check the key on.
 - **EDGE-10.** The number of streams per user is not capped. Only the messages waiting on each one are.
