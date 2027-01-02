@@ -35,7 +35,7 @@ In a VS Code chat each agent of the feature is left with only `` `[/] role fid` 
 
 (2026-11-11):
 
-- web: the slip at the top of the Chat pane is a list of 2 items Approve / Reject (mouse, or ↑↓ + Enter; Reject opens the "what to fix" field, Esc goes back), keeping details and spec/plan editing; the palette has `/approve`, `/reject` opening the list of waiting features. A tool slip shows the whole call (see "Approving a tool before it runs" in [agents.md](agents.md)), and one marked `once` offers no grant for the chat in any window.
+- web: the slip at the top of the Chat pane is a list of 2 items Approve / Reject (mouse, or ↑↓ + Enter; Reject opens the "what to fix" field, Esc goes back), keeping details, spec editing and plan editing on its graph; the palette has `/approve`, `/reject` opening the list of waiting features. A tool slip shows the whole call (see "Approving a tool before it runs" in [agents.md](agents.md)), and one marked `once` offers no grant for the chat in any window.
 - VS Code Agent mode: when Copilot offers the tool `vscode_askQuestions`, the gate slip is sent out as a call of that tool (`slipQuestion` of `server/editor/picker.ts`: the spec's open questions if any, read through `SpecData` of `core/wire.ts`, then Approve/Reject with `allowFreeformInput: false`)
   and VS Code shows its own picker; the result comes back by `tool_call_id` (`EditorTurn.slips` → `answerSlips`/`answerSlip`, read with `asPicked`/`answered` also of `server/editor/picker.ts`: a broken answer or one missing `selected`/`freeText` leaves the slip waiting). The title of a gate's "what to fix" field is `<feature> · <gate>[:<task>] · what to change`.
 - Approve approves at once.
@@ -50,16 +50,16 @@ A research squad's gates are called question, experiment, method review and repo
 
 A waiting slip (a feature's gate, the change gate included, and a chat's `change` or `tool`) is a card under the transcript of the chat it belongs to; a gate of a feature no chat owns is in every chat (App takes the list from `GET /api/slips`, then follows the `ask` and `decision` messages of the SSE stream; it no longer loads each feature's log).
 
-- `.slip-dock`: the title, what it is about (the plan's tasks, the spec's criteria, the files), Approve and Ask for changes (mouse, or the arrows + Enter); the second asks what to change; "Details" opens the text and Edit.
+- `.slip-dock`: the title, what it is about (the plan as a graph, the spec's criteria, the files), Approve and Ask for changes (mouse, or the arrows + Enter); the second asks what to change; "Details" opens the text and, at the spec gate, Edit.
 - In the transcript, a slip is a receipt that opens (no button to answer).
 - Reject at gate 5 (`done_gate`) with what to change (the card asks for it) -> a fix round: the tech-lead plans it, every gate again, back to the done gate (2026-12-23). With no word of it (`/reject <fid>`) the feature ends `declined` (not `halted`; `halted` only means something broke), with the note `DECLINED at the done gate: <reason>`. Approve writes a note saying the feature is done and the deploy is the human's (the harness deploys nothing).
 - The done gate and the bugs gate have QA screenshots taken on the running app (`data.shots`, 2026-11-16): a strip of thumbnails under the text, click to open the full image;
   an image that is evidence for a criterion has that criterion written below it. See "QA tries the running app" in [harness-loop.md](harness-loop.md).
-- The Edit button exists only at the spec and plan gates.
+- The Edit button (JSON) exists only at the spec gate. The plan gate is edited on its graph (2027-01-02; see "Plan graph" in [web-ui.md](web-ui.md)).
 
 ## Editing the spec/plan at the gate
 
-`AskHuman.editable` carries an object; the card has an `edit` button (JSON).
+`AskHuman.editable` carries an object; the spec's card has an `edit` button (JSON) and the plan's card draws the object as a graph that is edited in place.
 Approve sends `output` → `onSpecApproved`/`onPlanApproved` replace the agent's version (the plan is validated on the server, 400 if wrong). There is no `POST /api/features/<id>/decide` route any more: a gate is answered through `POST /api/slips/answer`, and a key with a wrong gate name gets 409 `nothing waits at <key> …`.
 
 ## Structured events, no reading of text

@@ -9,7 +9,7 @@ Scope: the whole of `src/` at the level of its layers, patterns and invariants, 
 Diagrams: [system-overview](../diagrams/system-overview.html) (the parts and who talks to whom), [layers](../diagrams/layers.html) (who may import whom), [agents](../diagrams/agents.html) (the kinds of agent), [brains](../diagrams/brains.html) (providers and sessions). The whole set and the drawing conventions: section [Diagrams](#diagrams).
 
 - `src/core/domain.ts`: value objects and the small functions that make or read them: `Role` (`asRole`), `AgentAssignment`, `BrainRequest`/`BrainResult`, `FeatureSpec`, `Plan`/`PlanTask`, `Changeset`, `BugKind`, `ReviewReport`. Each is described in [Core values](#core-values).
-  - Depends on: std, `core/wire`.
+  - Depends on: std, `core/plan_rules`, `core/wire`.
 - `src/brains/brain.ts`: the `Brain` contract, `BrainError` (a retryable error), `UnsupportedRequestError(reason, message)` (the engine cannot serve the request: never retried; `reason` is an `UnsupportedReason`: `not_installed`, `too_old`, `writes`, `read_root`, `untrusted`, `not_served`, `over_budget`), `Shaped(inner, shape, explain)` (a decorator: `explain` words a refusal for people; the project writes the `/trust` sentence for `untrusted` and the `/settings daily` one for `over_budget`, a brain never names a UI command), `ByModel` (sends each request to the provider its model names, one `ProviderRoute` per extra provider), `FakeBrain`, `costLine`, `runCost` (one `RunCost` from usage, shared by Claude and the CLI brains) and `resultEvent` (the shared `result` line). It loads no SDK: a test that needs only `FakeBrain` does not load the SDK, the MCP SDK or ajv.
   - Depends on: domain.
 - `src/brains/claude_cli.ts`: `ClaudeCli`, the Claude Code installed on this machine: where it is, its version, whether it can serve a run, and its update when a human asks. See "The machine's Claude Code" in [auth-and-settings.md](auth-and-settings.md).
@@ -131,7 +131,7 @@ The folders of `src/` are split by area (`std`, `core`, `repo`, `brains`, `agent
 
 | Layer | Modules | What it is for |
 | --- | --- | --- |
-| 1 | `core/defaults`, `core/wire`, `repo/file_kinds`, `std` | what knows nothing of luxebots: the standard library's gaps, child processes, shared shapes and constants |
+| 1 | `core/defaults`, `core/plan_rules`, `core/wire`, `repo/file_kinds`, `std` | what knows nothing of luxebots: the standard library's gaps, child processes, shared shapes and constants |
 | 2 | `agents/model_output`, `chat/figure_formats`, `core/secrets`, `integrations/chat_transport`, `integrations/git_contract`, `repo/cache` | the contracts and stores the rest is built on |
 | 3 | `chat/figure_edits`, `core/field_names_migration`, `core/flow`, `core/notes_journal`, `core/release`, `core/secrets_migration`, `integrations/discord`, `integrations/fake_git_host`, `integrations/git_api`, `integrations/slack`, `integrations/slack_bot`, `integrations/telegram`, `mail/mime`, `mail/oauth`, `repo/git_guard`, `repo/repo`, `repo/sqlite`, `repo/undo`, `repo/widgets` | reading a repo, the outside services' clients, pure rules, one-time migrations |
 | 4 | `brains/claude_cli`, `chat/change_slip`, `chat/change_store`, `core/domain`, `core/home`, `core/users`, `integrations/github_host`, `integrations/gitlab_host`, `repo/checks`, `repo/cochange`, `repo/erd`, `repo/files`, `repo/shadow`, `repo/tables` | the domain, the home, what a repo declares |
@@ -293,6 +293,7 @@ Base modules and shared services of `src/`:
 - `src/std/xlsx.ts`: `Workbook`: the sheets of an .xlsx file and their rows as text. Written here rather than taken from a package: those for Node are large or no longer kept up, and only reading cells is needed. A row a sink does not want is only counted, which is about ten times faster; Excel counts a 29 February 1900 that never was.
 - `src/std/difflib.ts`: `SequenceMatcher` (with autojunk; `edits()` returns `Edit`s), the part of Python's `difflib` that `repo/undo.ts` and `repo/browser.ts` use.
 - `src/core/wire.ts`: types only, imports nothing: the JSON shapes the server answers the web UI with, also `Mode`, `Question`, `RunState`, `TurnEnding`, `TraceKind`, `ChangeSummary` and `ChatListing`. The server's handlers and `status()` return exactly these types; `ui/src` does `import type` from here and keeps no hand-written copy. Each type is described in [Core values](#core-values).
+- `src/core/plan_rules.ts`: pure, imports nothing: the rules of a plan that the server and the page share. `Plan` (`core/domain.ts`) and the dispatch of tasks use them, and so does the plan graph of `ui/src`, which imports the functions themselves. It and the types of `core/wire.ts` are all the page takes from `src/` (`tests/layers.test.ts`). Each function is described in [Core values](#core-values).
 - `src/std/toml.ts`: a small TOML reader (`parseToml`) for `checks.toml`: tables, arrays of tables, dotted keys, strings, numbers, bools, arrays, inline tables. Date and time values are not read, `10.0` reads as the integer 10, and a key named `__proto__` is data.
 - `src/std/redact.ts`: `Redactor`, which takes secrets and personal data out of the strings of an export and keeps one numbering of placeholders for all of them; `TOKEN_PREFIXES` and `redactTokens`. Pure, nothing is read from the machine. It lowers the risk and is no guarantee: a person's name the context does not hold, a postal address, free words, a secret neither known nor shaped like a credential, a value split over two strings or in an unlisted encoding stay; base64 is matched only where the whole value starts on a 3-byte boundary; a quoted value is looked for up to 400 characters, to keep one pass linear; an IBAN is checked by mod 97 and a length of 15 to 34, not each country's length; a lower priority number wins an overlap; a cut private key runs to the end of the text (see "Export and redaction" below).
 - `src/std/processes.ts`: `MachineUsage`: CPU and memory of the processes under this one (the agents and their commands), for `GET /api/usage`. On Windows one PowerShell answers a line per question and ends 20 s after the last (`PSModulePath` is dropped so Windows PowerShell finds its own modules when started from PowerShell 7; a tab ends one answer, so tabs in command lines are replaced); elsewhere `ps`. A CPU share is told only from a look within 20 s. Ceiling: a command that outlives the shell that started it hangs under no one and is not counted.
@@ -509,11 +510,21 @@ Domain objects shared by every layer. Plain data and the small functions that ma
 - `PlanTask`: `files`: what it will create or change; empty = not known. `model`: the model the plan gives it; none: the feature's.
 - `DEFAULT_TASK_MODEL`: What a plan says of a task whose model is the feature's own.
 - `taskModel`: A task's model from a plan's `model`: undefined for the feature's own; an InvalidValueError for a name that is no alias.
-- `filesDisjoint`: Safe to run alongside `other`: both name their files and none is shared (the same path, one inside the other, or one path written relative, one absolute).
 - `Plan`: orchestrator output, a dependency graph of coder tasks that waits at human gate 2. Its constructor throws `InvalidValueError` for a duplicate id, a non-coder role, an unknown dependency or a cycle; `ready` gives the tasks not yet done whose dependencies are all done.
 - `parsePlan`: A plan from its machine form; an InvalidValueError for a missing `tasks`/`id`/`role`/`instruction`, no task at all, a value of the wrong type, or a bad role. A human can edit the plan at its gate: the JSON is checked, not trusted.
 - `planToJson`: A plan in the machine form `parsePlan` reads back.
 - `describeForHumans`: Plain-text view of an agent output (dict/list/scalars) for humans: `key: value` lines, lists as bullets. Not for parsing — `planToJson` output is the machine form.
+
+### `src/core/plan_rules.ts`
+
+- `normalizedPath`: a path with forward slashes, no leading `./` and no trailing slash, in lower case.
+- `pathsOverlap`: of two normalized paths: the same path, one inside the other, or one written relative and one absolute.
+- `filesDisjoint`: Safe to run alongside `other`: both name their files and none of them overlaps.
+- `sharedFile`: the first file of `task`, as written there, that overlaps a file of `other`; `null` when none does.
+- `unknownDependencies`: the ids a task runs after that are no task of the plan, each once, sorted.
+- `readyTasks`: the tasks not yet done whose dependencies are all done.
+- `waveOf`: wave 0 for a task that runs after no task of the plan, else one more than the highest wave among those it runs after; a task on a cycle, or behind one, has none.
+- `isAcyclic`: every task has a wave.
 
 ### `src/core/wire.ts`
 
