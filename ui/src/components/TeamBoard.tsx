@@ -6,8 +6,10 @@ import { stageOf } from "../feature_stage.ts";
 import { agentsOf, type JobRow } from "../job_rows.ts";
 import { TEAM } from "../types.ts";
 import Agents, { type OnAct, Person } from "./Agents.tsx";
+import { PlanRun } from "./deferred_views.ts";
 import Icon from "./Icon.tsx";
 import Jobs from "./Jobs.tsx";
+import Later from "./Later.tsx";
 import TodoPanel from "./TodoPanel.tsx";
 
 const WEB_URL: RegExp = /^https?:\/\//i;
@@ -47,6 +49,21 @@ function RetryActions({ feature, onRetry, onCancel }: RetryActionsProps): ReactN
         Cancel
       </button>
     </>
+  );
+}
+
+function FeaturePlan({ feature, open }: { feature: FeatureSummary; open?: boolean }): ReactNode {
+  if (feature.tasks.length === 0) return null;
+  const done = feature.tasks.filter((task) => task.status === "done").length;
+  return (
+    <details className="plan-run" open={open}>
+      <summary>
+        Plan: {done} of {feature.tasks.length} done
+      </summary>
+      <Later isSilent>
+        <PlanRun tasks={feature.tasks} />
+      </Later>
+    </details>
   );
 }
 
@@ -91,6 +108,7 @@ function ShippedFeature({ feature, onRetry, onFix, onCancel }: ShippedFeaturePro
       <span>{feature.title}</span>
       <small>{shipStatusText(feature)}</small>
       {feature.state === "ship_failed" && feature.stopReason && <small>{feature.stopReason}</small>}
+      <FeaturePlan feature={feature} />
       <div>
         {request && WEB_URL.test(request.url) && (
           <a href={request.url} target="_blank" rel="noreferrer">
@@ -182,6 +200,7 @@ function FeatureSections({
           <>
             <span>{feature.title}</span>
             <small>{feature.stopReason}</small>
+            <FeaturePlan feature={feature} />
             <div>
               <RetryActions feature={feature} onRetry={onRetry} onCancel={onCancel} />
             </div>
@@ -193,6 +212,7 @@ function FeatureSections({
           <>
             <span>{feature.title}</span>
             <small>{stageOf(feature).say}</small>
+            <FeaturePlan feature={feature} open />
             <div>
               <button
                 type="button"

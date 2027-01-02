@@ -14,6 +14,7 @@ import {
   toolOf,
 } from "../slips.ts";
 import {
+  type EditedOutput,
   questionsOf,
   readEditedOutput,
   type SlipAnswering,
@@ -22,7 +23,9 @@ import {
   useQuestionPicks,
   useSlipAnswer,
 } from "../useSlipAnswer.ts";
+import { PlanEditor } from "./deferred_views.ts";
 import { GateShots, gateScreenshots } from "./GateShots.tsx";
+import Later from "./Later.tsx";
 import { ChangeBody, PlanOrCriteria, ToolBody } from "./SlipBodies.tsx";
 import { ChoiceList, RejectBox } from "./SlipDecision.tsx";
 import SlipDetails from "./SlipDetails.tsx";
@@ -65,12 +68,54 @@ function SlipHeading({ slip, featureId, outcome, isOpen, onToggle }: SlipTitlePr
   );
 }
 
-type SlipProblemsProps = { isInvalid: boolean; refusal: string };
+const INVALID_JSON = "Not valid JSON. Fix it or discard the edits.";
+const PLAN_PROBLEMS = "The plan has problems. Fix them before you approve it.";
 
-function SlipProblems({ isInvalid, refusal }: SlipProblemsProps): ReactNode {
+function problemOf(edited: EditedOutput, planProblems: number): string {
+  if (edited.state === "invalid") return INVALID_JSON;
+  return planProblems > 0 ? PLAN_PROBLEMS : "";
+}
+
+type OpenPlan = Record<string, unknown> | null;
+
+function openPlanOf(slip: SlipMessage, isPending: boolean): OpenPlan {
+  const isPlanGate = slip.kind === "gate" && slip.gate === "plan";
+  return isPlanGate && isPending ? (slip.data ?? null) : null;
+}
+
+function detailsEdit(plan: OpenPlan, edit: string | null): string | null {
+  return plan === null ? edit : null;
+}
+
+type SlipPlanProps = {
+  slip: SlipMessage;
+  plan: OpenPlan;
+  isOpen: boolean;
+  onEdit: (edit: string | null) => void;
+  onProblems: (count: number) => void;
+};
+
+function SlipPlan({ slip, plan, isOpen, onEdit, onProblems }: SlipPlanProps): ReactNode {
+  if (plan === null) return isOpen ? null : <PlanOrCriteria slip={slip} />;
+  return (
+    <Later isSilent>
+      <PlanEditor
+        data={plan}
+        onEdit={(output: Record<string, unknown> | null): void =>
+          onEdit(output === null ? null : JSON.stringify(output))
+        }
+        onProblems={onProblems}
+      />
+    </Later>
+  );
+}
+
+type SlipProblemsProps = { problem: string; refusal: string };
+
+function SlipProblems({ problem, refusal }: SlipProblemsProps): ReactNode {
   return (
     <>
-      {isInvalid && <div className="ask-error">Not valid JSON. Fix it or discard the edits.</div>}
+      {problem && <div className="ask-error">{problem}</div>}
       {refusal && (
         <div className="ask-error" role="alert">
           {refusal}
@@ -87,8 +132,7 @@ type EditToggleProps = {
 };
 
 function EditToggle({ slip, edit, onEdit }: EditToggleProps): ReactNode {
-  const isEditable = slip.gate === "spec" || slip.gate === "plan";
-  if (slip.kind !== "gate" || !isEditable || !slip.data) return null;
+  if (slip.kind !== "gate" || slip.gate !== "spec" || !slip.data) return null;
   return (
     <div className="ask-row">
       <button
@@ -148,6 +192,7 @@ export default function SlipCard({
   const picks = useQuestionPicks(slip.data, questions);
   const [isOpen, setOpen] = useState(false);
   const [edit, setEdit] = useState<string | null>(null);
+  const [planProblems, setPlanProblems] = useState(0);
   const [focused, setFocused] = useState(0);
   const [rejectedWay, setRejectedWay] = useState<Choice>();
   const listRef = useRef<HTMLUListElement>(null);
@@ -165,13 +210,15 @@ export default function SlipCard({
     (choice) => !(isOnce && choice.scope === "chat"),
   );
   const isPending = outcome === "pending";
+  const plan = openPlanOf(slip, isPending);
+  const problem = problemOf(edited, planProblems);
   const choose = (index: number): void => {
     const choice = options[index];
     if (choice.now) void answering.send({ isApproved: false });
     else if (!choice.approve) {
       setRejectedWay(choice);
       answering.setRejecting(true);
-    } else if (edited.state !== "invalid") {
+    } else if (problem === "") {
       const output =
         edited.state === "valid" ? edited.output : (choice.output ?? picks.answeredData);
       void answering.send({ isApproved: true, way: choice, output });
@@ -190,18 +237,24 @@ export default function SlipCard({
         isOpen={isOpen}
         onToggle={(): void => setOpen(!isOpen)}
       />
-      {!isOpen && <PlanOrCriteria slip={slip} />}
+      <SlipPlan
+        slip={slip}
+        plan={plan}
+        isOpen={isOpen}
+        onEdit={setEdit}
+        onProblems={setPlanProblems}
+      />
       {slip.kind === "change" && <ChangeBody slip={slip} />}
       {call && <ToolBody slip={slip} />}
       {isOpen && (
         <SlipDetails
           text={slip.text}
-          edit={edit}
+          edit={detailsEdit(plan, edit)}
           isInvalid={edited.state === "invalid"}
           onEdit={setEdit}
         />
       )}
-      <SlipProblems isInvalid={edited.state === "invalid"} refusal={refusal} />
+      <SlipProblems problem={problem} refusal={refusal} />
       {isOpen && shots && <GateShots screenshots={shots} />}
       {isOpen && isPending && <EditToggle slip={slip} edit={edit} onEdit={setEdit} />}
       {isPending && questions.length > 0 && (

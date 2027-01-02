@@ -10,6 +10,9 @@ test("test_a_research_feature_reads_as_question_to_report_and_its_review_slip_ha
     status,
     role: "ai-engineer",
     dependsOn: [],
+    instruction: "",
+    files: [],
+    model: "default",
   });
   const feature = {
     state: "bugs_gate",

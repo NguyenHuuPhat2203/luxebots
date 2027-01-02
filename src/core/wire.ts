@@ -10,6 +10,9 @@ export interface TaskSummary {
   role: string;
   dependsOn: string[];
   status: "pending" | "running" | "gate" | "done";
+  instruction: string;
+  files: string[];
+  model: string;
 }
 
 export interface FeatureSummary {

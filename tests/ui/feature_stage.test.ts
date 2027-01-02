@@ -37,6 +37,9 @@ test("test_every_state_of_a_feature_has_its_step_its_words_and_its_face", () => 
     role,
     status,
     dependsOn: [],
+    instruction: "",
+    files: [],
+    model: "default",
   });
   const tasks = [
     task("ai-engineer", "done"),

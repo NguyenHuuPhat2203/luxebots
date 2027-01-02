@@ -1,6 +1,6 @@
 import type { ServerResponse } from "node:http";
 import path from "node:path";
-import { Role } from "../../core/domain.ts";
+import { DEFAULT_TASK_MODEL, Role } from "../../core/domain.ts";
 import type { FeatureSummary, TaskSummary } from "../../core/wire.ts";
 import { GitHostError } from "../../integrations/git_contract.ts";
 import { featureTitle } from "../../orchestrator/slips.ts";
@@ -41,6 +41,9 @@ function taskSummaries(feature: Feature): TaskSummary[] {
       role: String(task.role),
       dependsOn: [...task.dependsOn],
       status: taskStatus(feature, task.id),
+      instruction: task.instruction,
+      files: [...task.files],
+      model: task.model ?? DEFAULT_TASK_MODEL,
     }),
   );
 }
