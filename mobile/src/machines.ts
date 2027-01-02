@@ -1,11 +1,6 @@
-/**
- * Saved remote luxebots computers on this phone: URL validation/normalization and persistent
- * CRUD over an injected key-value store.
- */
-
 export const MACHINES_STORAGE_KEY = "luxebots.mobile.machines.v1";
 
-const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]", "::1"]);
+const LOOPBACK_HOSTS: ReadonlySet<string> = new Set(["localhost", "127.0.0.1", "[::1]", "::1"]);
 
 export interface Machine {
   readonly id: string;
@@ -28,22 +23,28 @@ export interface MachineStoreOptions {
   readonly makeId?: () => string;
 }
 
-/**
- * Validate and normalize a machine base URL: trims input, prepends `https://` when the scheme
- * is omitted, strips trailing `/`, allows `https:` anywhere and `http:` only on loopback hosts.
- */
+function candidateUrlOf(trimmed: string): string | null {
+  if (/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(trimmed)) return trimmed;
+  if (/^[a-zA-Z][a-zA-Z0-9+.-]*:(?!\d+(?:\/|$))/.test(trimmed)) return null;
+  return `https://${trimmed}`;
+}
+
+function hasForbiddenParts(url: URL): boolean {
+  return (
+    url.username !== "" ||
+    url.password !== "" ||
+    url.search !== "" ||
+    url.hash !== "" ||
+    url.origin === "null" ||
+    url.hostname === ""
+  );
+}
+
 export function normalizeMachineUrl(raw: string): string | null {
   const trimmed = raw.trim();
   if (trimmed === "") return null;
-
-  let candidate: string;
-  if (/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(trimmed)) {
-    candidate = trimmed;
-  } else if (/^[a-zA-Z][a-zA-Z0-9+.-]*:(?!\d+(?:\/|$))/.test(trimmed)) {
-    return null;
-  } else {
-    candidate = `https://${trimmed}`;
-  }
+  const candidate = candidateUrlOf(trimmed);
+  if (candidate === null) return null;
 
   let url: URL;
   try {
@@ -52,17 +53,7 @@ export function normalizeMachineUrl(raw: string): string | null {
     return null;
   }
 
-  if (
-    url.username !== "" ||
-    url.password !== "" ||
-    url.search !== "" ||
-    url.hash !== "" ||
-    url.origin === "null" ||
-    url.hostname === ""
-  ) {
-    return null;
-  }
-
+  if (hasForbiddenParts(url)) return null;
   const allowed =
     url.protocol === "https:" || (url.protocol === "http:" && LOOPBACK_HOSTS.has(url.hostname));
   if (!allowed) return null;
@@ -75,21 +66,23 @@ function defaultId(): string {
   return globalThis.crypto.randomUUID().replace(/-/g, "").slice(0, 8);
 }
 
+function isValidMachineRecord(record: Record<string, unknown>): boolean {
+  return (
+    typeof record.id === "string" &&
+    record.id !== "" &&
+    typeof record.name === "string" &&
+    record.name.trim() !== "" &&
+    typeof record.url === "string" &&
+    typeof record.added_at === "number" &&
+    Number.isFinite(record.added_at)
+  );
+}
+
 function parseMachineEntry(item: unknown): Machine | null {
   if (!item || typeof item !== "object") return null;
   const record = item as Record<string, unknown>;
-  if (
-    typeof record.id !== "string" ||
-    record.id === "" ||
-    typeof record.name !== "string" ||
-    record.name.trim() === "" ||
-    typeof record.url !== "string" ||
-    typeof record.added_at !== "number" ||
-    !Number.isFinite(record.added_at)
-  ) {
-    return null;
-  }
-  const url = normalizeMachineUrl(record.url);
+  if (!isValidMachineRecord(record)) return null;
+  const url = normalizeMachineUrl(record.url as string);
   if (!url) return null;
   const deviceId =
     typeof record.device_id === "string" && record.device_id.trim() !== ""
@@ -97,16 +90,15 @@ function parseMachineEntry(item: unknown): Machine | null {
       : null;
   const sas = typeof record.sas === "string" && record.sas.trim() !== "" ? record.sas.trim() : null;
   return {
-    id: record.id,
-    name: record.name.trim(),
+    id: record.id as string,
+    name: (record.name as string).trim(),
     url,
-    added_at: record.added_at,
+    added_at: record.added_at as number,
     device_id: deviceId,
     sas: deviceId ? sas : null,
   };
 }
 
-/** Persistent collection of saved luxebots computers backed by a KeyValueStore. */
 export class MachineStore {
   private readonly store: KeyValueStore;
   private readonly now: () => number;
@@ -114,7 +106,7 @@ export class MachineStore {
 
   constructor(store: KeyValueStore, options: MachineStoreOptions = {}) {
     this.store = store;
-    this.now = options.now ?? (() => Math.floor(Date.now() / 1000));
+    this.now = options.now ?? ((): number => Math.floor(Date.now() / 1000));
     this.makeId = options.makeId ?? defaultId;
   }
 
@@ -123,7 +115,7 @@ export class MachineStore {
   }
 
   get(id: string): Machine | null {
-    return this.load().find((m) => m.id === id) ?? null;
+    return this.load().find((machine) => machine.id === id) ?? null;
   }
 
   add(input: { readonly url: string; readonly name?: string }): Machine {
@@ -131,7 +123,7 @@ export class MachineStore {
     if (!url) throw new MachineError("invalid machine url");
 
     const existing = this.load();
-    if (existing.some((m) => m.url === url)) {
+    if (existing.some((entry) => entry.url === url)) {
       throw new MachineError("machine already added");
     }
 
@@ -149,11 +141,6 @@ export class MachineStore {
     return machine;
   }
 
-  /**
-   * Saves a newly paired computer by normalized URL. When an entry with that URL already exists
-   * (such as an unpaired Phase 1 entry or a re-paired computer), updates its `name`, `device_id`,
-   * and `sas` in-place while preserving its `id` and `added_at`.
-   */
   upsertPaired(input: {
     readonly url: string;
     readonly name: string;
@@ -167,18 +154,12 @@ export class MachineStore {
     const sas = input.sas.trim();
     if (!sas) throw new MachineError("verification code cannot be empty");
 
-    const trimmedName = input.name.trim();
-    const name = trimmedName || new URL(url).hostname;
+    const name = input.name.trim() || new URL(url).hostname;
     const existing = this.load();
-    const index = existing.findIndex((m) => m.url === url);
+    const index = existing.findIndex((entry) => entry.url === url);
 
     if (index !== -1) {
-      const updated: Machine = {
-        ...existing[index],
-        name,
-        device_id: deviceId,
-        sas,
-      };
+      const updated: Machine = { ...existing[index], name, device_id: deviceId, sas };
       const next = [...existing];
       next[index] = updated;
       this.save(next);
@@ -202,7 +183,7 @@ export class MachineStore {
     if (!trimmed) throw new MachineError("machine name cannot be empty");
 
     const existing = this.load();
-    const index = existing.findIndex((m) => m.id === id);
+    const index = existing.findIndex((machine) => machine.id === id);
     if (index === -1) throw new MachineError("machine not found");
 
     const updated: Machine = { ...existing[index], name: trimmed };
@@ -214,7 +195,7 @@ export class MachineStore {
 
   remove(id: string): boolean {
     const existing = this.load();
-    const next = existing.filter((m) => m.id !== id);
+    const next = existing.filter((machine) => machine.id !== id);
     if (next.length === existing.length) return false;
     this.save(next);
     return true;

@@ -1,252 +1,269 @@
-/**
- * The Canvas: the figures the agents of a project made (charts, diagrams, mockups, PDFs, pages), kept so the
- * human can zoom into them, compare their versions and write notes on them. A figure gets here in two ways: an
- * agent shows it (`show_figure`, `tool`), or a chat's developer left a picture in its change (`collect`). Its
- * bytes are copied, named by their hash, so a version stays when its file is written again or its copy of the
- * code is discarded. QA's screenshots are listed with them and stay where they are. Kept in `<project>/canvas/`,
- * the list in `canvas.json`.
- */
-import { mkdirSync, readdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, type Stats, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import path from "node:path";
-import { type HarnessTool, newHarnessTool } from "../core/domain.ts";
-import type { Figure } from "../core/wire.ts";
+import type { HarnessTool } from "../core/domain.ts";
+import type { FigureEdit, FigureEdited, FigureVersion } from "../core/wire.ts";
+import { unixNow } from "../std/dates.ts";
+import { isDir, isFile, readJson, sha256Hex, writeJson } from "../std/files.ts";
+import { type DrawnOver, EDITORS, type EditedFigure } from "./figure_edits.ts";
+import { kindOf, MAX_FIGURE_BYTES } from "./figure_formats.ts";
 import {
-  isDir,
-  isFile,
-  readJson,
-  relativeTo,
-  resolveReal,
-  sha256Hex,
-  unixNow,
-  writeJson,
-} from "../std/compat.ts";
+  contentProblem,
+  type KeptFigure,
+  type ShownFigure,
+  showFigureTool,
+} from "./show_figure.ts";
 
-/** What a figure's file can be, and how the page draws it. */
-const KINDS: Readonly<Record<string, Figure["kind"]>> = {
-  ".png": "image",
-  ".jpg": "image",
-  ".jpeg": "image",
-  ".gif": "image",
-  ".webp": "image",
-  ".svg": "image",
-  ".pdf": "pdf",
-  ".html": "page",
-};
-const kindOf = (file: string): Figure["kind"] | undefined =>
-  KINDS[path.extname(file).toLowerCase()];
+const CHART_FILE = /\.plotly\.json$/i;
+const MAX_FILES_TAKEN = 30;
+const NAME_HASH_LENGTH = 32;
 
-/** The largest figure kept. */
-const MAX_BYTES = 20 * 1024 * 1024;
-/** How many pictures of one change are taken: a turn that writes a data set of images is not a gallery. */
-const MAX_TAKEN = 30;
-
-/** One version of a figure, as it is kept. */
-interface Rec {
+interface FigureRecord {
   id: number;
-  /** the chat or the feature whose agent made it */
   channel: string;
   title: string;
-  /** its path in the repo; null: the agent drew it for the Canvas only */
   file: string | null;
-  /** its bytes: `<hash>.<ext>` in the folder */
+  script?: string;
+  data?: string[];
   name: string;
-  /** unix s */
+  hand?: string;
+  drawn?: DrawnOver;
   at: number;
 }
 
-export interface CanvasDeps {
-  /** `<project>/canvas` */
+export interface CanvasDependencies {
   dir: string;
-  /** QA's screenshots, `<shots>/<feature>/<name>.png`; null: there are none */
   shots: string | null;
-  /** the chat a feature answers to, or null */
   chatOf: (feature: string) => string | null;
 }
 
-/** What the versions of one figure share: its file, or the title it was drawn under. */
-const of = (r: Pick<Rec, "file" | "title">): string => r.file ?? r.title;
-
-const text = (v: unknown): string => (typeof v === "string" ? v.trim() : "");
-
-/** An SVG as a picture needs it: with its namespace (a browser shows nothing without), and as large as its viewBox when it says no size. */
-function asPicture(svg: string): string {
-  return svg.replace(/<svg\b[^>]*>/, (tag) => {
-    const box = /\sviewBox=["'][-\d.]+[\s,]+[-\d.]+[\s,]+([\d.]+)[\s,]+([\d.]+)["']/.exec(tag);
-    const size = box && !/\swidth=/.test(tag) ? ` width="${box[1]}" height="${box[2]}"` : "";
-    const space = /\sxmlns=/.test(tag) ? "" : ' xmlns="http://www.w3.org/2000/svg"';
-    return `<svg${space}${size}${tag.slice(4)}`;
-  });
+interface NewVersion {
+  file: string | null;
+  title: string | null;
+  bytes: Buffer;
+  from: string;
+  script?: string;
+  data?: string[];
+  hand?: string;
+  drawn?: DrawnOver;
 }
 
+interface Version {
+  record: FigureRecord;
+  version: number;
+}
+
+interface Collected {
+  signature: string;
+  id: number;
+}
+
+const figureKey = (record: Pick<FigureRecord, "file" | "title">): string =>
+  record.file ?? record.title;
+
+const isPicture = (file: string): boolean =>
+  CHART_FILE.test(file) || ["image", "pdf", "diagram"].includes(kindOf(file) ?? "");
+
 export class Canvas {
-  private readonly d: CanvasDeps;
-  private readonly file: string;
-  private recs: Rec[];
+  private readonly dependencies: CanvasDependencies;
+  private readonly indexFile: string;
+  private records: FigureRecord[];
+  private nextId: number;
+  private readonly collected = new Map<string, Collected>();
 
-  constructor(deps: CanvasDeps) {
-    this.d = deps;
-    this.file = path.join(deps.dir, "canvas.json");
-    this.recs = readJson<Rec[]>(this.file, []);
+  constructor(dependencies: CanvasDependencies) {
+    this.dependencies = dependencies;
+    this.indexFile = path.join(dependencies.dir, "canvas.json");
+    this.records = readJson<FigureRecord[]>(this.indexFile, []);
+    this.nextId = 1 + this.records.reduce((highest, record) => Math.max(highest, record.id), 0);
   }
 
-  /** Every figure of the project, each version by itself, newest first. */
-  list(): Figure[] {
-    const kept = this.recs.map(
-      (r): Figure => ({
-        id: r.id,
-        chat: this.chatOf(r.channel),
-        title: r.title,
-        of: of(r),
-        file: r.file,
-        kind: kindOf(r.name) ?? "image",
-        url: `/api/canvas/${r.name}`,
-        at: r.at,
-      }),
+  list(): FigureVersion[] {
+    const kept: FigureVersion[] = this.records.map((record) => this.figure(record));
+    return [...kept, ...this.screenshots()].sort(
+      (first, second) => second.at - first.at || (second.id ?? 0) - (first.id ?? 0),
     );
-    return [...kept, ...this.shots()].sort((a, b) => b.at - a.at || (b.id ?? 0) - (a.id ?? 0));
   }
 
-  /** The chat of a channel: a chat is its own, a feature answers to one. */
-  private chatOf(channel: string): string | null {
-    return channel === "" || channel.includes(":") ? channel : this.d.chatOf(channel);
-  }
-
-  /** QA's screenshots, where `repo/browser.ts` saved them. */
-  private shots(): Figure[] {
-    const root = this.d.shots;
-    if (root === null || !isDir(root)) return [];
-    return readdirSync(root, { recursive: true, encoding: "utf-8" }).flatMap((rel): Figure[] => {
-      const [feature, name, deeper] = rel.split(path.sep);
-      if (!name?.endsWith(".png") || deeper !== undefined) return [];
-      const title = name.slice(0, -4).replaceAll("-", " ");
-      return [
-        {
-          id: null,
-          chat: this.d.chatOf(feature),
-          title,
-          of: `${feature}/${name}`,
-          file: null,
-          kind: "image",
-          url: `/api/features/${feature}/shots/${name}`,
-          at: statSync(path.join(root, rel)).mtimeMs / 1000,
-        },
-      ];
-    });
-  }
-
-  /** Where the bytes named `name` (the last part of a figure's `url`) are, or null. */
   path(name: string): string | null {
-    const file = path.join(this.d.dir, name);
-    return this.recs.some((r) => r.name === name) && isFile(file) ? file : null;
+    const file: string = path.join(this.dependencies.dir, name);
+    return this.isUsed(name) && isFile(file) ? file : null;
   }
 
-  /** A version leaves the Canvas; the file it was copied from is not touched. False: there is none with this id. */
   remove(id: number): boolean {
-    const gone = this.recs.find((r) => r.id === id);
+    const gone = this.records.find((record) => record.id === id);
     if (gone === undefined) return false;
-    this.recs = this.recs.filter((r) => r !== gone);
+    this.records = this.records.filter((record) => record !== gone);
     this.save();
-    const file = path.join(this.d.dir, gone.name);
-    if (!this.recs.some((r) => r.name === gone.name) && isFile(file)) unlinkSync(file);
+    for (const name of [gone.name, gone.drawn?.under ?? gone.name]) {
+      const file: string = path.join(this.dependencies.dir, name);
+      if (!this.isUsed(name) && isFile(file)) unlinkSync(file);
+    }
     return true;
   }
 
-  /**
-   * The pictures among `files` (relative to `cwd`), the files a chat's change holds: each one whose bytes the
-   * Canvas has not got yet is a new version. A page is not taken: in a repo it is usually the app's own source.
-   */
-  collect(channel: string, cwd: string, files: readonly string[]): void {
-    const pictures = files.filter((f) => (kindOf(f) ?? "page") !== "page").slice(0, MAX_TAKEN);
-    for (const rel of pictures) {
-      const full = path.join(cwd, rel);
-      if (!isFile(full) || statSync(full).size > MAX_BYTES) continue; // deleted by the change, or too large
-      this.add(channel, { file: rel, title: null, bytes: readFileSync(full), from: rel });
+  change(id: number, edit: FigureEdit): FigureEdited | string | null {
+    const record = this.records.find((candidate) => candidate.id === id);
+    if (record === undefined) return null;
+    const editor = EDITORS[kindOf(record.name) ?? "page"];
+    if (editor === undefined) return "only a picture, a chart or a diagram can be changed here";
+    const edited: EditedFigure | string = editor({
+      subject: record,
+      change: edit,
+      pathOf: (name: string): string | null => this.path(name),
+    });
+    if (typeof edited === "string") return edited;
+    if (edited.bytes.length > MAX_FIGURE_BYTES) return "it is larger than 20 MB";
+    const added: Version = this.add(record.channel, {
+      ...edited,
+      file: record.file,
+      title: record.title,
+    });
+    return { figure: this.figure(added.record), version: added.version };
+  }
+
+  async collect(channel: string, cwd: string, files: readonly string[]): Promise<void> {
+    for (const file of files.filter(isPicture).slice(0, MAX_FILES_TAKEN)) {
+      await this.collectFile(channel, cwd, file);
     }
   }
 
-  /**
-   * One version kept: its record, and which version of its figure it is. The same bytes as the version before
-   * are no new one (a new title renames it). `title` null: the figure keeps its own, else its file's name.
-   */
-  private add(
-    channel: string,
-    f: { file: string | null; title: string | null; bytes: Buffer; from: string },
-  ): { rec: Rec; version: number } {
-    const name = `${sha256Hex(f.bytes).slice(0, 32)}${path.extname(f.from).toLowerCase()}`;
-    const key = f.file ?? f.title;
-    const before = this.recs.filter((r) => r.channel === channel && of(r) === key);
-    const last = before.at(-1);
-    if (last?.name === name) {
-      if (f.title !== null && f.title !== last.title) {
-        last.title = f.title;
-        this.save();
-      }
-      return { rec: last, version: before.length };
+  draw(channel: string, title: string, source: string, data: string): string {
+    const { record } = this.add(channel, {
+      file: null,
+      title,
+      bytes: Buffer.from(source, "utf-8"),
+      from: "drawn.mmd",
+      data: [data],
+    });
+    return `/api/canvas/${record.name}`;
+  }
+
+  tool(channel: string, cwd: string): HarnessTool {
+    return showFigureTool(
+      { keep: (figure: ShownFigure): KeptFigure => this.keepShown(channel, figure) },
+      cwd,
+    );
+  }
+
+  private keepShown(channel: string, figure: ShownFigure): KeptFigure {
+    const key: string = figure.file ?? figure.title;
+    const last = this.records.findLast(
+      (kept) => kept.channel === channel && figureKey(kept) === key,
+    );
+    const { record, version } = this.add(channel, figure);
+    return { version, name: record.name, lostHand: last?.hand };
+  }
+
+  private async collectFile(channel: string, cwd: string, file: string): Promise<void> {
+    const full: string = path.join(cwd, file);
+    const stats: Stats | undefined = statSync(full, { throwIfNoEntry: false });
+    if (!stats?.isFile() || stats.size > MAX_FIGURE_BYTES) return;
+    const key: string = `${channel}\n${full}`;
+    const signature: string = `${stats.size}:${stats.mtimeMs}`;
+    const last: Collected | undefined = this.collected.get(key);
+    if (last?.signature === signature && this.records.some((kept) => kept.id === last.id)) {
+      return;
     }
-    mkdirSync(this.d.dir, { recursive: true });
-    writeFileSync(path.join(this.d.dir, name), f.bytes);
-    const rec: Rec = {
-      id: Math.max(0, ...this.recs.map((r) => r.id)) + 1,
+    const bytes: Buffer = await readFile(full);
+    if (contentProblem(file, bytes) !== null) return;
+    const { record } = this.add(channel, { file, title: null, bytes, from: file });
+    this.collected.set(key, { signature, id: record.id });
+  }
+
+  private add(channel: string, next: NewVersion): Version {
+    const hash: string = sha256Hex(next.bytes).slice(0, NAME_HASH_LENGTH);
+    const name = `${hash}${path.extname(next.from).toLowerCase()}`;
+    const key: string | null = next.file ?? next.title;
+    const versions: FigureRecord[] = this.records.filter(
+      (kept) => kept.channel === channel && figureKey(kept) === key,
+    );
+    const last: FigureRecord | undefined = versions.at(-1);
+    const script: string | undefined = next.script ?? last?.script;
+    const data: string[] | undefined = next.data ?? last?.data;
+    const comparable: FigureRecord | undefined =
+      next.hand === undefined ? versions.findLast((kept) => kept.hand === undefined) : last;
+    if (comparable?.name === name) {
+      Object.assign(comparable, { title: next.title ?? comparable.title, script, data });
+      this.save();
+      return { record: comparable, version: versions.indexOf(comparable) + 1 };
+    }
+    mkdirSync(this.dependencies.dir, { recursive: true });
+    writeFileSync(path.join(this.dependencies.dir, name), next.bytes);
+    const record: FigureRecord = {
+      id: this.nextId,
       channel,
-      title: f.title ?? last?.title ?? path.basename(f.from),
-      file: f.file,
+      title: next.title ?? last?.title ?? path.basename(next.from),
+      file: next.file,
+      script,
+      data,
       name,
+      hand: next.hand,
+      drawn: next.drawn,
       at: unixNow(),
     };
-    this.recs.push(rec);
+    this.nextId += 1;
+    this.records.push(record);
     this.save();
-    return { rec, version: before.length + 1 };
+    return { record, version: versions.length + 1 };
+  }
+
+  private figure(record: FigureRecord): FigureVersion {
+    const { drawn } = record;
+    return {
+      id: record.id,
+      chat: this.chatOf(record.channel),
+      title: record.title,
+      figureKey: figureKey(record),
+      file: record.file,
+      kind: kindOf(record.name) ?? "image",
+      script: record.script ?? null,
+      data: record.data ?? [],
+      url: `/api/canvas/${record.name}`,
+      hand: record.hand ?? null,
+      drawn: drawn ? { marks: drawn.marks, under: `/api/canvas/${drawn.under}` } : null,
+      at: record.at,
+    };
+  }
+
+  private chatOf(channel: string): string | null {
+    return channel === "" || channel.includes(":") ? channel : this.dependencies.chatOf(channel);
+  }
+
+  private screenshots(): FigureVersion[] {
+    const root: string | null = this.dependencies.shots;
+    if (root === null || !isDir(root)) return [];
+    return readdirSync(root, { recursive: true, encoding: "utf-8" }).flatMap((relative) =>
+      this.screenshot(root, relative),
+    );
+  }
+
+  private screenshot(root: string, relative: string): FigureVersion[] {
+    const [feature, name, deeper] = relative.split(path.sep);
+    if (!name?.endsWith(".png") || deeper !== undefined) return [];
+    return [
+      {
+        id: null,
+        chat: this.dependencies.chatOf(feature),
+        title: path.basename(name, ".png").replaceAll("-", " "),
+        figureKey: `${feature}/${name}`,
+        file: null,
+        kind: "image",
+        script: null,
+        data: [],
+        url: `/api/features/${feature}/shots/${name}`,
+        hand: null,
+        drawn: null,
+        at: statSync(path.join(root, relative)).mtimeMs / 1000,
+      },
+    ];
+  }
+
+  private isUsed(name: string): boolean {
+    return this.records.some((record) => record.name === name || record.drawn?.under === name);
   }
 
   private save(): void {
-    writeJson(this.file, this.recs);
-  }
-
-  /** `show_figure` for an agent of `channel` that works in `cwd`: only a file inside it is shown. */
-  tool(channel: string, cwd: string): HarnessTool {
-    return newHarnessTool({
-      name: "show_figure",
-      description:
-        "Put a figure on the Canvas, where the human zooms into it, compares its versions and writes notes on it:" +
-        " a chart, a diagram, a mockup, a screenshot. Use it whenever they ask to see, draw, sketch or plot" +
-        " something. Give exactly one of: file (a png, jpg, gif, webp, svg, pdf or html file of the repo, by its" +
-        " path), svg (a whole SVG document you draw, with a viewBox and a white background) or html (a whole page," +
-        " its styles and scripts inline). svg and html are kept for the Canvas only: no file is written to the" +
-        " repo. The same file, or the same title, again is a new version.",
-      schema: {
-        type: "object",
-        properties: {
-          title: { type: "string", description: "a few words that name the figure" },
-          file: { type: "string" },
-          svg: { type: "string" },
-          html: { type: "string" },
-        },
-        required: ["title"],
-        additionalProperties: false,
-      },
-      handler: async (a): Promise<string> => {
-        const [title, file, svg, html] = [a.title, a.file, a.svg, a.html].map(text);
-        if (title === "") return "error: title is empty";
-        if ([file, svg, html].filter((x) => x !== "").length !== 1)
-          return "error: give exactly one of file, svg and html";
-        if (svg !== "" && !/<svg\b/.test(svg)) return "error: svg is not an SVG document";
-        let shown: { file: string | null; bytes: Buffer; from: string };
-        if (file === "") {
-          const bytes = Buffer.from(svg === "" ? html : asPicture(svg), "utf-8");
-          shown = { file: null, bytes, from: svg === "" ? "drawn.html" : "drawn.svg" };
-        } else {
-          const full = resolveReal(path.resolve(cwd, file));
-          const rel = relativeTo(resolveReal(cwd), full);
-          if (rel === null) return `error: ${file} is outside the repo`;
-          if (kindOf(rel) === undefined)
-            return `error: ${file} is not one of ${Object.keys(KINDS).join(", ")}`;
-          if (!isFile(full)) return `error: no such file: ${file}`;
-          if (statSync(full).size > MAX_BYTES) return `error: ${file} is larger than 20 MB`;
-          shown = { file: rel, bytes: readFileSync(full), from: rel };
-        }
-        const { rec, version } = this.add(channel, { ...shown, title });
-        return `on the Canvas: "${title}", version ${version} (${rec.name})`;
-      },
-    });
+    writeJson(this.indexFile, this.records);
   }
 }

@@ -44,7 +44,6 @@ test("test_hash_routes_round_trip_windows_vietnamese_and_special_paths", () => {
     assert.deepEqual(parseHash(formatted), route, `round-trip: ${label}`);
   }
 
-  // Fallback and edge cases for parseHash
   const fallbacks: readonly [string, string][] = [
     ["empty string", ""],
     ["bare hash", "#"],
@@ -61,9 +60,7 @@ test("test_hash_routes_round_trip_windows_vietnamese_and_special_paths", () => {
     assert.deepEqual(parseHash(raw), { kind: "fleet" }, `fallback: ${label}`);
   }
 
-  // Pair link also parses without leading #
   assert.deepEqual(parseHash("pair=xyz_789"), { kind: "pair_reserved", payload: "xyz_789" });
-  // Dispatch with %20 instead of + also parses cleanly
   assert.deepEqual(parseHash("#/new?m=m1&p=C%3A%5CUsers%5CNguy%E1%BB%85n%5CMy%20Project"), {
     kind: "dispatch",
     machineId: "m1",

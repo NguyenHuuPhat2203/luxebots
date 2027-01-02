@@ -3,70 +3,72 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 
 import path from "node:path";
 import { test } from "node:test";
 import { Secrets } from "../src/core/secrets.ts";
-import { migrateSecrets } from "../src/core/secrets_migration.ts";
-import { tmpDir } from "./support/helpers.ts";
+import { type Migrated, migrateSecrets } from "../src/core/secrets_migration.ts";
+import { temporaryFolder } from "./support/helpers.ts";
 import { sealedBy, UNSEAL } from "./support/sealer.ts";
 
 type Files = Record<string, string | Buffer>;
 
-/** A home laid out as an older luxebots left it. */
 function homeWith(files: Files): string {
-  const home = tmpDir();
-  for (const [rel, body] of Object.entries(files)) {
-    const file = path.join(home, rel);
+  const home = temporaryFolder();
+  for (const [relative, body] of Object.entries(files)) {
+    const file = path.join(home, relative);
     mkdirSync(path.dirname(file), { recursive: true });
     writeFileSync(file, body);
   }
   return home;
 }
 
-const b64 = (text: string) => sealedBy(text).toString("base64");
-const json = (v: unknown) => JSON.stringify(v, null, 1);
-const read = (home: string, rel: string) => readFileSync(path.join(home, rel), "utf-8");
-const backups = (home: string) => {
+const base64Sealed = (text: string): string => sealedBy(text).toString("base64");
+const json = (value: unknown): string => JSON.stringify(value, null, 1);
+const read = (home: string, relative: string): string =>
+  readFileSync(path.join(home, relative), "utf-8");
+const backups = (home: string): string[] => {
   const dir = path.join(home, "pre-secrets");
   return existsSync(dir) ? readdirSync(dir) : [];
 };
 
-/** Runs the migration of `home`: what it moved, what it said, and the store afterwards. */
-async function migrate(home: string, say: string[] = []) {
-  const secrets = Secrets.in(home);
+interface MigrationRun {
+  readonly result: Migrated;
+  readonly secrets: Secrets;
+  readonly say: string[];
+}
+
+async function migrate(home: string, say: string[] = []): Promise<MigrationRun> {
+  const secrets = Secrets.inHome(home);
   const result = await migrateSecrets(home, secrets, {
     unseal: UNSEAL,
-    report: (l) => void say.push(l),
+    report: (line: string): void => void say.push(line),
   });
   return { result, secrets, say };
 }
 
-/**
- * The shape of every old location's test: `files` become `values` in the store, the old files
- * lose them (`after` says how), a backup of what changed is made, and a second start does nothing.
- */
 async function moves(
   files: Files,
   values: Record<string, string>,
   after: (home: string) => void,
   changed: string[] = Object.keys(files),
-) {
+): Promise<string> {
   const home = homeWith(files);
-  const before = Object.fromEntries(Object.keys(files).map((rel) => [rel, read(home, rel)]));
+  const before = Object.fromEntries(
+    Object.keys(files).map((relative) => [relative, read(home, relative)]),
+  );
   const { result, secrets } = await migrate(home);
   assert.deepEqual(result.moved.sort(), Object.keys(values).sort());
   for (const [name, value] of Object.entries(values)) assert.equal(secrets.get(name), value);
   const backup = result.backup;
   assert.ok(backup?.startsWith(path.join(home, "pre-secrets")));
   assert.ok(backup);
-  for (const rel of changed) {
-    // the copy is what the file was: a rollback puts it back
-    assert.equal(readFileSync(path.join(backup, rel), "utf-8"), before[rel], rel);
+  for (const relative of changed) {
+    assert.equal(readFileSync(path.join(backup, relative), "utf-8"), before[relative], relative);
   }
   after(home);
   const [folder] = backups(home);
   const again = await migrate(home);
   assert.deepEqual([again.result.moved, again.result.backup], [[], null]);
-  assert.deepEqual(backups(home), [folder]); // no second backup
+  assert.deepEqual(backups(home), [folder]);
   assert.deepEqual(
-    Object.fromEntries(Object.keys(values).map((n) => [n, again.secrets.get(n)])),
+    Object.fromEntries(Object.keys(values).map((name) => [name, again.secrets.get(name)])),
     values,
   );
   return home;
@@ -78,20 +80,22 @@ test("test_the_old_key_files_and_the_env_file_move_into_the_store_and_leave_the_
     { "anthropic.api_key": "sk-ant-old" },
     (home) => assert.ok(!existsSync(path.join(home, "anthropic_api_key"))),
   );
-  await moves({ gemini_api_key: b64("AIza-sealed") }, { "google.api_key": "AIza-sealed" }, (home) =>
-    assert.ok(!existsSync(path.join(home, "gemini_api_key"))),
+  await moves(
+    { gemini_api_key: base64Sealed("AIza-sealed") },
+    { "google.api_key": "AIza-sealed" },
+    (home) => assert.ok(!existsSync(path.join(home, "gemini_api_key"))),
   );
   {
     const env = "OTHER=1\nGEMINI_API_KEY=AIza-env\n";
-    const home = await moves({ ".env": env }, { "google.api_key": "AIza-env" }, (h) =>
-      assert.ok(!existsSync(path.join(h, ".env"))),
+    const home = await moves({ ".env": env }, { "google.api_key": "AIza-env" }, (migrated) =>
+      assert.ok(!existsSync(path.join(migrated, ".env"))),
     );
     const [folder] = backups(home);
-    assert.equal(read(home, `pre-secrets/${folder}/.env`), env); // moved, not lost
+    assert.equal(read(home, `pre-secrets/${folder}/.env`), env);
   }
   {
     const home = homeWith({
-      gemini_api_key: b64("AIza-sealed"),
+      gemini_api_key: base64Sealed("AIza-sealed"),
       ".env": "GEMINI_API_KEY=AIza-env\n",
     });
     const { secrets } = await migrate(home);
@@ -108,7 +112,7 @@ test("test_the_old_key_files_and_the_env_file_move_into_the_store_and_leave_the_
   }
   {
     const home = homeWith({ anthropic_api_key: "sk-ant-old" });
-    Secrets.in(home).set("anthropic.api_key", "sk-ant-newer");
+    Secrets.inHome(home).set("anthropic.api_key", "sk-ant-newer");
     const { result, secrets } = await migrate(home);
     assert.deepEqual(result.moved, []);
     assert.equal(secrets.get("anthropic.api_key"), "sk-ant-newer");
@@ -128,14 +132,14 @@ test("test_the_stores_old_names_move_to_the_new_ones_with_a_backup_a_kept_new_va
         "gemini.api_key": {
           value: "AIza-old",
           updated_at: "2026-01-01",
-          verified_at: "2026-01-02",
+          verifiedAt: "2026-01-02",
         },
         "google.client_secret": {
           value: "GOCSPX-old",
           updated_at: "2026-01-01",
-          verified_at: null,
+          verifiedAt: null,
         },
-        "gmail.client_secret": { value: "GOCSPX-new", updated_at: "2026-02-01", verified_at: null },
+        "gmail.client_secret": { value: "GOCSPX-new", updated_at: "2026-02-01", verifiedAt: null },
       },
     };
     const home = homeWith({ "secrets.json": json(store) });
@@ -144,10 +148,10 @@ test("test_the_stores_old_names_move_to_the_new_ones_with_a_backup_a_kept_new_va
     assert.deepEqual(result.renamed.sort(), ["gemini.api_key", "google.client_secret"]);
     assert.equal(secrets.get("google.api_key"), "AIza-old");
     assert.equal(
-      secrets.list().find((r) => r.name === "google.api_key")?.verified_at,
+      secrets.list().find((listed) => listed.name === "google.api_key")?.verifiedAt,
       "2026-01-02",
     );
-    assert.equal(secrets.get("gmail.client_secret"), "GOCSPX-new"); // already kept: the old one is dropped
+    assert.equal(secrets.get("gmail.client_secret"), "GOCSPX-new");
     assert.equal(secrets.get("gemini.api_key"), null);
     assert.equal(secrets.get("google.client_secret"), null);
     assert.ok(result.backup);
@@ -167,11 +171,11 @@ test("test_the_tokens_of_the_json_files_and_the_sealed_sign_in_caches_move_and_t
   {
     const git = {
       on: true,
-      poll_interval_s: 60,
+      pollIntervalS: 60,
       hosts: {
         gitlab: {
           url: "https://gitlab.example",
-          sealed: b64("glpat-sealed"),
+          sealed: base64Sealed("glpat-sealed"),
           user: "ann",
           error: "",
         },
@@ -189,13 +193,13 @@ test("test_the_tokens_of_the_json_files_and_the_sealed_sign_in_caches_move_and_t
           error: "",
         });
         assert.deepEqual(now.hosts.github, { url: "https://github.com", user: "bob", error: "" });
-        assert.deepEqual([now.on, now.poll_interval_s], [true, 60]);
+        assert.deepEqual([now.on, now.pollIntervalS], [true, 60]);
         assert.ok(!read(home, "git.json").includes("glpat"));
       },
     );
   }
   {
-    const bot = (token: string) => ({
+    const bot = (token: string): object => ({
       token,
       name: "crew",
       on: true,
@@ -232,7 +236,7 @@ test("test_the_tokens_of_the_json_files_and_the_sealed_sign_in_caches_move_and_t
         gmail: { client_id: "g-id", tenant_id: "", client_secret: "GOCSPX-sec", owner: "me@gmail" },
       },
       on: true,
-      keep_days: 7,
+      keepDays: 7,
       mcp: { type: "http", url: "https://mcp.example/x", headers: { Authorization: "Bearer m" } },
       slack: "https://hooks.slack.com/services/T/B/H",
     };
@@ -248,12 +252,12 @@ test("test_the_tokens_of_the_json_files_and_the_sealed_sign_in_caches_move_and_t
         assert.equal(now.mailboxes.gmail.client_id, "g-id");
         assert.ok(!("client_secret" in now.mailboxes.gmail) && !("slack" in now));
         assert.deepEqual(now.mcp, { type: "http", url: "https://mcp.example/x" });
-        assert.deepEqual([now.keep_days, now.mailboxes.outlook.owner], [7, "me@corp"]);
+        assert.deepEqual([now.keepDays, now.mailboxes.outlook.owner], [7, "me@corp"]);
       },
     );
   }
   {
-    const cache = (who: string) =>
+    const cache = (who: string): string =>
       JSON.stringify({
         access_token: "a",
         refresh_token: `r-${who}`,
@@ -300,10 +304,10 @@ test("test_the_tokens_of_the_json_files_and_the_sealed_sign_in_caches_move_and_t
       (home) => {
         const now = JSON.parse(read(home, "projects/proj-a/routines.json"));
         assert.deepEqual(
-          now.map((r: { id: string }) => r.id),
+          now.map((routine: { id: string }) => routine.id),
           ["ab12", "cd34"],
         );
-        assert.ok(now.every((r: object) => !("slack" in r)));
+        assert.ok(now.every((routine: object) => !("slack" in routine)));
       },
     );
   }
@@ -313,33 +317,40 @@ test("test_a_sealed_value_that_cannot_be_read_is_reported_once_marked_and_its_fi
   {
     const git = {
       on: true,
-      poll_interval_s: 30,
+      pollIntervalS: 30,
       hosts: {
-        gitlab: { url: "https://gitlab.com", sealed: b64("glpat-x"), user: "ann", error: "" },
+        gitlab: {
+          url: "https://gitlab.com",
+          sealed: base64Sealed("glpat-x"),
+          user: "ann",
+          error: "",
+        },
       },
     };
-    const home = homeWith({ "git.json": json(git), gemini_api_key: b64("AIza-x") });
+    const home = homeWith({ "git.json": json(git), gemini_api_key: base64Sealed("AIza-x") });
     const say: string[] = [];
-    const secrets = Secrets.in(home);
-    const foreign = async () => Promise.reject(new Error("sealed for another user"));
+    const secrets = Secrets.inHome(home);
+    const foreign = async (): Promise<never> =>
+      Promise.reject(new Error("sealed for another user"));
     const first = await migrateSecrets(home, secrets, {
       unseal: foreign,
-      report: (l) => void say.push(l),
+      report: (line: string): void => void say.push(line),
     });
     assert.deepEqual(first.unreadable.sort(), ["gitlab.token", "google.api_key"]);
     assert.equal(say.length, 2);
     assert.ok(
-      say.every((l) => l.startsWith("secrets: ") && !l.includes("glpat") && !l.includes("AIza")),
+      say.every(
+        (line) => line.startsWith("secrets: ") && !line.includes("glpat") && !line.includes("AIza"),
+      ),
     );
-    assert.equal(first.backup, null); // nothing changed
-    assert.equal(read(home, "git.json"), json(git)); // left as it is
+    assert.equal(first.backup, null);
+    assert.equal(read(home, "git.json"), json(git));
     assert.ok(existsSync(path.join(home, "gemini_api_key")));
     assert.ok(secrets.needsReset("gitlab.token") && secrets.needsReset("google.api_key"));
 
-    // a second start does not say it again
-    const again = await migrateSecrets(home, Secrets.in(home), {
+    const again = await migrateSecrets(home, Secrets.inHome(home), {
       unseal: foreign,
-      report: (l) => void say.push(l),
+      report: (line: string): void => void say.push(line),
     });
     assert.deepEqual(again.unreadable, []);
     assert.equal(say.length, 2);
@@ -360,20 +371,22 @@ test("test_a_file_that_cannot_be_read_or_holds_no_credential_is_said_or_left_alo
       { id: "a1", when: "daily 08:00", prompt: "x", slack: "" },
       { id: "a2", when: "daily 09:00", prompt: "y" },
       null,
-      { slack: "https://hooks.slack.com/services/N/O/ID" }, // no id: nothing to key it by
+      { slack: "https://hooks.slack.com/services/N/O/ID" },
     ]),
   };
   const home = homeWith(files);
   const { result } = await migrate(home, say);
   assert.deepEqual([result.moved, result.unreadable, result.backup], [[], [], null]);
-  for (const [rel, body] of Object.entries(files)) assert.equal(read(home, rel), body, rel);
-  const named = say.map((l) => /secrets: (.*) could not be read/.exec(l)?.[1] ?? "");
-  assert.deepEqual(named.map((f) => path.basename(f)).sort(), [
+  for (const [relative, body] of Object.entries(files)) {
+    assert.equal(read(home, relative), body, relative);
+  }
+  const named = say.map((line) => /secrets: (.*) could not be read/.exec(line)?.[1] ?? "");
+  assert.deepEqual(named.map((file) => path.basename(file)).sort(), [
     "inbox.json",
     "routines.json",
     "telegram.json",
   ]);
-  assert.ok(say.every((l) => l.endsWith("its credentials are left where they are")));
+  assert.ok(say.every((line) => line.endsWith("its credentials are left where they are")));
 
   const env = { API_KEY: "env-value", OTHER: "ünï" };
   await moves(
@@ -384,8 +397,8 @@ test("test_a_file_that_cannot_be_read_or_holds_no_credential_is_said_or_left_alo
       }),
     },
     { "inbox.mcp_env": JSON.stringify(env) },
-    (h) => {
-      const now = JSON.parse(read(h, "inbox.json"));
+    (migrated) => {
+      const now = JSON.parse(read(migrated, "inbox.json"));
       assert.deepEqual(now.mcp, { type: "stdio", command: "x", args: [] });
     },
   );

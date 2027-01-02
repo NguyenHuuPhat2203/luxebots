@@ -1,187 +1,275 @@
-import { useEffect, useId, useRef, useState } from "react";
+import {
+  type ChangeEvent,
+  Fragment,
+  type KeyboardEvent,
+  type MouseEvent,
+  type ReactNode,
+  type RefObject,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+} from "react";
 import type { FeatureSummary } from "../../../src/core/wire.ts";
+import { type CommandBoxName, ROLES } from "../types.ts";
 import Icon from "./Icon.tsx";
-import { type Box, ROLES } from "../types.ts";
 
-/** `run` is sent when picked; `next` opens the next step (both: send, then ask more). */
-type Opt = { label: string; hint?: string; run?: string; next?: Step };
-type Step = {
+type Choice = { label: string; hint?: string; run?: string; next?: ChoiceStep };
+type ChoiceStep = {
   title: string;
-  options?: Opt[];
-  input?: { placeholder: string; run: (v: string) => string };
+  options?: Choice[];
+  input?: { placeholder: string; run: (value: string) => string };
 };
 
-/** A feature waiting at a gate, as listed by GET /api/features. */
-export type Waiting = { id: string } & NonNullable<FeatureSummary["waiting"]>;
-const slip = (w: Waiting) => [w.id, w.gate, w.task_id].filter(Boolean).join(" · ");
+export type WaitingFeature = { id: string } & NonNullable<FeatureSummary["waiting"]>;
 
-function first(box: Box, features: string[], waiting: Waiting[]): Step {
+const waitingLabel = (waiting: WaitingFeature): string =>
+  [waiting.id, waiting.gate, waiting.taskId].filter(Boolean).join(" · ");
+
+function agentsStep(): ChoiceStep {
+  return {
+    title: "agents",
+    options: [
+      { label: "list", hint: "custom personas in .luxebots/agents/", run: "/agents" },
+      {
+        label: "copy a template",
+        hint: "duplicate a built-in persona to edit",
+        next: {
+          title: "role",
+          options: ROLES.map((role) => ({ label: role, run: `/agents copy ${role}` })),
+        },
+      },
+    ],
+  };
+}
+
+const decisionTitle = (waiting: readonly WaitingFeature[], title: string): string =>
+  waiting.length ? title : "no feature is waiting for a decision";
+
+function rejectChoice(waiting: WaitingFeature): Choice {
+  const run = (value: string): string => `/reject ${waiting.id} ${value}`;
+  return {
+    label: waitingLabel(waiting),
+    next: { title: "what to change", input: { placeholder: "what to change", run } },
+  };
+}
+
+function firstStepOf(
+  box: CommandBoxName,
+  features: string[],
+  waiting: WaitingFeature[],
+): ChoiceStep {
   switch (box) {
     case "/agents":
-      return {
-        title: "agents",
-        options: [
-          { label: "list", hint: "custom personas in .luxebots/agents/", run: "/agents" },
-          {
-            label: "copy a template",
-            hint: "duplicate a built-in persona to edit",
-            next: {
-              title: "role",
-              options: ROLES.map((r) => ({ label: r, run: `/agents copy ${r}` })),
-            },
-          },
-        ],
-      };
+      return agentsStep();
     case "/approve":
       return {
-        title: waiting.length ? "feature to approve" : "no feature is waiting for a decision",
-        options: waiting.map((w) => ({ label: slip(w), run: `/approve ${w.id}` })),
+        title: decisionTitle(waiting, "feature to approve"),
+        options: waiting.map((entry) => ({
+          label: waitingLabel(entry),
+          run: `/approve ${entry.id}`,
+        })),
       };
     case "/reject":
       return {
-        title: waiting.length ? "feature to send back" : "no feature is waiting for a decision",
-        options: waiting.map((w) => ({
-          label: slip(w),
-          next: {
-            title: "what to change",
-            input: { placeholder: "what to change", run: (v) => `/reject ${w.id} ${v}` },
-          },
-        })),
+        title: decisionTitle(waiting, "feature to send back"),
+        options: waiting.map(rejectChoice),
       };
     case "/delete":
       return {
         title: "feature to wipe and restart",
-        options: features.map((f) => ({ label: f, run: `/delete ${f}` })),
+        options: features.map((feature) => ({ label: feature, run: `/delete ${feature}` })),
       };
   }
 }
 
-export default function CommandBox(p: {
-  box: Box;
+type CommandBoxProps = {
+  box: CommandBoxName;
   features: string[];
-  waiting: Waiting[];
+  waiting: WaitingFeature[];
   run: (text: string) => void;
   close: () => void;
-}) {
-  const [stack, setStack] = useState<{ label: string; step: Step }[]>(() => [
-    { label: p.box, step: first(p.box, p.features, p.waiting) },
-  ]);
-  const [cur, setCur] = useState(0);
-  const [value, setValue] = useState("");
-  const box = useRef<HTMLDivElement>(null);
-  const list = useRef<HTMLUListElement>(null);
-  const id = useId();
-  const { step } = stack[stack.length - 1];
-  const opts = step.options ?? [];
-  useEffect(() => {
-    if (!step.input) (list.current ?? box.current)?.focus();
-  }, [step]); // the list takes the keys; its Escape and Enter bubble to the box
+};
 
-  const back = () => {
-    setCur(0);
+type Picker = {
+  levels: string[];
+  isNested: boolean;
+  step: ChoiceStep;
+  choices: Choice[];
+  activeIndex: number;
+  setActiveIndex: (index: number) => void;
+  value: string;
+  setValue: (value: string) => void;
+  back: () => void;
+  choose: (choice: Choice) => void;
+  submit: () => void;
+};
+
+function usePicker({ box, features, waiting, run, close }: CommandBoxProps): Picker {
+  const [stack, setStack] = useState<{ label: string; step: ChoiceStep }[]>(() => [
+    { label: box, step: firstStepOf(box, features, waiting) },
+  ]);
+  const [activeIndex, setActiveIndex] = useState(0);
+  const [value, setValue] = useState("");
+  const { step } = stack[stack.length - 1];
+  const back = (): void => {
+    setActiveIndex(0);
     setValue("");
     if (stack.length > 1) setStack(stack.slice(0, -1));
-    else p.close();
+    else close();
   };
-  const choose = (o: Opt) => {
-    if (o.run) p.run(o.run);
-    if (!o.next) return p.close();
-    setStack([...stack, { label: o.label, step: o.next }]);
-    setCur(0);
+  const choose = (choice: Choice): void => {
+    if (choice.run) run(choice.run);
+    if (!choice.next) {
+      close();
+      return;
+    }
+    setStack([...stack, { label: choice.label, step: choice.next }]);
+    setActiveIndex(0);
   };
-  const submit = () => {
-    const v = value.trim();
-    if (!v || !step.input) return;
-    p.run(step.input.run(v));
-    p.close();
+  const submit = (): void => {
+    const typed = value.trim();
+    if (!typed || !step.input) return;
+    run(step.input.run(typed));
+    close();
   };
+  return {
+    levels: stack.map((level) => level.label),
+    isNested: stack.length > 1,
+    step,
+    choices: step.options ?? [],
+    activeIndex,
+    setActiveIndex,
+    value,
+    setValue,
+    back,
+    choose,
+    submit,
+  };
+}
 
+function onBoxKey(event: KeyboardEvent, picker: Picker): void {
+  const { step, choices, activeIndex, setActiveIndex, back, choose } = picker;
+  if (event.key === "Escape") {
+    event.preventDefault();
+    back();
+    return;
+  }
+  if (step.input || !choices.length) return;
+  const move = { ArrowDown: 1, ArrowUp: choices.length - 1 }[event.key];
+  if (move !== undefined) {
+    event.preventDefault();
+    setActiveIndex((activeIndex + move) % choices.length);
+  }
+  if (event.key === "Enter") {
+    event.preventDefault();
+    choose(choices[activeIndex]);
+  }
+}
+
+export default function CommandBox(props: CommandBoxProps): ReactNode {
+  const picker = usePicker(props);
+  const { step, isNested, levels } = picker;
+  const root = useRef<HTMLDivElement>(null);
+  const list = useRef<HTMLUListElement>(null);
+  useEffect(() => {
+    if (!step.input) (list.current ?? root.current)?.focus();
+  }, [step]);
   return (
     <div
-      className="cmdbox"
+      className="command-box"
       role="dialog"
-      aria-label={p.box}
+      aria-label={props.box}
       tabIndex={-1}
-      ref={box}
-      onKeyDown={(e) => {
-        if (e.key === "Escape") {
-          e.preventDefault();
-          back();
-          return;
-        }
-        if (step.input || !opts.length) return;
-        if (e.key === "ArrowDown") {
-          e.preventDefault();
-          setCur((cur + 1) % opts.length);
-        }
-        if (e.key === "ArrowUp") {
-          e.preventDefault();
-          setCur((cur + opts.length - 1) % opts.length);
-        }
-        if (e.key === "Enter") {
-          e.preventDefault();
-          choose(opts[cur]);
-        }
-      }}
+      ref={root}
+      onKeyDown={(event: KeyboardEvent): void => onBoxKey(event, picker)}
     >
       <div className="head">
-        <b>{stack.map((s) => s.label).join(" › ")}</b>
+        <b>
+          {levels.map((level, depth) => (
+            <Fragment key={levels.slice(0, depth + 1).join("/")}>
+              {depth > 0 && (
+                <>
+                  {" "}
+                  <Icon name="chevron-right" />{" "}
+                </>
+              )}
+              {level}
+            </Fragment>
+          ))}
+        </b>
         <span>{step.title}</span>
       </div>
-      {step.input ? (
-        <input
-          // biome-ignore lint/a11y/noAutofocus: the box opens on the human's choice and its one field takes focus
-          autoFocus
-          type="text"
-          autoComplete="off"
-          placeholder={step.input.placeholder}
-          value={value}
-          onChange={(e) => setValue(e.target.value)}
-          onKeyDown={(e) => e.key === "Enter" && submit()}
-          aria-label={step.title}
-        />
-      ) : opts.length ? (
-        <ul
-          className="picks"
-          // biome-ignore lint/a11y/noNoninteractiveElementToInteractiveRole: the listbox pattern on a list: the box's own onKeyDown moves the choice
-          role="listbox"
-          tabIndex={0}
-          ref={list}
-          aria-label={step.title}
-          aria-activedescendant={`${id}-${cur}`}
-        >
-          {opts.map((o, i) => (
-            // biome-ignore lint/a11y/useFocusableInteractive: options are not tab stops, the box's keys choose
-            <li
-              key={o.label}
-              id={`${id}-${i}`}
-              // biome-ignore lint/a11y/noNoninteractiveElementToInteractiveRole: an option of that listbox
-              role="option"
-              aria-selected={i === cur}
-              className={i === cur ? "cur" : ""}
-              onMouseEnter={() => setCur(i)}
-              onMouseDown={(e) => {
-                e.preventDefault();
-                choose(o);
-              }}
-            >
-              <b>{o.label}</b>
-              {o.hint && <span>{o.hint}</span>}
-              {o.next && (
-                <i className="more">
-                  <Icon name="chevron-right" />
-                </i>
-              )}
-            </li>
-          ))}
-        </ul>
-      ) : (
-        <p>Nothing to choose.</p>
-      )}
+      <StepBody picker={picker} list={list} />
       <div className="keys">
         {step.input ? "Enter send" : "Up or Down move · Enter choose"} · Esc{" "}
-        {stack.length > 1 ? "back" : "close"}
+        {isNested ? "back" : "close"}
       </div>
     </div>
+  );
+}
+
+type StepBodyProps = { picker: Picker; list: RefObject<HTMLUListElement | null> };
+
+function focusWhenShown(element: HTMLInputElement | null): void {
+  element?.focus();
+}
+
+function StepBody({ picker, list }: StepBodyProps): ReactNode {
+  const { step, choices, value, setValue, submit } = picker;
+  if (step.input)
+    return (
+      <input
+        ref={focusWhenShown}
+        type="text"
+        autoComplete="off"
+        placeholder={step.input.placeholder}
+        value={value}
+        onChange={(event: ChangeEvent<HTMLInputElement>): void => setValue(event.target.value)}
+        onKeyDown={(event: KeyboardEvent): void => {
+          if (event.key === "Enter") submit();
+        }}
+        aria-label={step.title}
+      />
+    );
+  if (!choices.length) return <p>Nothing to choose.</p>;
+  return <ChoiceList picker={picker} list={list} />;
+}
+
+function ChoiceList({ picker, list }: StepBodyProps): ReactNode {
+  const id = useId();
+  const { step, choices, activeIndex, setActiveIndex, choose } = picker;
+  return (
+    <ul
+      className="picks"
+      role="listbox"
+      tabIndex={0}
+      ref={list}
+      aria-label={step.title}
+      aria-activedescendant={`${id}-${activeIndex}`}
+    >
+      {choices.map((choice, i) => (
+        <li
+          key={choice.label}
+          id={`${id}-${i}`}
+          role="option"
+          aria-selected={i === activeIndex}
+          className={i === activeIndex ? "active" : ""}
+          onMouseEnter={(): void => setActiveIndex(i)}
+          onMouseDown={(event: MouseEvent): void => {
+            event.preventDefault();
+            choose(choice);
+          }}
+        >
+          <b>{choice.label}</b>
+          {choice.hint && <span>{choice.hint}</span>}
+          {choice.next && (
+            <i className="more">
+              <Icon name="chevron-right" />
+            </i>
+          )}
+        </li>
+      ))}
+    </ul>
   );
 }

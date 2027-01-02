@@ -1,145 +1,140 @@
-import { type ReactNode, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import {
+  type ReactNode,
+  type RefObject,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type MouseEvent as ReactMouseEvent,
+} from "react";
+import { CHAT, names, type ColumnTab } from "../middle_tabs.ts";
 import { useDismiss, useMenuKeys, useTablist } from "../shared.tsx";
-import { CHAT, names, type Tab } from "../tabs.ts";
-import { unsaved } from "../unsaved.ts";
+import { unsaved } from "../unsaved_text.ts";
 import type { Tabs } from "../useTabs.ts";
-import Icon from "./Icon.tsx";
+import Icon, { type IconName } from "./Icon.tsx";
 import "../styles/middle.css";
 
-const domId = (id: string) => `mtab-${id}`;
+const TAB_ICONS: Record<Exclude<ColumnTab["kind"], "view">, IconName> = {
+  file: "file",
+  web: "globe",
+  figure: "chart-line",
+};
 
-/** The middle column: a strip of tabs, the chat's own first, then the files and the web pages opened beside it, and under it the
- *  one that is shown. The chat and the pages stay built while another tab is shown, so neither loses its place; a file's
- *  text lives in `buffers.ts`. `dot`: what goes on in the chat while another tab hides it. */
-export default function Middle(p: {
-  tabs: Tabs;
-  dot: "waits" | "works" | null;
-  /** to the tree of the files; null: this page has none */
-  onFind: (() => void) | null;
-  onPage: () => void;
-  /** the tools beside this column, and whether they are on screen; null: nothing to show or put away now */
-  tools: { on: boolean; toggle: () => void } | null;
-  chat: ReactNode;
-  view: (tab: Tab) => ReactNode;
-}) {
-  const { tabs, active, show, close, keep, buffer } = p.tabs;
-  const ids = [CHAT, ...tabs.map((t) => t.id)];
-  const list = useTablist(ids, active, show, domId);
-  const strip = list.ref;
-  // more tabs than there is room for: the shown one is in sight, also when the tree or a link picked it
-  // biome-ignore lint/correctness/useExhaustiveDependencies: a tab that is renamed or opened moves the others
-  useEffect(() => {
-    strip.current
-      ?.querySelector(`[id="${domId(active)}"]`)
-      ?.closest(".ptab")
-      ?.scrollIntoView({ block: "nearest", inline: "nearest" });
-  }, [strip, active, tabs]);
-  const typed = useSyncExternalStore(unsaved.subscribe, unsaved.ids);
-  const called = names(tabs);
-  const shut = (t: Tab, name: string) => {
-    if (
-      t.kind === "file" &&
-      typed.has(buffer(t.file)) &&
-      !confirm(`Close ${name} and lose what you typed? It is not saved.`)
-    )
-      return;
-    close(t.id);
+function iconOf(tab: ColumnTab): IconName {
+  if (tab.kind !== "view") return TAB_ICONS[tab.kind];
+  return tab.id === "graph" ? "git-graph" : "building-2";
+}
+
+const tabDomId = (id: string): string => `mtab-${id}`;
+
+function titleOf(tab: ColumnTab | null): string | undefined {
+  if (tab?.kind === "file") return tab.file;
+  return tab?.kind === "web" ? tab.url : undefined;
+}
+
+type MiddleTabProps = {
+  id: string;
+  active: string;
+  tab: ColumnTab | null;
+  name: string;
+  onShow: (id: string) => void;
+  onKeep: (id: string) => void;
+  onClose: (id: string) => void;
+  children: ReactNode;
+};
+
+function MiddleTab(props: MiddleTabProps): ReactNode {
+  const { id, active, tab, name, onShow, onKeep, onClose, children } = props;
+  const closeThis = (): void => {
+    if (tab) onClose(tab.id);
   };
-  const tab = (id: string, inner: ReactNode, t: Tab | null, name: string) => (
-    <div key={id} className="ptab" role="presentation" data-active={id === active || undefined}>
+  return (
+    <div className="pane-tab" role="presentation" data-active={id === active || undefined}>
       <div
         role="tab"
-        id={domId(id)}
+        id={tabDomId(id)}
         aria-selected={id === active}
         aria-controls={`mpanel-${id}`}
         tabIndex={id === active ? 0 : -1}
-        title={t?.kind === "file" ? t.file : t?.kind === "web" ? t.url : undefined}
-        data-loose={(t?.kind === "file" && t.loose) || undefined}
-        onClick={() => show(id)}
-        onDoubleClick={() => keep(id)}
-        onAuxClick={(e) => {
-          if (e.button === 1 && t) shut(t, name);
+        title={titleOf(tab)}
+        data-loose={(tab?.kind === "file" && tab.loose) || undefined}
+        onClick={(): void => onShow(id)}
+        onDoubleClick={(): void => onKeep(id)}
+        onAuxClick={(event: ReactMouseEvent): void => {
+          if (event.button === 1) closeThis();
         }}
-        onKeyDown={(e) => {
-          if (e.key === "Delete" && t) shut(t, name);
+        onKeyDown={(event: ReactKeyboardEvent): void => {
+          if (event.key === "Delete") closeThis();
         }}
       >
-        {inner}
+        {children}
       </div>
-      {t && (
+      {tab && (
         <button
           type="button"
-          id={`mclose-${t.id}`} // Ctrl+W is this button's click (App)
-          className="mclose"
-          tabIndex={-1} // Delete on the tab does it
+          className="middle-close"
+          tabIndex={-1}
           title={`Close ${name}`}
           aria-label={`Close ${name}`}
-          onClick={() => shut(t, name)}
+          onClick={closeThis}
         >
           <Icon name="x" />
         </button>
       )}
     </div>
   );
+}
+
+function useShownTabInView(
+  strip: RefObject<HTMLDivElement | null>,
+  active: string,
+  tabs: readonly ColumnTab[],
+): void {
+  useEffect((): void => {
+    const position = tabs.findIndex((tab: ColumnTab): boolean => tab.id === active) + 1;
+    strip.current?.children[position]?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [strip, active, tabs]);
+}
+
+type MiddleProps = {
+  tabs: Tabs;
+  dot: "waits" | "works" | null;
+  onFind: (() => void) | null;
+  onPage: () => void;
+  chat: ReactNode;
+  view: (tab: ColumnTab) => ReactNode;
+};
+
+export default function Middle({
+  tabs: middle,
+  dot,
+  onFind,
+  onPage,
+  chat,
+  view,
+}: MiddleProps): ReactNode {
+  const { tabs, active, show } = middle;
+  const ids = [CHAT, ...tabs.map((tab: ColumnTab): string => tab.id)];
+  const list = useTablist(ids, active, show, tabDomId);
+  useShownTabInView(list.ref, active, tabs);
   return (
     <div className="middle">
-      <div className="mstrip">
-        <div className="ptablist" role="tablist" aria-label="Chat, files and pages" {...list}>
-          {tab(
-            CHAT,
-            <>
-              Chat
-              {active !== CHAT && p.dot && (
-                <span
-                  className={`mdot ${p.dot}`}
-                  role="img"
-                  aria-label={p.dot === "waits" ? "waits for you" : "an agent works"}
-                />
-              )}
-            </>,
-            null,
-            "Chat",
-          )}
-          {tabs.map((t, i) => {
-            const { name, folder } = called[i];
-            const more = t.kind === "file" && typed.has(buffer(t.file));
-            return tab(
-              t.id,
-              <>
-                <Icon name={t.kind === "file" ? "file" : "globe"} />
-                <span className="mname">{name}</span>
-                {folder && <small>{folder}</small>}
-                {more && <span className="mdot typed" role="img" aria-label="not saved" />}
-              </>,
-              t,
-              name,
-            );
-          })}
+      <div className="middle-strip">
+        <div className="pane-tab-list" role="tablist" aria-label="Chat, files and pages" {...list}>
+          <TabStrip middle={middle} dot={dot} />
         </div>
-        <Add onFind={p.onFind} onPage={p.onPage} />
-        {p.tools && (
-          <button
-            type="button"
-            className="ib named mtools"
-            title={"The tools at the right (Ctrl+\\)"}
-            aria-label="Tools at the right"
-            aria-pressed={p.tools.on}
-            onClick={p.tools.toggle}
-          >
-            <Icon name="panel-right" />
-            <span>Tools</span>
-          </button>
-        )}
+        <AddTabMenu onFind={onFind} onPage={onPage} />
       </div>
-      <div className="mbody">
-        <Panel id={CHAT} on={active === CHAT}>
-          {p.chat}
+      <div className="middle-body">
+        <Panel id={CHAT} isShown={active === CHAT}>
+          {chat}
         </Panel>
         {tabs.map(
-          (t) =>
-            (t.kind === "web" || t.id === active) && (
-              <Panel key={t.id} id={t.id} on={t.id === active}>
-                {p.view(t)}
+          (tab: ColumnTab): ReactNode =>
+            (tab.kind === "web" || tab.id === active) && (
+              <Panel key={tab.id} id={tab.id} isShown={tab.id === active}>
+                {view(tab)}
               </Panel>
             ),
         )}
@@ -148,58 +143,104 @@ export default function Middle(p: {
   );
 }
 
-function Panel(p: { id: string; on: boolean; children: ReactNode }) {
+function TabStrip({ middle, dot }: { middle: Tabs; dot: MiddleProps["dot"] }): ReactNode {
+  const { tabs, active, show, requestClose, keep, buffer } = middle;
+  const unsavedIds = useSyncExternalStore(unsaved.subscribe, unsaved.ids);
+  const tabNames = names(tabs);
+  const hasUnsaved = (tab: ColumnTab): boolean =>
+    tab.kind === "file" && unsavedIds.has(buffer(tab.file));
+  const shared = { active, onShow: show, onKeep: keep, onClose: requestClose };
+  return (
+    <>
+      <MiddleTab {...shared} id={CHAT} tab={null} name="Chat">
+        <Icon name="bot" />
+        Chat
+        {active !== CHAT && dot && (
+          <span
+            className={`tab-dot ${dot}`}
+            role="img"
+            aria-label={dot === "waits" ? "waits for you" : "an agent works"}
+          />
+        )}
+      </MiddleTab>
+      {tabs.map((tab: ColumnTab, index: number): ReactNode => {
+        const { name, folder } = tabNames[index];
+        return (
+          <MiddleTab {...shared} key={tab.id} id={tab.id} tab={tab} name={name}>
+            <Icon name={iconOf(tab)} />
+            <span className="middle-tab-name">{name}</span>
+            {folder && <small>{folder}</small>}
+            {hasUnsaved(tab) && (
+              <span className="tab-dot typed" role="img" aria-label="not saved" />
+            )}
+          </MiddleTab>
+        );
+      })}
+    </>
+  );
+}
+
+function Panel({
+  id,
+  isShown,
+  children,
+}: {
+  id: string;
+  isShown: boolean;
+  children: ReactNode;
+}): ReactNode {
   return (
     <div
-      className="mpanel"
+      className="middle-panel"
       role="tabpanel"
-      id={`mpanel-${p.id}`}
-      aria-labelledby={domId(p.id)}
-      inert={!p.on}
-      data-away={!p.on || undefined}
+      id={`mpanel-${id}`}
+      aria-labelledby={tabDomId(id)}
+      inert={!isShown}
+      data-away={!isShown || undefined}
     >
-      {p.children}
+      {children}
     </div>
   );
 }
 
-/** The plus after the tabs: a file or a web page; only a page where the files are not here. */
-function Add(p: { onFind: (() => void) | null; onPage: () => void }) {
-  const [open, setOpen] = useState(false);
+type AddTabMenuProps = { onFind: (() => void) | null; onPage: () => void };
+
+function AddTabMenu({ onFind, onPage }: AddTabMenuProps): ReactNode {
+  const [isOpen, setIsOpen] = useState(false);
   const box = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
-  const shut = () => {
-    setOpen(false);
+  const closeMenu = (): void => {
+    setIsOpen(false);
     button.current?.focus();
   };
-  useDismiss(open, box, shut);
-  const keys = useMenuKeys(open, shut);
-  const pick = (fn: () => void) => () => {
-    setOpen(false);
-    fn();
+  useDismiss(isOpen, box, closeMenu);
+  const keys = useMenuKeys(isOpen, closeMenu);
+  const pick = (action: () => void) => (): void => {
+    setIsOpen(false);
+    action();
   };
-  const name = p.onFind ? "Open a file or a web page" : "Open a web page";
+  const name = onFind ? "Open a file or a web page" : "Open a web page";
   return (
-    <div className="pop madd" ref={box}>
+    <div className="popover middle-add" ref={box}>
       <button
         type="button"
         ref={button}
-        className="ib"
+        className="icon-button"
         title={name}
         aria-label={name}
-        aria-haspopup={p.onFind ? "menu" : undefined}
-        aria-expanded={p.onFind ? open : undefined}
-        onClick={() => (p.onFind ? setOpen(!open) : p.onPage())}
+        aria-haspopup={onFind ? "menu" : undefined}
+        aria-expanded={onFind ? isOpen : undefined}
+        onClick={(): void => (onFind ? setIsOpen(!isOpen) : onPage())}
       >
         <Icon name="plus" />
       </button>
-      {open && p.onFind && (
-        <div className="pop-panel menu" role="menu" aria-label={name} {...keys}>
-          <button type="button" role="menuitem" onClick={pick(p.onFind)}>
+      {isOpen && onFind && (
+        <div className="popover-panel menu" role="menu" aria-label={name} {...keys}>
+          <button type="button" role="menuitem" onClick={pick(onFind)}>
             <span>File</span>
             <small>Ctrl+P</small>
           </button>
-          <button type="button" role="menuitem" onClick={pick(p.onPage)}>
+          <button type="button" role="menuitem" onClick={pick(onPage)}>
             <span>Web page</span>
           </button>
         </div>

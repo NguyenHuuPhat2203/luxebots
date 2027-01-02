@@ -1,20 +1,3 @@
-/**
- * Network boundary for the mobile PWA: `MachineTransport` port, `DirectTransport`,
- * `E2eTransport` (ECDH P-256 + AES-256-GCM encrypted RPC/blob/SSE), pairing helpers
- * (`parsePairingPayload`, `parsePairingLink`, `completePairing`), and `FakeMachineTransport`.
- */
-
-import type {
-  ChannelMsg,
-  E2eEnvelope,
-  E2eRpcRequest,
-  E2eRpcResponse,
-  E2eStreamFrame,
-  E2eStreamOpen,
-  PairingFinishBody,
-  PairingFinishReply,
-  PairingPayload,
-} from "../../src/core/wire.ts";
 import {
   b64uDecode,
   b64uEncode,
@@ -28,8 +11,19 @@ import {
   ReplayError,
   sasCode,
   sealEnvelope,
-} from "../../src/std/e2e.ts";
-import type { Called } from "../../ui/src/api.ts";
+} from "../../src/core/e2e.ts";
+import type {
+  ChannelMessage,
+  E2eEnvelope,
+  E2eRpcRequest,
+  E2eRpcResponse,
+  E2eStreamFrame,
+  E2eStreamOpen,
+  PairingFinishBody,
+  PairingFinishReply,
+  PairingPayload,
+} from "../../src/core/wire.ts";
+import type { CallResult } from "../../ui/src/api.ts";
 import type { DeviceKey, KeyVault } from "./keystore.ts";
 import { type Machine, normalizeMachineUrl } from "./machines.ts";
 
@@ -50,15 +44,15 @@ export interface TransportRequest {
 }
 
 export interface StreamHandlers {
-  readonly onMessage: (msg: ChannelMsg) => void;
+  readonly onMessage: (msg: ChannelMessage) => void;
   readonly onOpen?: () => void;
   readonly onError?: (err: string) => void;
 }
 
 export interface MachineTransport {
   readonly machine: Machine;
-  request<T>(req: TransportRequest): Promise<Called<T>>;
-  blob(path: string, repo?: string, signal?: AbortSignal): Promise<Called<Blob>>;
+  request<T>(req: TransportRequest): Promise<CallResult<T>>;
+  blob(path: string, repo?: string, signal?: AbortSignal): Promise<CallResult<Blob>>;
   stream(repo: string, handlers: StreamHandlers): () => void;
 }
 
@@ -68,24 +62,47 @@ export interface DirectTransportOptions {
   readonly token?: string;
 }
 
-function errorMessage(err: unknown, fallback: string): string {
-  return err instanceof Error && err.message !== "" ? err.message : fallback;
+function errorMessage(error: unknown, fallback: string): string {
+  return error instanceof Error && error.message !== "" ? error.message : fallback;
 }
 
-async function readError(res: Response): Promise<{ ok: false; error: string; status: number }> {
-  const body = await res.json().catch(() => undefined);
+async function readError(
+  response: Response,
+): Promise<{ ok: false; error: string; status: number }> {
+  const body = await response.json().catch((): undefined => undefined);
   const raw = (body as { error?: unknown } | undefined)?.error;
   return {
     ok: false,
-    error: typeof raw === "string" && raw !== "" ? raw : `error ${res.status}`,
-    status: res.status,
+    error: typeof raw === "string" && raw !== "" ? raw : `error ${response.status}`,
+    status: response.status,
   };
 }
 
-/**
- * Decode an SSE byte stream incrementally in UTF-8 (`{ stream: true }`), splitting complete events
- * on `\r\n\r\n` or `\n\n`, ignoring `: comment` lines, and joining multi-line `data:` fields.
- */
+function extractSseData(block: string): string | null {
+  const dataLines: string[] = [];
+  for (const line of block.split(/\r?\n/)) {
+    if (line.startsWith(":")) continue;
+    if (line === "data") dataLines.push("");
+    else if (line.startsWith("data:")) dataLines.push(line.slice(5).replace(/^ /, ""));
+  }
+  return dataLines.length > 0 ? dataLines.join("\n") : null;
+}
+
+function drainSseBuffer(buffer: string, onData: (payload: string) => void): string {
+  let remaining = buffer;
+  for (
+    let match = /\r?\n\r?\n/.exec(remaining);
+    match !== null;
+    match = /\r?\n\r?\n/.exec(remaining)
+  ) {
+    const block = remaining.slice(0, match.index);
+    remaining = remaining.slice(match.index + match[0].length);
+    const data = extractSseData(block);
+    if (data !== null) onData(data);
+  }
+  return remaining;
+}
+
 export async function parseSseChunks(
   reader: ReadableStreamDefaultReader<Uint8Array>,
   onData: (payload: string) => void,
@@ -93,40 +110,18 @@ export async function parseSseChunks(
   const decoder = new TextDecoder("utf-8");
   let buffer = "";
 
-  const drain = (): void => {
-    for (let match = /\r?\n\r?\n/.exec(buffer); match !== null; match = /\r?\n\r?\n/.exec(buffer)) {
-      const block = buffer.slice(0, match.index);
-      buffer = buffer.slice(match.index + match[0].length);
-      const dataLines: string[] = [];
-      for (const line of block.split(/\r?\n/)) {
-        if (line.startsWith(":")) continue;
-        if (line === "data") {
-          dataLines.push("");
-        } else if (line.startsWith("data:")) {
-          dataLines.push(line.slice(5).replace(/^ /, ""));
-        }
-      }
-      if (dataLines.length > 0) {
-        onData(dataLines.join("\n"));
-      }
-    }
-  };
-
   while (true) {
     const { done, value } = await reader.read();
     if (value !== undefined) {
-      buffer += decoder.decode(value, { stream: !done });
-      drain();
+      buffer = drainSseBuffer(buffer + decoder.decode(value, { stream: !done }), onData);
     }
     if (done) {
-      buffer += decoder.decode();
-      drain();
+      drainSseBuffer(buffer + decoder.decode(), onData);
       return;
     }
   }
 }
 
-/** Direct HTTPS/loopback transport backed by `fetch` and streaming `ReadableStream` SSE. */
 export class DirectTransport implements MachineTransport {
   readonly machine: Machine;
   private readonly baseUrl: string;
@@ -136,41 +131,44 @@ export class DirectTransport implements MachineTransport {
   constructor(options: DirectTransportOptions) {
     this.machine = options.machine;
     this.baseUrl = options.machine.url.replace(/\/+$/, "");
-    this.fetchFn = options.fetchFn ?? ((input, init) => globalThis.fetch(input, init));
+    this.fetchFn =
+      options.fetchFn ??
+      ((input: string | URL | Request, init?: RequestInit): Promise<Response> =>
+        globalThis.fetch(input, init));
     this.token = options.token;
   }
 
-  async request<T>(req: TransportRequest): Promise<Called<T>> {
+  async request<T>(req: TransportRequest): Promise<CallResult<T>> {
     try {
       const hasBody = req.body !== undefined;
       const fetchFn = this.fetchFn;
-      const res = await fetchFn(this.buildUrl(req.path), {
+      const response = await fetchFn(this.buildUrl(req.path), {
         method: req.method,
         headers: this.buildHeaders({ repo: req.repo, json: hasBody }),
         ...(hasBody ? { body: JSON.stringify(req.body) } : {}),
         ...(req.signal ? { signal: req.signal } : {}),
       });
-      if (res.ok) {
-        const body = await res.json().catch(() => undefined);
+      if (response.ok) {
+        const body = await response.json().catch((): undefined => undefined);
         if (body !== undefined) return { ok: true, body: body as T };
-        return { ok: false, error: `error ${res.status}`, status: res.status };
+        return { ok: false, error: `error ${response.status}`, status: response.status };
       }
-      return await readError(res);
+      return await readError(response);
     } catch {
       return { ok: false, error: NETWORK_ERROR, status: 0 };
     }
   }
 
-  async blob(path: string, repo?: string, signal?: AbortSignal): Promise<Called<Blob>> {
+  async blob(path: string, repo?: string, signal?: AbortSignal): Promise<CallResult<Blob>> {
     try {
       const fetchFn = this.fetchFn;
-      const res = await fetchFn(this.buildUrl(path), {
+      const response = await fetchFn(this.buildUrl(path), {
         method: "GET",
         headers: this.buildHeaders({ repo }),
         ...(signal ? { signal } : {}),
       });
-      if (!res.ok) return await readError(res);
-      return { ok: true, body: await res.blob() };
+      if (!response.ok) return await readError(response);
+      return { ok: true, body: await response.blob() };
     } catch {
       return { ok: false, error: NETWORK_ERROR, status: 0 };
     }
@@ -179,7 +177,7 @@ export class DirectTransport implements MachineTransport {
   stream(repo: string, handlers: StreamHandlers): () => void {
     const controller = new AbortController();
     void this.runStream(repo, handlers, controller.signal);
-    return () => controller.abort();
+    return (): void => controller.abort();
   }
 
   private async runStream(
@@ -189,55 +187,51 @@ export class DirectTransport implements MachineTransport {
   ): Promise<void> {
     let reader: ReadableStreamDefaultReader<Uint8Array> | null = null;
     const cancelReader = (): void => {
-      void reader?.cancel().catch(() => undefined);
+      void reader?.cancel().catch((): undefined => undefined);
     };
     signal.addEventListener("abort", cancelReader, { once: true });
 
     try {
-      const fetchFn = this.fetchFn;
-      const res = await fetchFn(this.buildUrl("/api/stream"), {
-        method: "GET",
-        headers: this.buildHeaders({ repo, accept: "text/event-stream" }),
-        signal,
-      });
-      if (signal.aborted) return;
-
-      if (!res.ok) {
-        const err = await readError(res);
-        if (!signal.aborted) handlers.onError?.(err.error);
-        return;
-      }
-      if (!res.body) {
-        if (!signal.aborted) handlers.onError?.("Stream response has no body");
-        return;
-      }
-
+      const body = await this.openStreamBody(repo, handlers, signal);
+      if (body === null) return;
       handlers.onOpen?.();
       if (signal.aborted) return;
 
-      reader = res.body.getReader();
-      await parseSseChunks(reader, (payload) => {
-        if (signal.aborted) return;
-        let msg: ChannelMsg;
-        try {
-          msg = JSON.parse(payload) as ChannelMsg;
-        } catch (err) {
-          handlers.onError?.(errorMessage(err, "Invalid SSE JSON payload"));
-          return;
-        }
-        handlers.onMessage(msg);
+      reader = body.getReader();
+      await parseSseChunks(reader, (payload): void => {
+        if (!signal.aborted) deliverDirectMessage(payload, handlers);
       });
-      if (!signal.aborted) {
-        handlers.onError?.("Stream closed.");
-      }
-    } catch (err) {
-      if (!signal.aborted) {
-        handlers.onError?.(errorMessage(err, NETWORK_ERROR));
-      }
+      if (!signal.aborted) handlers.onError?.("Stream closed.");
+    } catch (error) {
+      if (!signal.aborted) handlers.onError?.(errorMessage(error, NETWORK_ERROR));
     } finally {
       signal.removeEventListener("abort", cancelReader);
       reader?.releaseLock();
     }
+  }
+
+  private async openStreamBody(
+    repo: string,
+    handlers: StreamHandlers,
+    signal: AbortSignal,
+  ): Promise<ReadableStream<Uint8Array> | null> {
+    const fetchFn = this.fetchFn;
+    const response = await fetchFn(this.buildUrl("/api/stream"), {
+      method: "GET",
+      headers: this.buildHeaders({ repo, accept: "text/event-stream" }),
+      signal,
+    });
+    if (signal.aborted) return null;
+    if (!response.ok) {
+      const err = await readError(response);
+      if (!signal.aborted) handlers.onError?.(err.error);
+      return null;
+    }
+    if (!response.body) {
+      if (!signal.aborted) handlers.onError?.("Stream response has no body");
+      return null;
+    }
+    return response.body;
   }
 
   private buildUrl(path: string): string {
@@ -250,21 +244,23 @@ export class DirectTransport implements MachineTransport {
     readonly accept?: string;
   }): Record<string, string> {
     const headers: Record<string, string> = {};
-    if (opts.repo !== undefined) {
-      // Percent-encode so Windows/Unicode folder names stay Latin-1 safe in fetch headers.
-      headers[REPO_HEADER] = encodeURIComponent(opts.repo);
-    }
-    if (this.token) {
-      headers.authorization = `Bearer ${this.token}`;
-    }
-    if (opts.json) {
-      headers["content-type"] = "application/json";
-    }
-    if (opts.accept) {
-      headers.accept = opts.accept;
-    }
+    if (opts.repo !== undefined) headers[REPO_HEADER] = encodeURIComponent(opts.repo);
+    if (this.token) headers.authorization = `Bearer ${this.token}`;
+    if (opts.json) headers["content-type"] = "application/json";
+    if (opts.accept) headers.accept = opts.accept;
     return headers;
   }
+}
+
+function deliverDirectMessage(payload: string, handlers: StreamHandlers): void {
+  let msg: ChannelMessage;
+  try {
+    msg = JSON.parse(payload) as ChannelMessage;
+  } catch (error) {
+    handlers.onError?.(errorMessage(error, "Invalid SSE JSON payload"));
+    return;
+  }
+  handlers.onMessage(msg);
 }
 
 function decodeBase64(b64: string): Uint8Array<ArrayBuffer> {
@@ -289,10 +285,30 @@ function innerErrorMessage(inner: E2eRpcResponse): string {
   return typeof raw === "string" && raw !== "" ? raw : `error ${inner.status}`;
 }
 
-/**
- * Decodes and validates a base64url-encoded `#pair=` JSON payload, normalizing its computer URL
- * and verifying protocol version, 32-byte token, and 65-byte uncompressed P-256 public key.
- */
+function decodePairKeys(
+  token: string,
+  pub: string,
+): {
+  readonly tokenBytes: Uint8Array;
+  readonly pubBytes: Uint8Array;
+} | null {
+  try {
+    const tokenBytes = b64uDecode(token);
+    const pubBytes = b64uDecode(pub);
+    if (tokenBytes.byteLength !== PAIR_TOKEN_BYTES) {
+      tokenBytes.fill(0);
+      return null;
+    }
+    if (pubBytes.byteLength !== P256_RAW_PUBLIC_BYTES || pubBytes[0] !== 0x04) {
+      tokenBytes.fill(0);
+      return null;
+    }
+    return { tokenBytes, pubBytes };
+  } catch {
+    return null;
+  }
+}
+
 export function parsePairingPayload(encoded: string): PairingPayload | null {
   const trimmed = encoded.trim();
   if (trimmed === "") return null;
@@ -306,26 +322,17 @@ export function parsePairingPayload(encoded: string): PairingPayload | null {
 
   if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return null;
   const obj = parsed as Record<string, unknown>;
-  if (obj.v !== 1) return null;
-  if (typeof obj.url !== "string") return null;
+  if (obj.version !== 1 || typeof obj.url !== "string") return null;
   const url = normalizeMachineUrl(obj.url);
-  if (!url) return null;
-  if (typeof obj.name !== "string" || obj.name.trim() === "") return null;
+  if (!url || typeof obj.name !== "string" || obj.name.trim() === "") return null;
   if (typeof obj.token !== "string" || typeof obj.pub !== "string") return null;
 
-  let tokenBytes: Uint8Array;
-  let pubBytes: Uint8Array;
-  try {
-    tokenBytes = b64uDecode(obj.token);
-    pubBytes = b64uDecode(obj.pub);
-  } catch {
-    return null;
-  }
-  if (tokenBytes.byteLength !== PAIR_TOKEN_BYTES) return null;
-  if (pubBytes.byteLength !== P256_RAW_PUBLIC_BYTES || pubBytes[0] !== 0x04) return null;
+  const decoded = decodePairKeys(obj.token, obj.pub);
+  if (decoded === null) return null;
+  decoded.tokenBytes.fill(0);
 
   return {
-    v: 1,
+    version: 1,
     url,
     name: obj.name.trim(),
     token: obj.token,
@@ -333,28 +340,18 @@ export function parsePairingPayload(encoded: string): PairingPayload | null {
   };
 }
 
-/**
- * Parses a pairing link from a full `https://.../#pair=...` URL, bare `#pair=...` fragment,
- * `pair=...`, or raw base64url payload. Rejects query-string `?pair=` links.
- */
 export function parsePairingLink(raw: string): PairingPayload | null {
   const trimmed = raw.trim();
   if (trimmed === "") return null;
 
-  let candidate: string;
   const hashIdx = trimmed.indexOf("#");
   if (hashIdx >= 0) {
     const fragment = trimmed.slice(hashIdx + 1);
-    if (!fragment.startsWith("pair=")) return null;
-    candidate = fragment.slice(5);
-  } else if (trimmed.startsWith("pair=")) {
-    candidate = trimmed.slice(5);
-  } else if (trimmed.includes("://") || trimmed.includes("?")) {
-    return null;
-  } else {
-    candidate = trimmed;
+    return fragment.startsWith("pair=") ? parsePairingPayload(fragment.slice(5)) : null;
   }
-  return parsePairingPayload(candidate);
+  if (trimmed.startsWith("pair=")) return parsePairingPayload(trimmed.slice(5));
+  if (trimmed.includes("://") || trimmed.includes("?")) return null;
+  return parsePairingPayload(trimmed);
 }
 
 export interface CompletePairingOptions {
@@ -374,141 +371,166 @@ export type CompletePairingResult =
     }
   | { readonly ok: false; readonly error: string };
 
-/**
- * Completes ECDH P-256 pairing against `POST /api/mobile/pair/finish`, verifies the server's
- * encrypted `s2c:confirm` envelope and local 6-character SAS code, and stores the derived
- * non-extractable AES-256-GCM key (`extractable: false`) in `vault`.
- */
+function isValidFinishReply(reply: unknown): reply is PairingFinishReply {
+  if (!reply || typeof reply !== "object") return false;
+  const obj = reply as Partial<PairingFinishReply>;
+  return (
+    obj.version === 1 &&
+    typeof obj.device_id === "string" &&
+    obj.device_id.trim() !== "" &&
+    typeof obj.host === "string" &&
+    obj.host.trim() !== "" &&
+    typeof obj.sas === "string" &&
+    obj.sas.trim() !== "" &&
+    typeof obj.confirm === "object" &&
+    obj.confirm !== null
+  );
+}
+
+async function sendPairingFinish(
+  baseUrl: string,
+  reqBody: PairingFinishBody,
+  fetchFn: typeof fetch,
+): Promise<
+  | { readonly ok: true; readonly reply: PairingFinishReply }
+  | { readonly ok: false; readonly error: string }
+> {
+  let response: Response;
+  try {
+    response = await fetchFn(`${baseUrl}/api/mobile/pair/finish`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(reqBody),
+    });
+  } catch {
+    return { ok: false, error: NETWORK_ERROR };
+  }
+
+  if (!response.ok) {
+    const err = await readError(response);
+    return { ok: false, error: err.error };
+  }
+
+  const reply = await response.json().catch((): undefined => undefined);
+  if (!isValidFinishReply(reply)) {
+    return { ok: false, error: "Invalid pairing response from computer." };
+  }
+  return { ok: true, reply };
+}
+
+async function deriveAndImportPairKey(
+  privateKey: Awaited<ReturnType<typeof generateEcdhKeyPair>>["privateKey"],
+  peerPubBytes: Uint8Array,
+  tokenBytes: Uint8Array,
+  deviceId: string,
+): Promise<
+  { readonly ok: true; readonly key: DeviceKey } | { readonly ok: false; readonly error: string }
+> {
+  let rawKey: Uint8Array;
+  try {
+    rawKey = await deriveDeviceKeyBytes(privateKey, peerPubBytes, tokenBytes, deviceId);
+  } catch {
+    return { ok: false, error: "Pairing key derivation failed." };
+  }
+  try {
+    return { ok: true, key: await importAesKey(rawKey, false) };
+  } catch {
+    return { ok: false, error: "Failed to import device key." };
+  } finally {
+    rawKey.fill(0);
+  }
+}
+
+async function verifyPairingReply(
+  key: DeviceKey,
+  reply: PairingFinishReply,
+  payload: PairingPayload,
+  phonePubB64: string,
+): Promise<
+  { readonly ok: true; readonly sas: string } | { readonly ok: false; readonly error: string }
+> {
+  let confirm: { ok?: unknown; host?: unknown; device_id?: unknown };
+  try {
+    confirm = await openEnvelope<{ ok?: unknown; host?: unknown; device_id?: unknown }>(
+      key,
+      "s2c:confirm",
+      reply.confirm,
+    );
+  } catch {
+    return { ok: false, error: "Pairing confirmation could not be verified." };
+  }
+
+  if (
+    confirm.ok !== true ||
+    reply.confirm.device_id !== reply.device_id ||
+    confirm.device_id !== reply.device_id ||
+    confirm.host !== reply.host
+  ) {
+    return { ok: false, error: "Pairing confirmation mismatch." };
+  }
+
+  const expectedSas = await sasCode(payload.token, payload.pub, phonePubB64, reply.device_id);
+  if (expectedSas !== reply.sas) {
+    return { ok: false, error: "Pairing verification code mismatch." };
+  }
+  return { ok: true, sas: expectedSas };
+}
+
 export async function completePairing(
   opts: CompletePairingOptions,
 ): Promise<CompletePairingResult> {
   const baseUrl = normalizeMachineUrl(opts.payload.url);
   if (!baseUrl) return { ok: false, error: "Invalid pairing payload." };
-
-  let tokenBytes: Uint8Array;
-  let peerPubBytes: Uint8Array;
-  try {
-    tokenBytes = b64uDecode(opts.payload.token);
-    peerPubBytes = b64uDecode(opts.payload.pub);
-  } catch {
-    return { ok: false, error: "Invalid pairing payload." };
-  }
-  if (
-    tokenBytes.byteLength !== PAIR_TOKEN_BYTES ||
-    peerPubBytes.byteLength !== P256_RAW_PUBLIC_BYTES ||
-    peerPubBytes[0] !== 0x04
-  ) {
-    tokenBytes.fill(0);
-    return { ok: false, error: "Invalid pairing payload." };
-  }
+  const decoded = decodePairKeys(opts.payload.token, opts.payload.pub);
+  if (decoded === null) return { ok: false, error: "Invalid pairing payload." };
 
   try {
-    const fetchFn = opts.fetchFn ?? ((input, init) => globalThis.fetch(input, init));
+    const fetchFn =
+      opts.fetchFn ??
+      ((input: string | URL | Request, init?: RequestInit): Promise<Response> =>
+        globalThis.fetch(input, init));
     const { privateKey, publicRaw } = await generateEcdhKeyPair();
     const phonePubB64 = b64uEncode(publicRaw);
     const reqBody: PairingFinishBody = {
-      v: 1,
+      version: 1,
       token: opts.payload.token,
       pub: phonePubB64,
       device_name: opts.deviceName.trim() || "Mobile",
     };
 
-    let res: Response;
-    try {
-      res = await fetchFn(`${baseUrl}/api/mobile/pair/finish`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify(reqBody),
-      });
-    } catch {
-      return { ok: false, error: NETWORK_ERROR };
-    }
+    const finished = await sendPairingFinish(baseUrl, reqBody, fetchFn);
+    if (!finished.ok) return finished;
 
-    if (!res.ok) {
-      const err = await readError(res);
-      return { ok: false, error: err.error };
-    }
-
-    const reply = (await res.json().catch(() => undefined)) as PairingFinishReply | undefined;
-    if (
-      !reply ||
-      typeof reply !== "object" ||
-      reply.v !== 1 ||
-      typeof reply.device_id !== "string" ||
-      reply.device_id.trim() === "" ||
-      typeof reply.host !== "string" ||
-      reply.host.trim() === "" ||
-      typeof reply.sas !== "string" ||
-      reply.sas.trim() === "" ||
-      typeof reply.confirm !== "object" ||
-      reply.confirm === null
-    ) {
-      return { ok: false, error: "Invalid pairing response from computer." };
-    }
-
-    let rawKey: Uint8Array;
-    try {
-      rawKey = await deriveDeviceKeyBytes(privateKey, peerPubBytes, tokenBytes, reply.device_id);
-    } catch {
-      return { ok: false, error: "Pairing key derivation failed." };
-    }
-
-    let key: DeviceKey;
-    try {
-      key = await importAesKey(rawKey, false);
-    } catch {
-      return { ok: false, error: "Failed to import device key." };
-    } finally {
-      rawKey.fill(0);
-    }
-
-    let confirm: { ok?: unknown; host?: unknown; device_id?: unknown };
-    try {
-      confirm = await openEnvelope<{ ok?: unknown; host?: unknown; device_id?: unknown }>(
-        key,
-        "s2c:confirm",
-        reply.confirm,
-      );
-    } catch {
-      return { ok: false, error: "Pairing confirmation could not be verified." };
-    }
-
-    if (
-      confirm.ok !== true ||
-      reply.confirm.device_id !== reply.device_id ||
-      confirm.device_id !== reply.device_id ||
-      confirm.host !== reply.host
-    ) {
-      return { ok: false, error: "Pairing confirmation mismatch." };
-    }
-
-    const expectedSas = await sasCode(
-      opts.payload.token,
-      opts.payload.pub,
-      phonePubB64,
-      reply.device_id,
+    const derived = await deriveAndImportPairKey(
+      privateKey,
+      decoded.pubBytes,
+      decoded.tokenBytes,
+      finished.reply.device_id,
     );
-    if (expectedSas !== reply.sas) {
-      return { ok: false, error: "Pairing verification code mismatch." };
-    }
+    if (!derived.ok) return derived;
+
+    const verified = await verifyPairingReply(
+      derived.key,
+      finished.reply,
+      opts.payload,
+      phonePubB64,
+    );
+    if (!verified.ok) return verified;
 
     try {
-      await opts.vault.put({ device_id: reply.device_id, key, next_seq: 1 });
-    } catch (err) {
-      return {
-        ok: false,
-        error: errorMessage(err, "Could not save device key on this device."),
-      };
+      await opts.vault.put({ device_id: finished.reply.device_id, key: derived.key, next_seq: 1 });
+    } catch (error) {
+      return { ok: false, error: errorMessage(error, "Could not save device key on this device.") };
     }
     return {
       ok: true,
-      device_id: reply.device_id,
-      host: reply.host,
-      sas: expectedSas,
+      device_id: finished.reply.device_id,
+      host: finished.reply.host,
+      sas: verified.sas,
       url: baseUrl,
     };
   } finally {
-    tokenBytes.fill(0);
+    decoded.tokenBytes.fill(0);
   }
 }
 
@@ -519,10 +541,71 @@ export interface E2eTransportOptions {
   readonly now?: () => number;
 }
 
-/**
- * End-to-end encrypted `MachineTransport` using per-device non-extractable AES-256-GCM keys from
- * `KeyVault` over `POST /api/mobile/rpc` and `POST /api/mobile/stream`.
- */
+function mapStreamFrameError(error: unknown): string {
+  if (error instanceof ReplayError) return "Stream sequence error — reconnecting.";
+  if (error instanceof DecryptError || error instanceof E2eError)
+    return "Stream decryption failed.";
+  return errorMessage(error, "Stream decryption failed.");
+}
+
+function parseBlobFromInner(inner: E2eRpcResponse): CallResult<Blob> {
+  if (inner.status < 200 || inner.status >= 300) {
+    return { ok: false, status: inner.status, error: innerErrorMessage(inner) };
+  }
+  if (typeof inner.body_b64 === "string") {
+    try {
+      const bytes = decodeBase64(inner.body_b64);
+      return {
+        ok: true,
+        body: new Blob([bytes], { type: inner.content_type || "application/octet-stream" }),
+      };
+    } catch {
+      return { ok: false, status: 0, error: "Invalid binary response from server." };
+    }
+  }
+  if (typeof inner.text === "string") {
+    return {
+      ok: true,
+      body: new Blob([inner.text], { type: inner.content_type || "text/plain" }),
+    };
+  }
+  return { ok: false, status: inner.status, error: "Invalid binary response from server." };
+}
+
+async function decodeRpcReply(
+  response: Response,
+  deviceId: string,
+  seq: number,
+  key: DeviceKey,
+): Promise<CallResult<E2eRpcResponse>> {
+  if (response.status === 401) return { ok: false, status: 401, error: DEVICE_REVOKED_ERROR };
+  if (!response.ok) return await readError(response);
+
+  const replyEnv = (await response.json().catch((): undefined => undefined)) as
+    | E2eEnvelope
+    | undefined;
+  if (
+    !replyEnv ||
+    typeof replyEnv !== "object" ||
+    replyEnv.device_id !== deviceId ||
+    replyEnv.seq !== seq
+  ) {
+    return { ok: false, status: 0, error: "Invalid encrypted response from server." };
+  }
+
+  let inner: E2eRpcResponse;
+  try {
+    inner = await openEnvelope<E2eRpcResponse>(key, "s2c:rpc", replyEnv);
+  } catch {
+    return { ok: false, status: 0, error: "Invalid encrypted response from server." };
+  }
+
+  if (typeof inner !== "object" || inner === null || typeof inner.status !== "number") {
+    return { ok: false, status: 0, error: "Invalid encrypted response from server." };
+  }
+  return { ok: true, body: inner };
+}
+
 export class E2eTransport implements MachineTransport {
   readonly machine: Machine;
   private readonly baseUrl: string;
@@ -534,14 +617,16 @@ export class E2eTransport implements MachineTransport {
     this.machine = options.machine;
     this.baseUrl = options.machine.url.replace(/\/+$/, "");
     this.vault = options.vault;
-    this.fetchFn = options.fetchFn ?? ((input, init) => globalThis.fetch(input, init));
-    this.now = options.now ?? (() => Date.now());
+    this.fetchFn =
+      options.fetchFn ??
+      ((input: string | URL | Request, init?: RequestInit): Promise<Response> =>
+        globalThis.fetch(input, init));
+    this.now = options.now ?? ((): number => Date.now());
   }
 
-  async request<T>(req: TransportRequest): Promise<Called<T>> {
+  async request<T>(req: TransportRequest): Promise<CallResult<T>> {
     const rpc = await this.sendRpc(req);
     if (!rpc.ok) return rpc;
-
     const inner = rpc.body;
     if (inner.status >= 200 && inner.status < 300) {
       if (inner.body !== undefined) return { ok: true, body: inner.body as T };
@@ -551,59 +636,44 @@ export class E2eTransport implements MachineTransport {
     return { ok: false, status: inner.status, error: innerErrorMessage(inner) };
   }
 
-  async blob(path: string, repo?: string, signal?: AbortSignal): Promise<Called<Blob>> {
+  async blob(path: string, repo?: string, signal?: AbortSignal): Promise<CallResult<Blob>> {
     const rpc = await this.sendRpc({ method: "GET", path, repo, signal });
-    if (!rpc.ok) return rpc;
-
-    const inner = rpc.body;
-    if (inner.status < 200 || inner.status >= 300) {
-      return { ok: false, status: inner.status, error: innerErrorMessage(inner) };
-    }
-    if (typeof inner.body_b64 === "string") {
-      try {
-        const bytes = decodeBase64(inner.body_b64);
-        return {
-          ok: true,
-          body: new Blob([bytes], { type: inner.content_type || "application/octet-stream" }),
-        };
-      } catch {
-        return { ok: false, status: 0, error: "Invalid binary response from server." };
-      }
-    }
-    if (typeof inner.text === "string") {
-      return {
-        ok: true,
-        body: new Blob([inner.text], { type: inner.content_type || "text/plain" }),
-      };
-    }
-    return { ok: false, status: inner.status, error: "Invalid binary response from server." };
+    return rpc.ok ? parseBlobFromInner(rpc.body) : rpc;
   }
 
   stream(repo: string, handlers: StreamHandlers): () => void {
     const controller = new AbortController();
     void this.runStream(repo, handlers, controller);
-    return () => controller.abort();
+    return (): void => controller.abort();
   }
 
-  private async sendRpc(req: TransportRequest): Promise<Called<E2eRpcResponse>> {
+  private async allocateKey(): Promise<
+    | {
+        readonly ok: true;
+        readonly deviceId: string;
+        readonly key: DeviceKey;
+        readonly seq: number;
+      }
+    | { readonly ok: false; readonly status: number; readonly error: string }
+  > {
     const deviceId = this.machine.device_id;
-    if (deviceId === null) {
-      return { ok: false, status: 401, error: PAIRING_REQUIRED_ERROR };
-    }
-
-    let allocated: { key: DeviceKey; seq: number } | null;
+    if (deviceId === null) return { ok: false, status: 401, error: PAIRING_REQUIRED_ERROR };
     try {
-      allocated = await this.vault.allocateSeq(deviceId);
-    } catch (err) {
+      const allocated = await this.vault.allocateSeq(deviceId);
+      if (!allocated) return { ok: false, status: 401, error: PAIRING_REQUIRED_ERROR };
+      return { ok: true, deviceId, key: allocated.key, seq: allocated.seq };
+    } catch (error) {
       return {
         ok: false,
         status: 0,
-        error: errorMessage(err, "Could not access device key store."),
+        error: errorMessage(error, "Could not access device key store."),
       };
     }
-    if (!allocated) {
-      return { ok: false, status: 401, error: PAIRING_REQUIRED_ERROR };
-    }
+  }
+
+  private async sendRpc(req: TransportRequest): Promise<CallResult<E2eRpcResponse>> {
+    const allocated = await this.allocateKey();
+    if (!allocated.ok) return allocated;
 
     const rpcPayload: E2eRpcRequest = {
       method: req.method,
@@ -616,17 +686,17 @@ export class E2eTransport implements MachineTransport {
     try {
       env = await sealEnvelope(
         allocated.key,
-        { device_id: deviceId, dir: "c2s:rpc", seq: allocated.seq, ts: this.now() },
+        { device_id: allocated.deviceId, dir: "c2s:rpc", seq: allocated.seq, ts: this.now() },
         rpcPayload,
       );
     } catch {
       return { ok: false, status: 0, error: "Failed to encrypt request." };
     }
 
-    let res: Response;
+    let response: Response;
     try {
       const fetchFn = this.fetchFn;
-      res = await fetchFn(`${this.baseUrl}/api/mobile/rpc`, {
+      response = await fetchFn(`${this.baseUrl}/api/mobile/rpc`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify(env),
@@ -636,34 +706,57 @@ export class E2eTransport implements MachineTransport {
       return { ok: false, error: NETWORK_ERROR, status: 0 };
     }
 
-    if (res.status === 401) {
-      return { ok: false, status: 401, error: DEVICE_REVOKED_ERROR };
-    }
-    if (!res.ok) {
-      return await readError(res);
+    return decodeRpcReply(response, allocated.deviceId, allocated.seq, allocated.key);
+  }
+
+  private async openEncryptedStream(
+    repo: string,
+    signal: AbortSignal,
+    failStream: (msg: string) => void,
+  ): Promise<{
+    readonly body: ReadableStream<Uint8Array>;
+    readonly deviceId: string;
+    readonly key: DeviceKey;
+    readonly streamId: string;
+  } | null> {
+    const allocated = await this.allocateKey();
+    if (signal.aborted) return null;
+    if (!allocated.ok) {
+      failStream(allocated.error);
+      return null;
     }
 
-    const replyEnv = (await res.json().catch(() => undefined)) as E2eEnvelope | undefined;
-    if (
-      !replyEnv ||
-      typeof replyEnv !== "object" ||
-      replyEnv.device_id !== deviceId ||
-      replyEnv.seq !== allocated.seq
-    ) {
-      return { ok: false, status: 0, error: "Invalid encrypted response from server." };
-    }
+    const streamId = randomStreamId();
+    const openPayload: E2eStreamOpen = { repo, stream_id: streamId };
+    const env = await sealEnvelope(
+      allocated.key,
+      { device_id: allocated.deviceId, dir: "c2s:stream", seq: allocated.seq, ts: this.now() },
+      openPayload,
+    );
+    if (signal.aborted) return null;
 
-    let inner: E2eRpcResponse;
-    try {
-      inner = await openEnvelope<E2eRpcResponse>(allocated.key, "s2c:rpc", replyEnv);
-    } catch {
-      return { ok: false, status: 0, error: "Invalid encrypted response from server." };
+    const fetchFn = this.fetchFn;
+    const response = await fetchFn(`${this.baseUrl}/api/mobile/stream`, {
+      method: "POST",
+      headers: { "content-type": "application/json", accept: "text/event-stream" },
+      body: JSON.stringify(env),
+      signal,
+    });
+    if (signal.aborted) return null;
+    if (response.status === 401) {
+      failStream(DEVICE_REVOKED_ERROR);
+      return null;
     }
-
-    if (typeof inner !== "object" || inner === null || typeof inner.status !== "number") {
-      return { ok: false, status: 0, error: "Invalid encrypted response from server." };
+    if (!response.ok) {
+      const err = await readError(response);
+      failStream(err.error);
+      return null;
     }
-    return { ok: true, body: inner };
+    if (!response.body) {
+      failStream("Stream response has no body");
+      return null;
+    }
+    return { body: response.body, deviceId: allocated.deviceId, key: allocated.key, streamId };
   }
 
   private async runStream(
@@ -681,120 +774,93 @@ export class E2eTransport implements MachineTransport {
       controller.abort();
       handlers.onError?.(msg);
     };
-
     const cancelReader = (): void => {
-      void reader?.cancel().catch(() => undefined);
+      void reader?.cancel().catch((): undefined => undefined);
     };
     signal.addEventListener("abort", cancelReader, { once: true });
 
     try {
-      const deviceId = this.machine.device_id;
-      if (deviceId === null) {
-        failStream(PAIRING_REQUIRED_ERROR);
-        return;
-      }
-
-      const allocated = await this.vault.allocateSeq(deviceId);
-      if (signal.aborted) return;
-      if (!allocated) {
-        failStream(PAIRING_REQUIRED_ERROR);
-        return;
-      }
-
-      const streamId = randomStreamId();
-      const openPayload: E2eStreamOpen = { repo, stream_id: streamId };
-      const env = await sealEnvelope(
-        allocated.key,
-        { device_id: deviceId, dir: "c2s:stream", seq: allocated.seq, ts: this.now() },
-        openPayload,
-      );
-      if (signal.aborted) return;
-
-      const fetchFn = this.fetchFn;
-      const res = await fetchFn(`${this.baseUrl}/api/mobile/stream`, {
-        method: "POST",
-        headers: {
-          "content-type": "application/json",
-          accept: "text/event-stream",
-        },
-        body: JSON.stringify(env),
-        signal,
-      });
-      if (signal.aborted) return;
-
-      if (res.status === 401) {
-        failStream(DEVICE_REVOKED_ERROR);
-        return;
-      }
-      if (!res.ok) {
-        const err = await readError(res);
-        failStream(err.error);
-        return;
-      }
-      if (!res.body) {
-        failStream("Stream response has no body");
-        return;
-      }
-
+      const opened = await this.openEncryptedStream(repo, signal, failStream);
+      if (opened === null) return;
       handlers.onOpen?.();
       if (signal.aborted) return;
 
-      let expectedSeq = 1;
-      let chain: Promise<void> = Promise.resolve();
-      reader = res.body.getReader();
-
-      await parseSseChunks(reader, (payload) => {
-        if (failed || signal.aborted) return;
-        chain = chain.then(async () => {
-          if (failed || signal.aborted) return;
-          let frame: E2eStreamFrame;
-          try {
-            frame = JSON.parse(payload) as E2eStreamFrame;
-          } catch {
-            failStream("Invalid encrypted stream frame.");
-            return;
-          }
-          const seq = expectedSeq++;
-          try {
-            const msg = await openStreamFrame<ChannelMsg>(
-              allocated.key,
-              { device_id: deviceId, stream_id: streamId, expected_seq: seq },
-              frame,
-            );
-            if (failed || signal.aborted) return;
-            handlers.onMessage(msg);
-          } catch (err) {
-            if (err instanceof ReplayError) {
-              failStream("Stream sequence error — reconnecting.");
-            } else if (err instanceof DecryptError || err instanceof E2eError) {
-              failStream("Stream decryption failed.");
-            } else {
-              failStream(errorMessage(err, "Stream decryption failed."));
-            }
-          }
-        });
-      });
-
-      await chain;
+      reader = opened.body.getReader();
+      await this.consumeEncryptedStream(
+        reader,
+        opened,
+        handlers,
+        (): boolean => failed || signal.aborted,
+        failStream,
+      );
       failStream("Stream closed.");
-    } catch (err) {
-      failStream(errorMessage(err, NETWORK_ERROR));
+    } catch (error) {
+      failStream(errorMessage(error, NETWORK_ERROR));
     } finally {
       signal.removeEventListener("abort", cancelReader);
       reader?.releaseLock();
     }
   }
+
+  private async consumeEncryptedStream(
+    reader: ReadableStreamDefaultReader<Uint8Array>,
+    opened: { readonly deviceId: string; readonly key: DeviceKey; readonly streamId: string },
+    handlers: StreamHandlers,
+    isStopped: () => boolean,
+    failStream: (msg: string) => void,
+  ): Promise<void> {
+    let expectedSeq = 1;
+    let chain: Promise<void> = Promise.resolve();
+
+    await parseSseChunks(reader, (payload): void => {
+      if (isStopped()) return;
+      chain = chain.then(async (): Promise<void> => {
+        if (isStopped()) return;
+        const seq = expectedSeq++;
+        await decryptAndEmitFrame(payload, opened, seq, handlers, isStopped, failStream);
+      });
+    });
+
+    await chain;
+  }
+}
+
+async function decryptAndEmitFrame(
+  payload: string,
+  opened: { readonly deviceId: string; readonly key: DeviceKey; readonly streamId: string },
+  seq: number,
+  handlers: StreamHandlers,
+  isStopped: () => boolean,
+  failStream: (msg: string) => void,
+): Promise<void> {
+  let frame: E2eStreamFrame;
+  try {
+    frame = JSON.parse(payload) as E2eStreamFrame;
+  } catch {
+    failStream("Invalid encrypted stream frame.");
+    return;
+  }
+  try {
+    const msg = await openStreamFrame<ChannelMessage>(
+      opened.key,
+      { device_id: opened.deviceId, stream_id: opened.streamId, expected_seq: seq },
+      frame,
+    );
+    if (!isStopped()) handlers.onMessage(msg);
+  } catch (error) {
+    failStream(mapStreamFrameError(error));
+  }
 }
 
 export type RequestHandler<T = unknown> = (
   req: TransportRequest,
-) => Called<T> | undefined | Promise<Called<T> | undefined>;
+) => CallResult<T> | undefined | Promise<CallResult<T> | undefined>;
 
 export type BlobHandler = (
   path: string,
   repo?: string,
   signal?: AbortSignal,
-) => Called<Blob> | undefined | Promise<Called<Blob> | undefined>;
+) => CallResult<Blob> | undefined | Promise<CallResult<Blob> | undefined>;
 
 interface RequestRoute {
   readonly method?: TransportRequest["method"];
@@ -814,42 +880,35 @@ interface FakeStreamSub {
 }
 
 function pathMatches(pattern: string | undefined, actual: string): boolean {
-  if (pattern === undefined) return true;
-  if (actual === pattern) return true;
+  if (pattern === undefined || actual === pattern) return true;
   return !pattern.includes("?") && actual.split("?")[0] === pattern;
 }
 
 async function runWithAbort<T>(
   signal: AbortSignal | undefined,
-  work: () => Promise<Called<T>>,
-): Promise<Called<T>> {
-  if (signal?.aborted) {
-    return { ok: false, error: NETWORK_ERROR, status: 0 };
-  }
+  work: () => Promise<CallResult<T>>,
+): Promise<CallResult<T>> {
+  if (signal?.aborted) return { ok: false, error: NETWORK_ERROR, status: 0 };
 
   const workPromise = work().catch(
-    (err: unknown): Called<T> => ({
+    (error: unknown): CallResult<T> => ({
       ok: false,
-      error: errorMessage(err, NETWORK_ERROR),
+      error: errorMessage(error, NETWORK_ERROR),
       status: 0,
     }),
   );
-
   if (!signal) return workPromise;
 
-  return new Promise<Called<T>>((resolve) => {
-    const onAbort = (): void => {
-      resolve({ ok: false, error: NETWORK_ERROR, status: 0 });
-    };
+  return new Promise<CallResult<T>>((resolve): void => {
+    const onAbort = (): void => resolve({ ok: false, error: NETWORK_ERROR, status: 0 });
     signal.addEventListener("abort", onAbort, { once: true });
-    void workPromise.then((result) => {
+    void workPromise.then((result): void => {
       signal.removeEventListener("abort", onAbort);
       resolve(result);
     });
   });
 }
 
-/** In-memory `MachineTransport` fake for offline unit tests (supports async handlers, aborts, and SSE pushes). */
 export class FakeMachineTransport implements MachineTransport {
   readonly machine: Machine;
   readonly requests: TransportRequest[] = [];
@@ -900,23 +959,23 @@ export class FakeMachineTransport implements MachineTransport {
     return this;
   }
 
-  async request<T>(req: TransportRequest): Promise<Called<T>> {
+  async request<T>(req: TransportRequest): Promise<CallResult<T>> {
     this.requests.push(req);
-    return runWithAbort(req.signal, async () => {
+    return runWithAbort(req.signal, async (): Promise<CallResult<T>> => {
       for (let i = this.requestRoutes.length - 1; i >= 0; i--) {
         const route = this.requestRoutes[i];
         if (route.method !== undefined && route.method !== req.method) continue;
         if (!pathMatches(route.path, req.path)) continue;
         const result = await route.handler(req);
-        if (result !== undefined) return result as Called<T>;
+        if (result !== undefined) return result as CallResult<T>;
       }
       return { ok: false, error: `unhandled request: ${req.method} ${req.path}`, status: 404 };
     });
   }
 
-  async blob(path: string, repo?: string, signal?: AbortSignal): Promise<Called<Blob>> {
+  async blob(path: string, repo?: string, signal?: AbortSignal): Promise<CallResult<Blob>> {
     this.blobRequests.push({ path, repo, signal });
-    return runWithAbort(signal, async () => {
+    return runWithAbort(signal, async (): Promise<CallResult<Blob>> => {
       for (let i = this.blobRoutes.length - 1; i >= 0; i--) {
         const route = this.blobRoutes[i];
         if (!pathMatches(route.path, path)) continue;
@@ -931,13 +990,13 @@ export class FakeMachineTransport implements MachineTransport {
     const sub: FakeStreamSub = { repo, handlers, active: true };
     this.streams.add(sub);
     handlers.onOpen?.();
-    return () => {
+    return (): void => {
       sub.active = false;
       this.streams.delete(sub);
     };
   }
 
-  emit(repo: string, msg: ChannelMsg): void {
+  emit(repo: string, msg: ChannelMessage): void {
     for (const sub of [...this.streams]) {
       if (sub.active && sub.repo === repo) {
         sub.handlers.onMessage(msg);

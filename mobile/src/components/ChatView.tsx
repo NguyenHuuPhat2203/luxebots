@@ -1,6 +1,7 @@
 import {
   Fragment,
   type ReactNode,
+  type UIEvent,
   useCallback,
   useEffect,
   useId,
@@ -9,53 +10,66 @@ import {
   useRef,
   useState,
 } from "react";
-import type { ChangeDiffBody, FeatureSummary, SlipMsg } from "../../../src/core/wire.ts";
-import type { Called } from "../../../ui/src/api.ts";
+import type {
+  ChangeDiffBody,
+  FeatureSummary,
+  QueuedMessage,
+  SlipMessage,
+} from "../../../src/core/wire.ts";
+import type { CallResult } from "../../../ui/src/api.ts";
 import {
   argsOfBlock,
-  type Block,
+  type Entry,
   editStat,
-  fmtDur,
-  folded,
-  inp,
+  entriesOf,
+  type FoldedCalls,
+  foldSteps,
+  formatDuration,
   rangeLabel,
   readRange,
   relPath,
-  type Steps,
+  resultFacts,
   stepsText,
-  target,
-  taskRow,
-  entries as toEntries,
+  subagentRow,
+  type ToolBlock,
+  targetOf,
 } from "../../../ui/src/blocks.ts";
-import { chatName, sourceLabel } from "../../../ui/src/chats.ts";
-import { gather, queuedOf } from "../../../ui/src/dock.ts";
-import { chatView, latestTool, type Run, resultInput, turnRunning } from "../../../ui/src/feed.ts";
-import { checkText, count, money, roleName } from "../../../ui/src/fmt.ts";
-import { agentsOf, jobRows } from "../../../ui/src/jobrows.ts";
+import { chatName, sourceLabel } from "../../../ui/src/chat_list.ts";
+import { joinDrafts, queuedOf } from "../../../ui/src/dock.ts";
+import { stageOf, stepState, WAY } from "../../../ui/src/feature_stage.ts";
+import {
+  ownedFeatures,
+  type RunGroup,
+  readTranscriptView,
+  resultInput,
+  type TranscriptView,
+  turnRunning,
+} from "../../../ui/src/feed.ts";
+import { checkText, count, money, roleName } from "../../../ui/src/format.ts";
+import { agentsOf, type JobRow, jobRows } from "../../../ui/src/job_rows.ts";
 import {
   linkHost,
-  type Block as MdBlock,
+  type MarkdownBlock,
   type Inline as MdInline,
-  parse as parseMarkdown,
-} from "../../../ui/src/md.ts";
+  parseMarkdown,
+} from "../../../ui/src/markdown.ts";
 import {
   changeOf,
+  dockedSlips,
   frontOf,
   oneLine,
-  shown as shownSlips,
   slipBrief,
   slipId,
   slipTitle,
   toolOf,
 } from "../../../ui/src/slips.ts";
-import { stageOf, WAY } from "../../../ui/src/stage.ts";
-import { steerNote } from "../../../ui/src/steer.ts";
-import type { Trace } from "../../../ui/src/types.ts";
+import { steerNote } from "../../../ui/src/steer_marks.ts";
+import type { TraceMessage } from "../../../ui/src/types.ts";
 import type { Machine } from "../machines.ts";
 import type { FeatureAction, ProjectSession, SessionState, SlipAnswerInput } from "../session.ts";
 import Composer, { type ComposerDraft, type RestoredDraft } from "./Composer.tsx";
 import Face from "./Face.tsx";
-import Icon from "./Icon.tsx";
+import Icon, { type IconName } from "./Icon.tsx";
 import SlipSheet from "./SlipSheet.tsx";
 import VerticalDiff from "./VerticalDiff.tsx";
 
@@ -77,208 +91,241 @@ function formatClock(unixSeconds: number): string {
   });
 }
 
-/* ---- Safe React Markdown renderer over ui/src/md.ts (zero innerHTML) ---- */
+function checkIconName(passed: boolean | null): IconName {
+  if (passed === true) return "circle-check";
+  return passed === false ? "circle-x" : "circle";
+}
 
-function MdInlines(p: { readonly nodes: MdInline[] }): ReactNode {
-  return p.nodes.map((node, i) => {
-    switch (node.t) {
+function MdInlines(props: { readonly nodes: readonly MdInline[] }): ReactNode {
+  let seq = 0;
+  return props.nodes.map((node): ReactNode => {
+    const nodeKey = `in-${++seq}`;
+    switch (node.type) {
       case "text":
-        // biome-ignore lint/suspicious/noArrayIndexKey: static parsed markdown AST does not reorder
-        return <Fragment key={i}>{node.v}</Fragment>;
+      case "source":
+      case "page":
+        return <Fragment key={nodeKey}>{node.text}</Fragment>;
       case "code":
-        // biome-ignore lint/suspicious/noArrayIndexKey: static parsed markdown AST does not reorder
-        return <code key={i}>{node.v}</code>;
+        return <code key={nodeKey}>{node.text}</code>;
+      case "image":
+        return <Fragment key={nodeKey}>{node.alt}</Fragment>;
       case "link": {
-        const host = linkHost(node.href, node.c);
+        const host = linkHost(node.href, node.children);
         return (
-          // biome-ignore lint/suspicious/noArrayIndexKey: static parsed markdown AST does not reorder
-          <Fragment key={i}>
+          <Fragment key={nodeKey}>
             <a href={node.href} target="_blank" rel="noreferrer">
-              <MdInlines nodes={node.c} />
+              <MdInlines nodes={node.children} />
             </a>
             {host && <span className="m-md-host"> ({host})</span>}
           </Fragment>
         );
       }
-      default: {
-        const Tag = node.t === "strong" ? "strong" : node.t === "em" ? "em" : "del";
+      case "strong":
         return (
-          // biome-ignore lint/suspicious/noArrayIndexKey: static parsed markdown AST does not reorder
-          <Tag key={i}>
-            <MdInlines nodes={node.c} />
-          </Tag>
+          <strong key={nodeKey}>
+            <MdInlines nodes={node.children} />
+          </strong>
         );
-      }
+      case "em":
+        return (
+          <em key={nodeKey}>
+            <MdInlines nodes={node.children} />
+          </em>
+        );
+      case "del":
+        return (
+          <del key={nodeKey}>
+            <MdInlines nodes={node.children} />
+          </del>
+        );
+      default:
+        return null;
     }
   });
 }
 
-function MdCodeBlock(p: { readonly lang: string; readonly value: string }) {
+function MdCodeBlock(props: { readonly lang: string; readonly value: string }): ReactNode {
   const [copied, setCopied] = useState(false);
   const timerRef = useRef<number>(0);
 
-  useEffect(() => () => window.clearTimeout(timerRef.current), []);
+  useEffect(() => (): void => window.clearTimeout(timerRef.current), []);
 
-  const copy = () => {
+  const copy = (): void => {
     void navigator.clipboard
-      ?.writeText(p.value)
-      .then(() => {
+      ?.writeText(props.value)
+      .then((): void => {
         setCopied(true);
         window.clearTimeout(timerRef.current);
-        timerRef.current = window.setTimeout(() => setCopied(false), 1500);
+        timerRef.current = window.setTimeout((): void => setCopied(false), 1500);
       })
-      .catch(() => undefined);
+      .catch((): undefined => undefined);
   };
 
   return (
     <div className="m-md-code">
       <div className="m-md-code-bar">
-        <span>{p.lang || "code"}</span>
+        <span>{props.lang || "code"}</span>
         <button type="button" onClick={copy}>
           <Icon name={copied ? "check" : "copy"} />
           {copied ? "Copied" : "Copy"}
         </button>
       </div>
       <pre>
-        <code>{p.value}</code>
+        <code>{props.value}</code>
       </pre>
     </div>
   );
 }
 
-function MdBlocks(p: { readonly blocks: MdBlock[] }): ReactNode {
-  return p.blocks.map((block, i) => {
-    switch (block.t) {
+function MdTable(props: { readonly block: Extract<MarkdownBlock, { type: "table" }> }): ReactNode {
+  const { block } = props;
+  let headCol = 0;
+  let rowNum = 0;
+  return (
+    <div className="m-md-table">
+      <table>
+        <thead>
+          <tr>
+            {block.head.map((cell): ReactNode => {
+              const col = headCol++;
+              return (
+                <th key={`h-${col}`} style={{ textAlign: block.align[col] ?? undefined }}>
+                  <MdInlines nodes={cell} />
+                </th>
+              );
+            })}
+          </tr>
+        </thead>
+        <tbody>
+          {block.rows.map((row): ReactNode => {
+            const currentRow = rowNum++;
+            let colNum = 0;
+            return (
+              <tr key={`r-${currentRow}`}>
+                {row.map((cell): ReactNode => {
+                  const col = colNum++;
+                  return (
+                    <td
+                      key={`c-${currentRow}-${col}`}
+                      style={{ textAlign: block.align[col] ?? undefined }}
+                    >
+                      <MdInlines nodes={cell} />
+                    </td>
+                  );
+                })}
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function MdBlocks(props: { readonly blocks: readonly MarkdownBlock[] }): ReactNode {
+  let seq = 0;
+  return props.blocks.map((block): ReactNode => {
+    const blockKey = `blk-${++seq}`;
+    switch (block.type) {
       case "heading": {
         const level = Math.min(6, Math.max(1, block.level));
         const Tag = `h${level}` as "h1" | "h2" | "h3" | "h4" | "h5" | "h6";
         return (
-          // biome-ignore lint/suspicious/noArrayIndexKey: static parsed markdown AST does not reorder
-          <Tag key={i}>
-            <MdInlines nodes={block.c} />
+          <Tag key={blockKey}>
+            <MdInlines nodes={block.children} />
           </Tag>
         );
       }
       case "p":
         return (
-          // biome-ignore lint/suspicious/noArrayIndexKey: static parsed markdown AST does not reorder
-          <p key={i}>
-            <MdInlines nodes={block.c} />
+          <p key={blockKey}>
+            <MdInlines nodes={block.children} />
           </p>
         );
       case "hr":
-        // biome-ignore lint/suspicious/noArrayIndexKey: static parsed markdown AST does not reorder
-        return <hr key={i} />;
+        return <hr key={blockKey} />;
       case "code":
-        // biome-ignore lint/suspicious/noArrayIndexKey: static parsed markdown AST does not reorder
-        return <MdCodeBlock key={i} lang={block.lang} value={block.v} />;
+        return <MdCodeBlock key={blockKey} lang={block.lang} value={block.text} />;
       case "quote":
         return (
-          // biome-ignore lint/suspicious/noArrayIndexKey: static parsed markdown AST does not reorder
-          <blockquote key={i}>
+          <blockquote key={blockKey}>
             <MdBlocks blocks={block.blocks} />
           </blockquote>
         );
       case "list": {
         const Tag = block.ordered ? "ol" : "ul";
+        let itemSeq = 0;
         return (
-          <Tag
-            // biome-ignore lint/suspicious/noArrayIndexKey: static parsed markdown AST does not reorder
-            key={i}
-            start={block.ordered && block.start !== 1 ? block.start : undefined}
-          >
-            {block.items.map((item, j) => (
-              // biome-ignore lint/suspicious/noArrayIndexKey: static parsed markdown AST does not reorder
-              <li key={j} className={item.check === null ? undefined : "task"}>
-                {item.check !== null && (
-                  <input
-                    type="checkbox"
-                    checked={item.check}
-                    disabled
-                    aria-label={item.check ? "done" : "to do"}
-                  />
-                )}
-                <MdInlines nodes={item.c} />
-                {item.blocks.length > 0 && <MdBlocks blocks={item.blocks} />}
-              </li>
-            ))}
+          <Tag key={blockKey} start={block.ordered && block.start !== 1 ? block.start : undefined}>
+            {block.items.map(
+              (item): ReactNode => (
+                <li key={`li-${++itemSeq}`} className={item.check === null ? undefined : "task"}>
+                  {item.check !== null && (
+                    <input
+                      type="checkbox"
+                      checked={item.check}
+                      disabled
+                      aria-label={item.check ? "done" : "to do"}
+                    />
+                  )}
+                  <MdInlines nodes={item.children} />
+                  {item.blocks.length > 0 && <MdBlocks blocks={item.blocks} />}
+                </li>
+              ),
+            )}
           </Tag>
         );
       }
+      case "table":
+        return <MdTable key={blockKey} block={block} />;
       default:
-        return (
-          // biome-ignore lint/suspicious/noArrayIndexKey: static parsed markdown AST does not reorder
-          <div key={i} className="m-md-table">
-            <table>
-              <thead>
-                <tr>
-                  {block.head.map((cell, j) => (
-                    // biome-ignore lint/suspicious/noArrayIndexKey: static parsed markdown AST does not reorder
-                    <th key={j} style={{ textAlign: block.align[j] ?? undefined }}>
-                      <MdInlines nodes={cell} />
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {block.rows.map((row, j) => (
-                  // biome-ignore lint/suspicious/noArrayIndexKey: static parsed markdown AST does not reorder
-                  <tr key={j}>
-                    {row.map((cell, k) => (
-                      // biome-ignore lint/suspicious/noArrayIndexKey: static parsed markdown AST does not reorder
-                      <td key={k} style={{ textAlign: block.align[k] ?? undefined }}>
-                        <MdInlines nodes={cell} />
-                      </td>
-                    ))}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        );
+        return null;
     }
   });
 }
 
-function MobileMarkdown(p: { readonly text: string; readonly streaming?: boolean }) {
-  const blocks = useMemo(() => parseMarkdown(p.text), [p.text]);
+function MobileMarkdown(props: { readonly text: string; readonly streaming?: boolean }): ReactNode {
+  const blocks = useMemo((): MarkdownBlock[] => parseMarkdown(props.text), [props.text]);
   return (
     <div className="m-md">
       <MdBlocks blocks={blocks} />
-      {p.streaming && <span className="m-cursor" aria-hidden />}
+      {props.streaming && <span className="m-cursor" aria-hidden />}
     </div>
   );
 }
 
-/* ---- Transcript sub-renderers ---- */
+function stepSnippetOf(block: ToolBlock, args: Record<string, unknown>): string {
+  if (block.state === "failed" && block.result?.text) return oneLine(block.result.text, 140).line;
+  if (block.tool === "Bash" && typeof args.command === "string") {
+    return oneLine(args.command, 140).line;
+  }
+  return "";
+}
 
-function StepBlockRow(p: { readonly block: Block; readonly repo: string }) {
-  const { block, repo } = p;
+function StepBlockRow(props: { readonly block: ToolBlock; readonly repo: string }): ReactNode {
+  const { block, repo } = props;
   const args = argsOfBlock(block);
-  const rawTarget = target(block.tool, args);
+  const rawTarget = targetOf(block.tool, args);
   const labelTarget = rawTarget ? relPath(rawTarget, repo) : "";
-  const isEdit = block.result?.kind === "diff";
-  const stat = isEdit ? editStat(block) : null;
-  const dur = inp(block.result).duration_ms;
+  const stat = block.result?.kind === "diff" ? editStat(block) : null;
+  const dur = resultFacts(block.result).durationMs;
 
   const metaParts: string[] = [];
   if (stat) metaParts.push(`+${stat.add} -${stat.del}`);
   if (block.tool === "Read") {
-    const r = rangeLabel(readRange(args, inp(block.result)));
-    if (r) metaParts.push(r);
+    const range = rangeLabel(readRange(args, resultFacts(block.result)));
+    if (range) metaParts.push(range);
   }
-  if (block.state === "running") metaParts.push("running");
-  else if (block.state === "failed") metaParts.push("failed");
-  else if (block.state === "stopped") metaParts.push("stopped");
-  else if (block.state === "warning") metaParts.push("warning");
-  if (dur != null) metaParts.push(fmtDur(dur));
-
-  const snippet =
-    block.state === "failed" && block.result?.text
-      ? oneLine(block.result.text, 140).line
-      : block.tool === "Bash" && typeof args.command === "string"
-        ? oneLine(args.command, 140).line
-        : "";
+  if (
+    block.state === "running" ||
+    block.state === "failed" ||
+    block.state === "stopped" ||
+    block.state === "warning"
+  ) {
+    metaParts.push(block.state);
+  }
+  if (dur != null) metaParts.push(formatDuration(dur));
+  const snippet = stepSnippetOf(block, args);
 
   return (
     <div className={block.state === "failed" ? "m-step-item failed" : "m-step-item"}>
@@ -294,13 +341,15 @@ function StepBlockRow(p: { readonly block: Block; readonly repo: string }) {
   );
 }
 
-function CollapsibleSteps(p: { readonly steps: Steps; readonly repo: string }) {
+function CollapsibleSteps(props: {
+  readonly steps: FoldedCalls;
+  readonly repo: string;
+}): ReactNode {
   const [open, setOpen] = useState(false);
-  const total = p.steps.of.reduce(
+  const total = props.steps.members.reduce(
     (sum, item) => sum + (item.type === "reads" ? item.blocks.length : 1),
     0,
   );
-  const summary = stepsText(p.steps);
 
   return (
     <div className="m-steps">
@@ -308,22 +357,24 @@ function CollapsibleSteps(p: { readonly steps: Steps; readonly repo: string }) {
         type="button"
         className="m-steps-toggle"
         aria-expanded={open}
-        onClick={() => setOpen((v) => !v)}
+        onClick={(): void => setOpen((value) => !value)}
       >
         <Icon name="chevron-right" className="m-steps-chev" />
-        <span>{summary}</span>
+        <span>{stepsText(props.steps)}</span>
         <span className="m-step-meta">{count(total, "step")}</span>
       </button>
 
       {open && (
         <div className="m-steps-list">
-          {p.steps.of.map((entry) => {
+          {props.steps.members.map((entry): ReactNode => {
             if (entry.type === "thought") {
               return (
                 <div key={entry.key} className="m-step-item">
                   <div className="m-step-head">
                     <span>Thinking</span>
-                    {entry.ms != null && <span className="m-step-meta">{fmtDur(entry.ms)}</span>}
+                    {entry.durationMs != null && (
+                      <span className="m-step-meta">{formatDuration(entry.durationMs)}</span>
+                    )}
                   </div>
                   {!entry.redacted && entry.text && (
                     <p className="m-step-sub">{oneLine(entry.text, 180).line}</p>
@@ -332,11 +383,13 @@ function CollapsibleSteps(p: { readonly steps: Steps; readonly repo: string }) {
               );
             }
             if (entry.type === "reads") {
-              return entry.blocks.map((block) => (
-                <StepBlockRow key={block.key} block={block} repo={p.repo} />
-              ));
+              return entry.blocks.map(
+                (block): ReactNode => (
+                  <StepBlockRow key={block.key} block={block} repo={props.repo} />
+                ),
+              );
             }
-            return <StepBlockRow key={entry.key} block={entry} repo={p.repo} />;
+            return <StepBlockRow key={entry.key} block={entry} repo={props.repo} />;
           })}
         </div>
       )}
@@ -344,51 +397,117 @@ function CollapsibleSteps(p: { readonly steps: Steps; readonly repo: string }) {
   );
 }
 
-function FeatureRunCard(p: {
-  readonly run: Run;
+function runStateLabel(
+  run: RunGroup,
+  result: TraceMessage | undefined,
+  isError: boolean,
+): "running" | "failed" | "done" | "stopped" {
+  if (result) return isError ? "failed" : "done";
+  if (run.live) return "running";
+  return run.done ? "done" : "stopped";
+}
+
+function runHeadingText(
+  state: "running" | "failed" | "done" | "stopped",
+  activeTool: TraceMessage | undefined,
+  repo: string,
+): string {
+  if (activeTool) {
+    const activeTarget = targetOf(
+      activeTool.tool ?? "",
+      (activeTool.input ?? {}) as Record<string, unknown>,
+    );
+    return `${activeTool.tool}${activeTarget ? `: ${relPath(activeTarget, repo)}` : ""}`;
+  }
+  if (state === "running") return "Working";
+  if (state === "failed") return "Failed";
+  return state === "stopped" ? "Stopped" : "Finished";
+}
+
+function TurnEndLine(props: { readonly trace: TraceMessage }): ReactNode {
+  const info = resultInput(props.trace);
+  const meta = [
+    info.costUsd != null ? money(info.costUsd, 3) : "",
+    info.durationMs != null ? formatDuration(info.durationMs) : "",
+  ]
+    .filter(Boolean)
+    .join(", ");
+  return (
+    <div className={info.isError ? "m-turn-end err" : "m-turn-end"}>
+      {info.isError ? props.trace.text || "Turn failed" : meta || props.trace.text}
+    </div>
+  );
+}
+
+function NestedRunEntryRow(props: { readonly entry: Entry; readonly repo: string }): ReactNode {
+  const { entry, repo } = props;
+  if ("rows" in entry) return null;
+  if (entry.type === "block") return <StepBlockRow block={entry} repo={repo} />;
+  if (entry.type === "reads") {
+    return (
+      <>
+        {entry.blocks.map(
+          (block): ReactNode => (
+            <StepBlockRow key={block.key} block={block} repo={repo} />
+          ),
+        )}
+      </>
+    );
+  }
+  if (entry.type === "trace" && entry.kind === "text") {
+    return (
+      <div className="m-step-item">
+        <MobileMarkdown text={entry.text} />
+      </div>
+    );
+  }
+  if (entry.type === "trace" && entry.kind === "result") {
+    return <TurnEndLine trace={entry} />;
+  }
+  return null;
+}
+
+function NestedRunEntries(props: {
+  readonly entries: readonly Entry[];
+  readonly repo: string;
+}): ReactNode {
+  let seq = 0;
+  return (
+    <div className="m-steps-list">
+      {props.entries.map((entry): ReactNode => {
+        const keyNum = ++seq;
+        const entryKey = "key" in entry ? entry.key : `ne-${keyNum}`;
+        return <NestedRunEntryRow key={entryKey} entry={entry} repo={props.repo} />;
+      })}
+    </div>
+  );
+}
+
+function FeatureRunCard(props: {
+  readonly run: RunGroup;
   readonly repo: string;
   readonly gateTexts: ReadonlySet<string>;
-}) {
+}): ReactNode {
   const [open, setOpen] = useState(false);
-  const own = p.run.rows.filter((m) => !m.parent);
-  const result = own.findLast((m) => m.kind === "result");
+  const own = props.run.rows.filter((row) => !row.parent);
+  const result = own.findLast((row) => row.kind === "result");
   const info = resultInput(result);
-  const state = result
-    ? info.is_error
-      ? "failed"
-      : "done"
-    : p.run.live
-      ? "running"
-      : p.run.done
-        ? "done"
-        : "stopped";
-
-  const tools = own.filter((m) => m.kind === "tool_use").length;
-  const activeTool = state === "running" ? latestTool(own) : undefined;
-  const activeTarget = activeTool
-    ? target(activeTool.tool ?? "", (activeTool.input ?? {}) as Record<string, unknown>)
-    : "";
-  const heading = activeTool
-    ? `${activeTool.tool}${activeTarget ? `: ${relPath(activeTarget, p.repo)}` : ""}`
-    : state === "running"
-      ? "Working"
-      : state === "failed"
-        ? "Failed"
-        : state === "stopped"
-          ? "Stopped"
-          : "Finished";
+  const state = runStateLabel(props.run, result, Boolean(info.isError));
+  const tools = own.filter((row) => row.kind === "tool_use").length;
+  const activeTool =
+    state === "running" ? own.findLast((row) => row.kind === "tool_use") : undefined;
+  const heading = runHeadingText(state, activeTool, props.repo);
 
   const metaParts = [count(tools, "step")];
-  if (info.cost_usd != null) metaParts.push(money(info.cost_usd, 2));
-  if (info.duration_ms != null) metaParts.push(fmtDur(info.duration_ms));
+  if (info.costUsd != null) metaParts.push(money(info.costUsd, 2));
+  if (info.durationMs != null) metaParts.push(formatDuration(info.durationMs));
 
-  const lastSaid = own.findLast((m) => m.kind === "text" && !m.input?.thinking)?.text;
-  const nestedEntries = useMemo(() => {
+  const lastSaid = own.findLast((row) => row.kind === "text" && !row.input?.thinking)?.text;
+  const nestedEntries = useMemo((): Entry[] => {
     if (!open) return [];
-    const ownRows = p.run.rows.filter((m) => !m.parent);
-    const filtered = ownRows.filter((m) => !(m.kind === "result" && p.gateTexts.has(m.text)));
-    return toEntries(filtered, p.run.live);
-  }, [open, p.run.rows, p.gateTexts, p.run.live]);
+    const filtered = own.filter((row) => !(row.kind === "result" && props.gateTexts.has(row.text)));
+    return entriesOf(filtered, props.run.live);
+  }, [open, own, props.gateTexts, props.run.live]);
 
   return (
     <div className="m-steps">
@@ -396,60 +515,19 @@ function FeatureRunCard(p: {
         type="button"
         className="m-steps-toggle"
         aria-expanded={open}
-        onClick={() => setOpen((v) => !v)}
+        onClick={(): void => setOpen((value) => !value)}
       >
         <Icon name="chevron-right" className="m-steps-chev" />
         <span>{heading}</span>
         <span className="m-step-meta">{metaParts.join(" ")}</span>
       </button>
-
       {lastSaid && !open && <MobileMarkdown text={lastSaid} />}
-
-      {open && (
-        <div className="m-steps-list">
-          {nestedEntries.map((entry, idx) => {
-            if ("rows" in entry) return null;
-            if (entry.type === "block") {
-              return <StepBlockRow key={entry.key} block={entry} repo={p.repo} />;
-            }
-            if (entry.type === "reads") {
-              return entry.blocks.map((block) => (
-                <StepBlockRow key={block.key} block={block} repo={p.repo} />
-              ));
-            }
-            if (entry.type === "trace" && entry.kind === "text") {
-              return (
-                <div key={entry.id ?? `rt-${idx}`} className="m-step-item">
-                  <MobileMarkdown text={entry.text} />
-                </div>
-              );
-            }
-            if (entry.type === "trace" && entry.kind === "result") {
-              const resInfo = resultInput(entry);
-              const meta = [
-                resInfo.cost_usd != null ? money(resInfo.cost_usd, 3) : "",
-                resInfo.duration_ms != null ? fmtDur(resInfo.duration_ms) : "",
-              ]
-                .filter(Boolean)
-                .join(", ");
-              return (
-                <div
-                  key={entry.id ?? `rr-${idx}`}
-                  className={resInfo.is_error ? "m-turn-end err" : "m-turn-end"}
-                >
-                  {resInfo.is_error ? entry.text || "Turn failed" : meta || entry.text}
-                </div>
-              );
-            }
-            return null;
-          })}
-        </div>
-      )}
+      {open && <NestedRunEntries entries={nestedEntries} repo={props.repo} />}
     </div>
   );
 }
 
-function SlipReceipt(p: { readonly slip: SlipMsg }) {
+function SlipReceipt(props: { readonly slip: SlipMessage }): ReactNode {
   const [open, setOpen] = useState(false);
   return (
     <div className="m-receipt">
@@ -457,55 +535,55 @@ function SlipReceipt(p: { readonly slip: SlipMsg }) {
         type="button"
         className="m-steps-toggle"
         aria-expanded={open}
-        onClick={() => setOpen((v) => !v)}
+        onClick={(): void => setOpen((value) => !value)}
       >
         <Icon name="file-pen" />
-        <span>{slipBrief(p.slip)}</span>
+        <span>{slipBrief(props.slip)}</span>
         <Icon name="chevron-right" className="m-steps-chev" />
       </button>
-      {open && <pre className="m-receipt-pre">{p.slip.text}</pre>}
+      {open && <pre className="m-receipt-pre">{props.slip.text}</pre>}
     </div>
   );
 }
 
-function FeatureWayBar(p: { readonly feature: FeatureSummary }) {
-  const { at, works } = stageOf(p.feature);
-  if (at === null) return null;
+function FeatureWayBar(props: { readonly feature: FeatureSummary }): ReactNode {
+  const stage = stageOf(props.feature);
+  if (stage.step === null) return null;
 
   return (
     <ol className="m-way" aria-label="Feature stages">
-      {WAY.map((step, i) => (
-        <li
-          key={step}
-          className={i < at ? "past" : i > at ? "" : works ? "works" : "waits"}
-          aria-current={i === at ? "step" : undefined}
-        >
-          {step}
-        </li>
-      ))}
+      {WAY.map((step, i): ReactNode => {
+        const status = stepState(i, stage);
+        const className = status === "ahead" ? "" : status;
+        return (
+          <li key={step} className={className} aria-current={i === stage.step ? "step" : undefined}>
+            {step}
+          </li>
+        );
+      })}
     </ol>
   );
 }
 
-function DiffModalSheet(p: {
+function DiffModalSheet(props: {
   readonly change: NonNullable<SessionState["change"]>;
-  readonly loadDiff: (file: string) => Promise<Called<ChangeDiffBody>>;
+  readonly loadDiff: (file: string) => Promise<CallResult<ChangeDiffBody>>;
   readonly hasWaitingChangeSlip: boolean;
   readonly onOpenSlip: () => void;
   readonly onClose: () => void;
-}) {
+}): ReactNode {
   const titleId = useId();
-  const { onClose } = p;
+  const { onClose } = props;
 
   useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.preventDefault();
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.key === "Escape") {
+        event.preventDefault();
         onClose();
       }
     };
     window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
+    return (): void => window.removeEventListener("keydown", onKeyDown);
   }, [onClose]);
 
   return (
@@ -520,44 +598,45 @@ function DiffModalSheet(p: {
 
       <div className="m-sheet">
         <div className="m-sheet-head">
-          <h2 id={titleId}>Changed files ({p.change.files.length})</h2>
+          <h2 id={titleId}>Changed files ({props.change.files.length})</h2>
           <button type="button" className="btn-icon" aria-label="Close" onClick={onClose}>
             <Icon name="x" />
           </button>
         </div>
 
         <div className="m-sheet-body">
-          {p.change.checks.length > 0 && (
+          {props.change.checks.length > 0 && (
             <div className="slip-checks">
-              {p.change.checks.map((c) => (
-                <span key={c.name} className={c.ok === false ? "m-banner err" : "m-banner ok"}>
-                  <Icon
-                    name={c.ok === true ? "circle-check" : c.ok === false ? "circle-x" : "circle"}
-                  />
-                  <span>{checkText(c)}</span>
-                </span>
-              ))}
+              {props.change.checks.map(
+                (check): ReactNode => (
+                  <span
+                    key={check.name}
+                    className={check.ok === false ? "m-banner err" : "m-banner ok"}
+                  >
+                    <Icon name={checkIconName(check.ok)} />
+                    <span>{checkText(check)}</span>
+                  </span>
+                ),
+              )}
             </div>
           )}
-
-          {p.change.held.length > 0 && (
+          {props.change.held.length > 0 && (
             <div className="m-banner warn">
               <Icon name="hand" />
-              <span>{p.change.held.join("; ")}</span>
+              <span>{props.change.held.join("; ")}</span>
             </div>
           )}
-
-          <VerticalDiff files={p.change.files} loadDiff={p.loadDiff} />
+          <VerticalDiff files={props.change.files} loadDiff={props.loadDiff} />
         </div>
 
-        {p.hasWaitingChangeSlip && (
+        {props.hasWaitingChangeSlip && (
           <div className="m-sheet-foot">
             <button
               type="button"
               className="btn-accent grow"
-              onClick={() => {
+              onClick={(): void => {
                 onClose();
-                p.onOpenSlip();
+                props.onOpenSlip();
               }}
             >
               Review and approve
@@ -569,14 +648,13 @@ function DiffModalSheet(p: {
   );
 }
 
-function slipDockSubtitle(slip: SlipMsg, extraCount: number): string {
+function slipDockSubtitle(slip: SlipMessage, extraCount: number): string {
   const extra = extraCount > 0 ? ` (+${extraCount} more)` : "";
   if (slip.kind === "change") {
     const data = changeOf(slip);
     if (!data) return `Tap to inspect and approve${extra}`;
-    const failed = data.checks.some((c) => c.ok === false);
-    const base = count(data.files.length, "file");
-    return `${base}${failed ? ", checks failed" : ""}${extra}`;
+    const failed = data.checks.some((check) => check.ok === false);
+    return `${count(data.files.length, "file")}${failed ? ", checks failed" : ""}${extra}`;
   }
   if (slip.kind === "tool") {
     const tool = toolOf(slip);
@@ -586,140 +664,646 @@ function slipDockSubtitle(slip: SlipMsg, extraCount: number): string {
   return `${slipBrief(slip)}${extra}`;
 }
 
-/**
- * Screen 4: Live chat transcript, feature stage bar, subagent controls, feature recovery strip,
- * pinned yellow slip dock, diff viewer sheet, and thumb-anchored steering composer.
- */
-export default function ChatView(p: ChatViewProps) {
-  const { machine, session, state, chatId, onBack } = p;
+function chatSubtitleOf(
+  feature: FeatureSummary | null,
+  copyBranch: string | undefined,
+  source: string,
+): string {
+  if (feature) return feature.branch ? `Whole team, ${feature.branch}` : "Whole team";
+  if (copyBranch) return `One agent, ${copyBranch}`;
+  return ["One agent", source && `from ${source}`].filter(Boolean).join(", ");
+}
 
-  const logRef = useRef<HTMLDivElement>(null);
-  const stickRef = useRef(true);
-  const lastScrollTopRef = useRef(0);
-  const restoreCounterRef = useRef(0);
-  const mountedRef = useRef(true);
+function recoveryMessageOf(feature: FeatureSummary | null): string {
+  if (!feature) return "";
+  if (feature.state === "halted") return feature.stopReason || "This feature stopped on an error.";
+  if (feature.state === "ship_failed") {
+    return feature.stopReason || "Could not open or update the pull request.";
+  }
+  return [
+    feature.mergeRequest?.checks === "failed" && "Pull request checks failed",
+    feature.mergeRequest?.conflict && "Pull request has merge conflicts",
+  ]
+    .filter(Boolean)
+    .join(" and ");
+}
 
-  const [openSlipKey, setOpenSlipKey] = useState<string | null>(null);
-  const [diffOpen, setDiffOpen] = useState(false);
-  const [confirmCancelKey, setConfirmCancelKey] = useState<string | null>(null);
-  const [actingFeature, setActingFeature] = useState<FeatureAction | null>(null);
-  const [stoppingAgentKey, setStoppingAgentKey] = useState<string | null>(null);
-  const [actionError, setActionError] = useState<string | null>(null);
-  const [restored, setRestored] = useState<RestoredDraft | null>(null);
-  const [waitingSteers, setWaitingSteers] = useState<ReadonlySet<string>>(() => new Set());
-  const [nowMs, setNowMs] = useState(() => Date.now());
+function RunningAgentsStrip(props: {
+  readonly agents: readonly JobRow[];
+  readonly stoppingAgentKey: string | null;
+  readonly onStopAgent: (key: string, channel: string, id: string) => Promise<void>;
+}): ReactNode {
+  if (props.agents.length === 0) return null;
+  return (
+    <section className="m-agents-strip" aria-label="Running agents">
+      {props.agents.map(
+        (agent): ReactNode => (
+          <div key={agent.key} className="m-agent-chip">
+            <Face name={agent.name} size={26} state="run" />
+            <div className="m-agent-chip-text">
+              <strong>{roleName(agent.name)}</strong>
+              {agent.tool?.name && <span>{agent.tool.name}</span>}
+            </div>
+            {agent.act && (
+              <button
+                type="button"
+                className="btn-danger m-agent-stop"
+                aria-label={`Stop ${roleName(agent.name)}`}
+                disabled={props.stoppingAgentKey === agent.key}
+                onClick={(): void => {
+                  if (agent.act) void props.onStopAgent(agent.key, agent.act.channel, agent.act.id);
+                }}
+              >
+                <Icon name="square" />
+              </button>
+            )}
+          </div>
+        ),
+      )}
+    </section>
+  );
+}
 
-  useEffect(() => {
-    mountedRef.current = true;
-    return () => {
-      mountedRef.current = false;
-    };
-  }, []);
+function FeatureRecoveryBar(props: {
+  readonly feature: FeatureSummary;
+  readonly needsRetry: boolean;
+  readonly needsFix: boolean;
+  readonly confirmCancel: boolean;
+  readonly actingFeature: FeatureAction | null;
+  readonly onAction: (fid: string, action: FeatureAction) => Promise<void>;
+  readonly onToggleConfirmCancel: (confirm: boolean) => void;
+}): ReactNode {
+  const { feature, needsRetry, needsFix, confirmCancel, actingFeature } = props;
+  return (
+    <section className="m-recovery" aria-label="Feature recovery">
+      <p>{recoveryMessageOf(feature)}</p>
 
-  const chat = useMemo(() => state.chats.find((c) => c.id === chatId), [state.chats, chatId]);
+      {needsRetry && !confirmCancel && (
+        <>
+          <button
+            type="button"
+            className="btn-accent"
+            disabled={actingFeature !== null}
+            onClick={(): void => void props.onAction(feature.id, "retry")}
+          >
+            <Icon name="rotate-ccw" />
+            {actingFeature === "retry" ? "Retrying…" : "Retry"}
+          </button>
+          <button
+            type="button"
+            className="btn-danger"
+            disabled={actingFeature !== null}
+            onClick={(): void => props.onToggleConfirmCancel(true)}
+          >
+            <Icon name="x" />
+            Cancel
+          </button>
+        </>
+      )}
+
+      {needsRetry && confirmCancel && (
+        <>
+          <button
+            type="button"
+            disabled={actingFeature !== null}
+            onClick={(): void => props.onToggleConfirmCancel(false)}
+          >
+            Keep
+          </button>
+          <button
+            type="button"
+            className="btn-danger"
+            disabled={actingFeature !== null}
+            onClick={(): void => void props.onAction(feature.id, "cancel")}
+          >
+            {actingFeature === "cancel" ? "Cancelling…" : "Confirm cancel"}
+          </button>
+        </>
+      )}
+
+      {needsFix && (
+        <button
+          type="button"
+          className="btn-accent"
+          disabled={actingFeature !== null}
+          onClick={(): void => void props.onAction(feature.id, "fix")}
+        >
+          <Icon name="wrench" />
+          {actingFeature === "fix" ? "Fixing…" : "Fix"}
+        </button>
+      )}
+
+      {feature.mergeRequest && /^https?:\/\//i.test(feature.mergeRequest.url) && (
+        <a className="m-head-chip" href={feature.mergeRequest.url} target="_blank" rel="noreferrer">
+          <Icon name="git-branch" />
+          <span>{feature.mergeRequest.ref}</span>
+        </a>
+      )}
+    </section>
+  );
+}
+
+function subagentSubtitleOf(row: ReturnType<typeof subagentRow>, repo: string): string {
+  if (row.tool) {
+    return `${row.tool.name}${row.tool.target ? `: ${relPath(row.tool.target, repo)}` : ""}`;
+  }
+  return row.description || oneLine(row.text, 100).line;
+}
+
+function SubagentTaskRow(props: {
+  readonly block: ToolBlock;
+  readonly steps: readonly TraceMessage[];
+  readonly repo: string;
+  readonly chatId: string;
+  readonly nowMs: number;
+  readonly live: boolean;
+  readonly stoppingAgentKey: string | null;
+  readonly onStopAgent: (key: string, channel: string, id: string) => Promise<void>;
+}): ReactNode {
+  const { block, repo } = props;
+  const row = subagentRow(block, props.steps, props.nowMs, props.live);
+  const taskId = resultFacts(block.task).taskId;
+  const meta = [
+    count(row.tools, "tool"),
+    row.durationMs !== undefined ? formatDuration(row.durationMs) : "",
+    row.state !== "running" ? row.state : "",
+  ]
+    .filter(Boolean)
+    .join(", ");
+  const sub = subagentSubtitleOf(row, repo);
+
+  return (
+    <div className="m-task-card-row">
+      <Face name={row.name} size={32} state={row.state === "running" ? "run" : "off"} />
+      <div className="m-task-card-body">
+        <div className="m-task-card-head">
+          <span>{roleName(row.name)}</span>
+          <span className="m-step-meta">{meta}</span>
+        </div>
+        {sub && <span className="m-task-card-sub">{sub}</span>}
+      </div>
+      {row.state === "running" && taskId && (
+        <button
+          type="button"
+          className="btn-danger m-agent-stop"
+          aria-label={`Stop ${roleName(row.name)}`}
+          disabled={props.stoppingAgentKey === block.call}
+          onClick={(): void => void props.onStopAgent(block.call, props.chatId, taskId)}
+        >
+          <Icon name="square" />
+        </button>
+      )}
+    </div>
+  );
+}
+
+function SubagentTaskCard(props: {
+  readonly blocks: readonly ToolBlock[];
+  readonly steps: TranscriptView["steps"];
+  readonly repo: string;
+  readonly chatId: string;
+  readonly nowMs: number;
+  readonly live: boolean;
+  readonly stoppingAgentKey: string | null;
+  readonly onStopAgent: (key: string, channel: string, id: string) => Promise<void>;
+}): ReactNode {
+  return (
+    <div className="m-task-card">
+      {props.blocks.map(
+        (block): ReactNode => (
+          <SubagentTaskRow
+            key={block.key}
+            block={block}
+            steps={props.steps.get(block.call) ?? []}
+            repo={props.repo}
+            chatId={props.chatId}
+            nowMs={props.nowMs}
+            live={props.live}
+            stoppingAgentKey={props.stoppingAgentKey}
+            onStopAgent={props.onStopAgent}
+          />
+        ),
+      )}
+    </div>
+  );
+}
+
+function SpeakerHeader(props: { readonly role: string; readonly at?: number }): ReactNode {
+  return (
+    <div className="m-agent-head">
+      <Face name={props.role} size={32} />
+      <b>{roleName(props.role)}</b>
+      {props.at !== undefined && <time>{formatClock(props.at)}</time>}
+    </div>
+  );
+}
+
+function entrySpeakerOf(
+  entry: Entry | FoldedCalls,
+): { readonly role: string; readonly at?: number } | null {
+  if ("rows" in entry) return { role: entry.role, at: entry.rows[0]?.at };
+  if (entry.type === "steps") return { role: entry.role, at: entry.startedAt };
+  if (entry.type === "tasks") {
+    return { role: entry.blocks[0].row.role, at: entry.blocks[0].startedAt };
+  }
+  if (entry.type === "block") return { role: entry.row.role, at: entry.startedAt };
+  if (
+    entry.type === "trace" &&
+    (entry.kind === "text" || (entry.kind === "delta" && !entry.tool))
+  ) {
+    return { role: entry.role, at: entry.at };
+  }
+  return null;
+}
+
+function resetsSpeaker(entry: Entry | FoldedCalls): boolean {
+  if ("rows" in entry) return false;
+  return (
+    entry.type === "ask" ||
+    entry.type === "human" ||
+    entry.type === "fork" ||
+    entry.type === "notify"
+  );
+}
+
+function TranscriptHumanOrSystem(props: {
+  readonly entry: Extract<Entry, { type: "ask" | "human" | "fork" | "notify" }>;
+  readonly state: SessionState;
+  readonly activeSlipIds: ReadonlySet<string>;
+  readonly activeWaitingSteers: ReadonlySet<string>;
+}): ReactNode {
+  const { entry } = props;
+  if (entry.type === "ask") {
+    return props.activeSlipIds.has(slipId(entry)) ? null : <SlipReceipt slip={entry} />;
+  }
+  if (entry.type === "human") {
+    const note = entry.told ? steerNote(entry, props.state.marks, props.activeWaitingSteers) : null;
+    const pics = entry.images ? count(entry.images, "image") : "";
+    const meta = [pics, note].filter(Boolean).join(", ");
+    return (
+      <div className="m-human">
+        <div className="m-human-bubble">{entry.text || "(images)"}</div>
+        {meta && <span className="m-human-meta">{meta}</span>}
+      </div>
+    );
+  }
+  if (entry.type === "fork") {
+    return (
+      <div className="m-sys">
+        <Icon name="git-branch" />
+        <span>{entry.title}</span>
+      </div>
+    );
+  }
+  const bad = FAILURE_NOTE.test(entry.text) || entry.watchdog === "blocker";
+  return (
+    <div className={bad ? "m-sys err" : "m-sys"}>
+      <Icon name={bad ? "triangle-alert" : "circle-dot"} />
+      <span>{entry.text}</span>
+    </div>
+  );
+}
+
+function TranscriptEntryBody(props: {
+  readonly entry: Entry | FoldedCalls;
+  readonly view: TranscriptView;
+  readonly state: SessionState;
+  readonly chatId: string;
+  readonly live: boolean;
+  readonly nowMs: number;
+  readonly activeSlipIds: ReadonlySet<string>;
+  readonly activeWaitingSteers: ReadonlySet<string>;
+  readonly stoppingAgentKey: string | null;
+  readonly onStopAgent: (key: string, channel: string, id: string) => Promise<void>;
+}): ReactNode {
+  const { entry } = props;
+  if ("rows" in entry) {
+    return <FeatureRunCard run={entry} repo={props.state.repo} gateTexts={props.view.gateTexts} />;
+  }
+  if (entry.type === "steps") return <CollapsibleSteps steps={entry} repo={props.state.repo} />;
+  if (entry.type === "tasks") {
+    return (
+      <SubagentTaskCard
+        blocks={entry.blocks}
+        steps={props.view.steps}
+        repo={props.state.repo}
+        chatId={props.chatId}
+        nowMs={props.nowMs}
+        live={props.live}
+        stoppingAgentKey={props.stoppingAgentKey}
+        onStopAgent={props.onStopAgent}
+      />
+    );
+  }
+  if (entry.type === "block") return <StepBlockRow block={entry} repo={props.state.repo} />;
+  if (entry.type === "trace") return <TranscriptTraceBody trace={entry} />;
+  if (
+    entry.type === "ask" ||
+    entry.type === "human" ||
+    entry.type === "fork" ||
+    entry.type === "notify"
+  ) {
+    return (
+      <TranscriptHumanOrSystem
+        entry={entry}
+        state={props.state}
+        activeSlipIds={props.activeSlipIds}
+        activeWaitingSteers={props.activeWaitingSteers}
+      />
+    );
+  }
+  return null;
+}
+
+function TranscriptTraceBody(props: { readonly trace: TraceMessage }): ReactNode {
+  const { trace } = props;
+  if (trace.kind === "text" || (trace.kind === "delta" && !trace.tool)) {
+    return <MobileMarkdown text={trace.text} streaming={trace.kind === "delta"} />;
+  }
+  return trace.kind === "result" ? <TurnEndLine trace={trace} /> : null;
+}
+
+function transcriptEntryKey(entry: Entry | FoldedCalls, seq: number): string {
+  if ("key" in entry && entry.type !== "ask" && entry.type !== "decision") return entry.key;
+  if ("id" in entry && entry.id !== undefined) return `id-${entry.id}`;
+  return `line-${seq}`;
+}
+
+function TranscriptStream(props: {
+  readonly lines: readonly (Entry | FoldedCalls)[];
+  readonly view: TranscriptView;
+  readonly state: SessionState;
+  readonly chatId: string;
+  readonly live: boolean;
+  readonly nowMs: number;
+  readonly activeSlipIds: ReadonlySet<string>;
+  readonly activeWaitingSteers: ReadonlySet<string>;
+  readonly stoppingAgentKey: string | null;
+  readonly onStopAgent: (key: string, channel: string, id: string) => Promise<void>;
+}): ReactNode {
+  let speaker = "";
+  let lineSeq = 0;
+
+  const rendered = props.lines.map((entry): ReactNode => {
+    const seq = ++lineSeq;
+    const headInfo = entrySpeakerOf(entry);
+    let showHead = false;
+    if (headInfo && speaker !== headInfo.role) {
+      speaker = headInfo.role;
+      showHead = true;
+    } else if (resetsSpeaker(entry)) {
+      speaker = "";
+    }
+    return (
+      <Fragment key={transcriptEntryKey(entry, seq)}>
+        {showHead && headInfo && <SpeakerHeader role={headInfo.role} at={headInfo.at} />}
+        <TranscriptEntryBody
+          entry={entry}
+          view={props.view}
+          state={props.state}
+          chatId={props.chatId}
+          live={props.live}
+          nowMs={props.nowMs}
+          activeSlipIds={props.activeSlipIds}
+          activeWaitingSteers={props.activeWaitingSteers}
+          stoppingAgentKey={props.stoppingAgentKey}
+          onStopAgent={props.onStopAgent}
+        />
+      </Fragment>
+    );
+  });
+
+  return (
+    <>
+      {rendered}
+      {props.live && speaker && (
+        <p className="m-typing" role="status">
+          <i className="m-run-dot" aria-hidden />
+          <span>{roleName(speaker)} is working…</span>
+        </p>
+      )}
+    </>
+  );
+}
+
+function ChatHeader(props: {
+  readonly title: string;
+  readonly subtitle: string;
+  readonly machineName: string;
+  readonly reconnecting: boolean;
+  readonly changeFileCount: number;
+  readonly turnRuns: boolean;
+  readonly onBack: () => void;
+  readonly onReconnect: () => void;
+  readonly onOpenDiff: () => void;
+  readonly onStop: () => Promise<void>;
+}): ReactNode {
+  return (
+    <header className="m-head with-back">
+      <button type="button" className="btn-icon" aria-label="Back to tasks" onClick={props.onBack}>
+        <Icon name="chevron-left" />
+      </button>
+      <div className="m-head-title">
+        <h1>{props.title}</h1>
+        <span className="m-head-sub">{props.subtitle}</span>
+      </div>
+      <div className="m-head-acts">
+        {props.reconnecting && (
+          <button
+            type="button"
+            className="m-conn-pill"
+            aria-label={`Reconnecting to ${props.machineName}. Tap to retry now.`}
+            onClick={props.onReconnect}
+          >
+            <Icon name="loader-circle" className="icon-spin" />
+            <span>Reconnecting</span>
+          </button>
+        )}
+        {props.changeFileCount > 0 && (
+          <button
+            type="button"
+            className="m-head-chip"
+            aria-label={`View diff (${props.changeFileCount} files)`}
+            onClick={props.onOpenDiff}
+          >
+            <Icon name="file-pen" />
+            <span>Diff</span>
+          </button>
+        )}
+        {props.turnRuns && (
+          <button
+            type="button"
+            className="m-head-chip btn-danger"
+            aria-label="Stop running turn"
+            onClick={(): void => void props.onStop()}
+          >
+            <Icon name="square" />
+            <span>Stop</span>
+          </button>
+        )}
+      </div>
+    </header>
+  );
+}
+
+function useChatTranscriptData(
+  state: SessionState,
+  chatId: string,
+): {
+  readonly feature: FeatureSummary | null;
+  readonly title: string;
+  readonly subtitle: string;
+  readonly turnRuns: boolean;
+  readonly view: TranscriptView;
+  readonly live: boolean;
+  readonly lines: readonly (Entry | FoldedCalls)[];
+  readonly runningAgents: readonly JobRow[];
+  readonly chatSlips: readonly SlipMessage[];
+  readonly activeSlipIds: ReadonlySet<string>;
+} {
+  const chat = useMemo(() => state.chats.find((item) => item.id === chatId), [state.chats, chatId]);
   const feature = useMemo(
-    () => state.features.findLast((f) => f.chat === chatId) ?? null,
+    () => state.features.findLast((item) => item.chat === chatId) ?? null,
     [state.features, chatId],
   );
   const turnRuns = state.running.has(chatId);
 
-  const view = useMemo(
-    () => chatView(state.log, state.features, chatId),
-    [state.log, state.features, chatId],
-  );
-  const live = turnRuns && turnRunning(view.items);
+  const view = useMemo((): TranscriptView => {
+    const owned = new Set(ownedFeatures(state.features, chatId));
+    const shown = state.log.filter((line) => line.channel === chatId);
+    const featureLines = state.log.filter((line) => owned.has(line.channel));
+    return readTranscriptView({ shown, featureLines, features: state.features });
+  }, [state.log, state.features, chatId]);
 
-  const transcriptEntries = useMemo(
-    () => toEntries(view.items, live, { tasks: view.tasks, results: view.results }),
+  const live = turnRuns && turnRunning(view.items);
+  const lines = useMemo(
+    () => foldSteps(entriesOf(view.items, live, { tasks: view.tasks, results: view.results })),
     [view.items, live, view.tasks, view.results],
   );
-  const lines = useMemo(() => folded(transcriptEntries), [transcriptEntries]);
 
-  const rows = useMemo(
-    () =>
-      jobRows({
-        view: {
-          items: view.items,
-          steps: view.steps,
-          tasks: view.tasks,
-          results: view.results,
-          turnResult: view.turnResult,
-        },
-        features: state.features,
-        checks: state.jobs,
-        chat: chatId,
-        turnRuns,
-      }),
-    [
-      view.items,
-      view.steps,
-      view.tasks,
-      view.results,
-      view.turnResult,
-      state.features,
-      state.jobs,
-      chatId,
+  const runningAgents = useMemo((): JobRow[] => {
+    const rows = jobRows({
+      view: {
+        items: view.items,
+        steps: view.steps,
+        tasks: view.tasks,
+        results: view.results,
+        turnResult: view.turnResult,
+      },
+      features: state.features,
+      checks: state.jobs,
+      chat: chatId,
       turnRuns,
-    ],
-  );
-
-  const runningAgents = useMemo(
-    () => agentsOf(rows).filter((r) => r.kind !== "lead" && r.status === "running"),
-    [rows],
-  );
-
-  // Tick elapsed durations only while subagents or the turn are active.
-  useEffect(() => {
-    if (!live && runningAgents.length === 0) return;
-    const id = window.setInterval(() => setNowMs(Date.now()), 1000);
-    return () => window.clearInterval(id);
-  }, [live, runningAgents.length]);
-
-  // Stick to bottom when new lines arrive unless the user scrolled up.
-  const lastItem = view.items.at(-1);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: scroll follows transcript growth and latest line updates
-  useLayoutEffect(() => {
-    if (lastItem && !("rows" in lastItem) && lastItem.type === "human") {
-      stickRef.current = true;
-    }
-    const el = logRef.current;
-    if (el && stickRef.current) {
-      el.scrollTop = el.scrollHeight;
-    }
-  }, [view.items.length, lastItem]);
+    });
+    return agentsOf(rows).filter((row) => row.kind !== "lead" && row.status === "running");
+  }, [view, state.features, state.jobs, chatId, turnRuns]);
 
   const chatSlips = useMemo(
-    () => shownSlips(state.slips, chatId, state.features),
+    (): SlipMessage[] => dockedSlips(state.slips, chatId, state.features),
     [state.slips, chatId, state.features],
   );
-  const activeSlipIds = useMemo(() => new Set(state.slips.map((s) => slipId(s))), [state.slips]);
-  const dockSlip = useMemo(
-    () => frontOf(chatSlips, openSlipKey ?? "", openSlipKey ?? "") ?? null,
-    [chatSlips, openSlipKey],
-  );
-  const openSlip = useMemo(
-    () => (openSlipKey ? (chatSlips.find((s) => slipId(s) === openSlipKey) ?? null) : null),
-    [chatSlips, openSlipKey],
+  const activeSlipIds = useMemo(
+    (): ReadonlySet<string> => new Set(state.slips.map((slip) => slipId(slip))),
+    [state.slips],
   );
 
-  // Clear openSlipKey if the slip was answered remotely.
-  useEffect(() => {
-    if (openSlipKey !== null && openSlip === null) {
-      setOpenSlipKey(null);
-    }
-  }, [openSlipKey, openSlip]);
+  return {
+    feature,
+    title: chatName(chat ?? { id: chatId, title: "New task" }),
+    subtitle: chatSubtitleOf(feature, chat?.copy?.branch, sourceLabel(chat?.source ?? null)),
+    turnRuns,
+    view,
+    live,
+    lines,
+    runningAgents,
+    chatSlips,
+    activeSlipIds,
+  };
+}
 
-  const featureCancelKey = feature ? `${feature.id}:${feature.state}` : "";
-  const confirmCancel = confirmCancelKey !== null && confirmCancelKey === featureCancelKey;
+function useQueueActions(
+  session: ProjectSession,
+  chatId: string,
+  mountedRef: { readonly current: boolean },
+  setActionError: (value: string | null) => void,
+): {
+  readonly handleTakeQueue: (id: string) => Promise<QueuedMessage | null>;
+  readonly handleCancelQueue: (id: string) => Promise<void>;
+  readonly handleResumeQueue: () => Promise<void>;
+} {
+  const handleTakeQueue = useCallback(
+    async (id: string): Promise<QueuedMessage | null> => {
+      setActionError(null);
+      const res = await session.takeQueueItem(chatId, id);
+      if (!res.ok) {
+        if (mountedRef.current) setActionError(res.error);
+        return null;
+      }
+      return res.body.item;
+    },
+    [session, chatId, mountedRef, setActionError],
+  );
 
-  const loadDiff = useCallback((file: string) => session.loadDiff(chatId, file), [session, chatId]);
+  const handleCancelQueue = useCallback(
+    async (id: string): Promise<void> => {
+      setActionError(null);
+      const res = await session.takeQueueItem(chatId, id);
+      if (!res.ok && mountedRef.current) setActionError(res.error);
+    },
+    [session, chatId, mountedRef, setActionError],
+  );
+
+  const handleResumeQueue = useCallback(async (): Promise<void> => {
+    setActionError(null);
+    const res = await session.resumeQueue(chatId);
+    if (!res.ok && mountedRef.current) setActionError(res.error);
+  }, [session, chatId, mountedRef, setActionError]);
+
+  return { handleTakeQueue, handleCancelQueue, handleResumeQueue };
+}
+
+function useChatActions(
+  session: ProjectSession,
+  chatId: string,
+  mountedRef: { readonly current: boolean },
+  stickRef: { current: boolean },
+  setActionError: (value: string | null) => void,
+  setRestored: (value: RestoredDraft | null) => void,
+  setWaitingSteers: (updater: (cur: ReadonlySet<string>) => ReadonlySet<string>) => void,
+  setConfirmCancelKey: (value: string | null) => void,
+): {
+  readonly actingFeature: FeatureAction | null;
+  readonly stoppingAgentKey: string | null;
+  readonly loadDiff: (file: string) => Promise<CallResult<ChangeDiffBody>>;
+  readonly loadShot: (fid: string, name: string, signal?: AbortSignal) => Promise<CallResult<Blob>>;
+  readonly handleSend: (draft: ComposerDraft) => Promise<CallResult<{ ok: true }>>;
+  readonly handleStop: () => Promise<void>;
+  readonly handleStopAgent: (key: string, channel: string, id: string) => Promise<void>;
+  readonly handleTakeQueue: (id: string) => Promise<QueuedMessage | null>;
+  readonly handleCancelQueue: (id: string) => Promise<void>;
+  readonly handleResumeQueue: () => Promise<void>;
+  readonly handleFeatureAction: (fid: string, action: FeatureAction) => Promise<void>;
+  readonly handleAnswerSlip: (
+    slip: SlipMessage,
+  ) => (answer: SlipAnswerInput) => Promise<CallResult<{ note: string }>>;
+} {
+  const restoreCounterRef = useRef(0);
+  const [actingFeature, setActingFeature] = useState<FeatureAction | null>(null);
+  const [stoppingAgentKey, setStoppingAgentKey] = useState<string | null>(null);
+  const queueActions = useQueueActions(session, chatId, mountedRef, setActionError);
+
+  const loadDiff = useCallback(
+    (file: string): Promise<CallResult<ChangeDiffBody>> => session.loadDiff(chatId, file),
+    [session, chatId],
+  );
   const loadShot = useCallback(
-    (fid: string, name: string, signal?: AbortSignal) => session.loadShot(fid, name, signal),
+    (fid: string, name: string, signal?: AbortSignal): Promise<CallResult<Blob>> =>
+      session.loadShot(fid, name, signal),
     [session],
   );
 
   const handleSend = useCallback(
-    async (draft: ComposerDraft) => {
+    async (draft: ComposerDraft): Promise<CallResult<{ ok: true }>> => {
       stickRef.current = true;
       setActionError(null);
       if (draft.kind === "steer" && draft.id) {
@@ -744,10 +1328,10 @@ export default function ChatView(p: ChatViewProps) {
       }
       return res;
     },
-    [session, chatId],
+    [session, chatId, mountedRef, stickRef, setActionError, setWaitingSteers],
   );
 
-  const handleStop = useCallback(async () => {
+  const handleStop = useCallback(async (): Promise<void> => {
     setActionError(null);
     const res = await session.stop(chatId);
     if (!mountedRef.current) return;
@@ -755,529 +1339,131 @@ export default function ChatView(p: ChatViewProps) {
       setActionError(res.error);
       return;
     }
-    const drained = [...res.body.back, ...res.body.follow_ups].map(queuedOf);
+    const drained = [...res.body.back, ...res.body.followUps].map(queuedOf);
     if (drained.length > 0) {
-      const combined = gather(drained);
+      const combined = joinDrafts(drained);
       setRestored({
         n: ++restoreCounterRef.current,
         text: combined.text,
         images: combined.images,
       });
     }
-  }, [session, chatId]);
+  }, [session, chatId, mountedRef, setActionError, setRestored]);
 
-  const handleStopAgent = async (key: string, channel: string, id: string) => {
+  const handleStopAgent = async (key: string, channel: string, id: string): Promise<void> => {
     if (stoppingAgentKey) return;
     setStoppingAgentKey(key);
     setActionError(null);
     try {
       const res = await session.stopAgent(channel, id);
-      if (mountedRef.current && !res.ok) {
-        setActionError(res.error);
-      }
+      if (mountedRef.current && !res.ok) setActionError(res.error);
     } finally {
       if (mountedRef.current) setStoppingAgentKey(null);
     }
   };
 
-  const handleTakeQueue = useCallback(
-    async (id: string) => {
-      setActionError(null);
-      const res = await session.takeQueueItem(chatId, id);
-      if (!res.ok) {
-        if (mountedRef.current) setActionError(res.error);
-        return null;
-      }
-      return res.body.item;
-    },
-    [session, chatId],
-  );
-
-  const handleCancelQueue = useCallback(
-    async (id: string) => {
-      setActionError(null);
-      const res = await session.takeQueueItem(chatId, id);
-      if (!res.ok && mountedRef.current) {
-        setActionError(res.error);
-      }
-    },
-    [session, chatId],
-  );
-
-  const handleResumeQueue = useCallback(async () => {
-    setActionError(null);
-    const res = await session.resumeQueue(chatId);
-    if (!res.ok && mountedRef.current) {
-      setActionError(res.error);
-    }
-  }, [session, chatId]);
-
-  const handleFeatureAction = async (fid: string, action: FeatureAction) => {
+  const handleFeatureAction = async (fid: string, action: FeatureAction): Promise<void> => {
     if (actingFeature) return;
     setActingFeature(action);
     setActionError(null);
     try {
       const res = await session.actFeature(fid, action);
       if (!mountedRef.current) return;
-      if (!res.ok) {
-        setActionError(res.error);
-      } else {
-        setConfirmCancelKey(null);
-      }
+      if (!res.ok) setActionError(res.error);
+      else setConfirmCancelKey(null);
     } finally {
       if (mountedRef.current) setActingFeature(null);
     }
   };
 
   const handleAnswerSlip = useCallback(
-    (slip: SlipMsg) => (answer: SlipAnswerInput) => session.answerSlip(slip, answer),
+    (slip: SlipMessage) =>
+      (answer: SlipAnswerInput): Promise<CallResult<{ note: string }>> =>
+        session.answerSlip(slip, answer),
     [session],
   );
 
-  const title = chatName(chat ?? { id: chatId, title: "New task" });
-  const source = sourceLabel(chat?.source ?? null);
-  const subtitle = feature
-    ? feature.branch
-      ? `Whole team, ${feature.branch}`
-      : "Whole team"
-    : chat?.copy
-      ? `One agent, ${chat.copy.branch}`
-      : ["One agent", source && `from ${source}`].filter(Boolean).join(", ");
-
-  const openChange = state.activeChat === chatId ? state.change : null;
-  const hasChangeFiles = !!openChange && openChange.files.length > 0;
-  const waitingChangeSlip = chatSlips.find((s) => s.kind === "change") ?? null;
-
-  const needsRetry = feature?.state === "halted" || feature?.state === "ship_failed";
-  const needsFix =
-    feature?.state === "waiting_merge" &&
-    (feature.pr?.checks === "failed" || Boolean(feature.pr?.conflict));
-  const showRecovery = feature !== null && (needsRetry || needsFix);
-  const recoveryMessage = !feature
-    ? ""
-    : feature.state === "halted"
-      ? feature.halted || "This feature stopped on an error."
-      : feature.state === "ship_failed"
-        ? feature.halted || "Could not open or update the pull request."
-        : [
-            feature.pr?.checks === "failed" && "Pull request checks failed",
-            feature.pr?.conflict && "Pull request has merge conflicts",
-          ]
-            .filter(Boolean)
-            .join(" and ");
-
-  const openSlipFeature = openSlip
-    ? (state.features.find((f) => f.id === openSlip.channel) ?? feature)
-    : null;
-
-  const activeWaitingSteers = useMemo(() => {
-    if (!turnRuns || waitingSteers.size === 0) return new Set<string>();
-    const out = new Set<string>();
-    for (const id of waitingSteers) {
-      if (!state.marks[id]) out.add(id);
-    }
-    return out;
-  }, [turnRuns, waitingSteers, state.marks]);
-  let speaker = "";
-  const speakerHead = (role: string, at?: number) => {
-    if (speaker === role) return null;
-    speaker = role;
-    return (
-      <div className="m-agent-head">
-        <Face name={role} size={32} />
-        <b>{roleName(role)}</b>
-        {at !== undefined && <time>{formatClock(at)}</time>}
-      </div>
-    );
+  return {
+    actingFeature,
+    stoppingAgentKey,
+    loadDiff,
+    loadShot,
+    handleSend,
+    handleStop,
+    handleStopAgent,
+    ...queueActions,
+    handleFeatureAction,
+    handleAnswerSlip,
   };
+}
 
+function useChatScrollFollow(
+  logRef: { readonly current: HTMLDivElement | null },
+  stickRef: { current: boolean },
+  items: TranscriptView["items"],
+): (event: UIEvent<HTMLElement>) => void {
+  const lastScrollTopRef = useRef(0);
+  const lastItem = items.at(-1);
+  const itemCount = items.length;
+  useLayoutEffect(() => {
+    void itemCount;
+    if (lastItem && !("rows" in lastItem) && lastItem.type === "human") stickRef.current = true;
+    const el = logRef.current;
+    if (el && stickRef.current) el.scrollTop = el.scrollHeight;
+  }, [itemCount, lastItem, logRef, stickRef]);
+
+  return (event: UIEvent<HTMLElement>): void => {
+    const el = event.currentTarget;
+    if (el.scrollHeight - el.scrollTop - el.clientHeight < 80) stickRef.current = true;
+    else if (el.scrollTop < lastScrollTopRef.current) stickRef.current = false;
+    lastScrollTopRef.current = el.scrollTop;
+  };
+}
+
+function ChatOverlays(props: {
+  readonly dockSlip: SlipMessage | null;
+  readonly extraSlipCount: number;
+  readonly openSlip: SlipMessage | null;
+  readonly openSlipFeature: FeatureSummary | null;
+  readonly diffOpen: boolean;
+  readonly openChange: SessionState["change"];
+  readonly waitingChangeSlip: SlipMessage | null;
+  readonly loadDiff: (file: string) => Promise<CallResult<ChangeDiffBody>>;
+  readonly loadShot: (fid: string, name: string, signal?: AbortSignal) => Promise<CallResult<Blob>>;
+  readonly onAnswerSlip: (
+    slip: SlipMessage,
+  ) => (answer: SlipAnswerInput) => Promise<CallResult<{ note: string }>>;
+  readonly onOpenSlipKey: (key: string | null) => void;
+  readonly onCloseDiff: () => void;
+}): ReactNode {
+  const { dockSlip, openSlip, diffOpen, openChange, waitingChangeSlip } = props;
   return (
-    <div className="m-screen">
-      <header className="m-head with-back">
-        <button type="button" className="btn-icon" aria-label="Back to tasks" onClick={onBack}>
-          <Icon name="chevron-left" />
-        </button>
-
-        <div className="m-head-title">
-          <h1>{title}</h1>
-          <span className="m-head-sub">{subtitle}</span>
-        </div>
-
-        <div className="m-head-acts">
-          {state.streamState === "reconnecting" && (
-            <button
-              type="button"
-              className="m-conn-pill"
-              aria-label={`Reconnecting to ${machine.name}. Tap to retry now.`}
-              onClick={() => session.reconnectNow()}
-            >
-              <Icon name="loader-circle" className="icon-spin" />
-              <span>Reconnecting</span>
-            </button>
-          )}
-
-          {hasChangeFiles && (
-            <button
-              type="button"
-              className="m-head-chip"
-              aria-label={`View diff (${openChange.files.length} files)`}
-              onClick={() => setDiffOpen(true)}
-            >
-              <Icon name="file-pen" />
-              <span>Diff</span>
-            </button>
-          )}
-
-          {turnRuns && (
-            <button
-              type="button"
-              className="m-head-chip btn-danger"
-              aria-label="Stop running turn"
-              onClick={() => void handleStop()}
-            >
-              <Icon name="square" />
-              <span>Stop</span>
-            </button>
-          )}
-        </div>
-      </header>
-
-      {feature && <FeatureWayBar feature={feature} />}
-
-      {runningAgents.length > 0 && (
-        <section className="m-agents-strip" aria-label="Running agents">
-          {runningAgents.map((agent) => (
-            <div key={agent.key} className="m-agent-chip">
-              <Face name={agent.name} size={26} state="run" />
-              <div className="m-agent-chip-text">
-                <strong>{roleName(agent.name)}</strong>
-                {agent.tool?.name && <span>{agent.tool.name}</span>}
-              </div>
-              {agent.act && (
-                <button
-                  type="button"
-                  className="btn-danger m-agent-stop"
-                  aria-label={`Stop ${roleName(agent.name)}`}
-                  disabled={stoppingAgentKey === agent.key}
-                  onClick={() => {
-                    if (agent.act) {
-                      void handleStopAgent(agent.key, agent.act.channel, agent.act.id);
-                    }
-                  }}
-                >
-                  <Icon name="square" />
-                </button>
-              )}
-            </div>
-          ))}
-        </section>
-      )}
-
-      <main
-        ref={logRef}
-        className="m-log"
-        onScroll={(e) => {
-          const el = e.currentTarget;
-          if (el.scrollHeight - el.scrollTop - el.clientHeight < 80) {
-            stickRef.current = true;
-          } else if (el.scrollTop < lastScrollTopRef.current) {
-            stickRef.current = false;
-          }
-          lastScrollTopRef.current = el.scrollTop;
-        }}
-      >
-        {state.error && state.streamState !== "reconnecting" && (
-          <div className="m-banner err" role="alert">
-            <Icon name="triangle-alert" />
-            <span>{state.error}</span>
-          </div>
-        )}
-
-        {actionError && (
-          <div className="m-banner err" role="alert">
-            <Icon name="triangle-alert" />
-            <span>{actionError}</span>
-          </div>
-        )}
-
-        {lines.length === 0 && (
-          <p className="m-group-note">
-            {turnRuns ? "Working on your task…" : "Send a message to start."}
-          </p>
-        )}
-
-        {lines.map((entry, idx) => {
-          if ("rows" in entry) {
-            const head = speakerHead(entry.role, entry.rows[0]?.at);
-            return (
-              <Fragment key={entry.key}>
-                {head}
-                <FeatureRunCard run={entry} repo={state.repo} gateTexts={view.gateTexts} />
-              </Fragment>
-            );
-          }
-
-          if (entry.type === "steps") {
-            const head = speakerHead(entry.role, entry.at);
-            return (
-              <Fragment key={entry.key}>
-                {head}
-                <CollapsibleSteps steps={entry} repo={state.repo} />
-              </Fragment>
-            );
-          }
-
-          if (entry.type === "tasks") {
-            const head = speakerHead(entry.blocks[0].row.role, entry.blocks[0].at);
-            return (
-              <Fragment key={entry.key}>
-                {head}
-                <div className="m-task-card">
-                  {entry.blocks.map((block) => {
-                    const row = taskRow(block, view.steps.get(block.call) ?? [], nowMs, live);
-                    const taskId = inp(block.task).task_id;
-                    const faceState = row.state === "running" ? "run" : "off";
-                    const meta = [
-                      count(row.tools, "tool"),
-                      row.ms !== undefined ? fmtDur(row.ms) : "",
-                      row.state !== "running" ? row.state : "",
-                    ]
-                      .filter(Boolean)
-                      .join(", ");
-
-                    return (
-                      <div key={row.key} className="m-task-card-row">
-                        <Face name={row.name} size={32} state={faceState} />
-                        <div className="m-task-card-body">
-                          <div className="m-task-card-head">
-                            <span>{roleName(row.name)}</span>
-                            <span className="m-step-meta">{meta}</span>
-                          </div>
-                          {(row.tool?.name || row.desc || row.text) && (
-                            <span className="m-task-card-sub">
-                              {row.tool
-                                ? `${row.tool.name}${row.tool.target ? `: ${relPath(row.tool.target, state.repo)}` : ""}`
-                                : row.desc || oneLine(row.text, 100).line}
-                            </span>
-                          )}
-                        </div>
-                        {row.state === "running" && taskId && (
-                          <button
-                            type="button"
-                            className="btn-danger m-agent-stop"
-                            aria-label={`Stop ${roleName(row.name)}`}
-                            disabled={stoppingAgentKey === block.call}
-                            onClick={() => void handleStopAgent(block.call, chatId, taskId)}
-                          >
-                            <Icon name="square" />
-                          </button>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
-              </Fragment>
-            );
-          }
-
-          if (entry.type === "block") {
-            const head = speakerHead(entry.row.role, entry.at);
-            return (
-              <Fragment key={entry.key}>
-                {head}
-                <StepBlockRow block={entry} repo={state.repo} />
-              </Fragment>
-            );
-          }
-
-          if (entry.type === "reads" || entry.type === "thought") {
-            return null;
-          }
-
-          if (entry.type === "trace") {
-            const trace: Trace = entry;
-            if (trace.kind === "text" || (trace.kind === "delta" && !trace.tool)) {
-              const head = speakerHead(trace.role, trace.at);
-              return (
-                <Fragment key={trace.id ?? `live-${idx}`}>
-                  {head}
-                  <MobileMarkdown text={trace.text} streaming={trace.kind === "delta"} />
-                </Fragment>
-              );
-            }
-            if (trace.kind === "result") {
-              const info = resultInput(trace);
-              const meta = [
-                info.cost_usd != null ? money(info.cost_usd, 3) : "",
-                info.duration_ms != null ? fmtDur(info.duration_ms) : "",
-              ]
-                .filter(Boolean)
-                .join(", ");
-              return (
-                <div
-                  key={trace.id ?? `res-${idx}`}
-                  className={info.is_error ? "m-turn-end err" : "m-turn-end"}
-                >
-                  {info.is_error ? trace.text || "Turn failed" : meta || trace.text}
-                </div>
-              );
-            }
-            return null;
-          }
-
-          speaker = "";
-
-          if (entry.type === "ask") {
-            if (activeSlipIds.has(slipId(entry))) return null;
-            return <SlipReceipt key={entry.id ?? `ask-${idx}`} slip={entry} />;
-          }
-
-          if (entry.type === "human") {
-            const note = entry.told ? steerNote(entry, state.marks, activeWaitingSteers) : null;
-            const pics = entry.images ? count(entry.images, "image") : "";
-            const meta = [pics, note].filter(Boolean).join(", ");
-            return (
-              <div key={entry.id ?? `h-${idx}`} className="m-human">
-                <div className="m-human-bubble">{entry.text || "(images)"}</div>
-                {meta && <span className="m-human-meta">{meta}</span>}
-              </div>
-            );
-          }
-
-          if (entry.type === "fork") {
-            return (
-              <div key={entry.id ?? `f-${idx}`} className="m-sys">
-                <Icon name="git-branch" />
-                <span>{entry.title}</span>
-              </div>
-            );
-          }
-
-          if (entry.type === "notify") {
-            const bad = FAILURE_NOTE.test(entry.text) || entry.watchdog === "blocker";
-            return (
-              <div key={entry.id ?? `n-${idx}`} className={bad ? "m-sys err" : "m-sys"}>
-                <Icon name={bad ? "triangle-alert" : "circle-dot"} />
-                <span>{entry.text}</span>
-              </div>
-            );
-          }
-
-          return null;
-        })}
-
-        {live && speaker && (
-          <p className="m-typing" role="status">
-            <i className="m-run-dot" aria-hidden />
-            <span>{roleName(speaker)} is working…</span>
-          </p>
-        )}
-      </main>
-
-      {showRecovery && feature && (
-        <section className="m-recovery" aria-label="Feature recovery">
-          <p>{recoveryMessage}</p>
-
-          {needsRetry && !confirmCancel && (
-            <>
-              <button
-                type="button"
-                className="btn-accent"
-                disabled={actingFeature !== null}
-                onClick={() => void handleFeatureAction(feature.id, "retry")}
-              >
-                <Icon name="rotate-ccw" />
-                {actingFeature === "retry" ? "Retrying…" : "Retry"}
-              </button>
-              <button
-                type="button"
-                className="btn-danger"
-                disabled={actingFeature !== null}
-                onClick={() => setConfirmCancelKey(featureCancelKey)}
-              >
-                <Icon name="x" />
-                Cancel
-              </button>
-            </>
-          )}
-
-          {needsRetry && confirmCancel && (
-            <>
-              <button
-                type="button"
-                disabled={actingFeature !== null}
-                onClick={() => setConfirmCancelKey(null)}
-              >
-                Keep
-              </button>
-              <button
-                type="button"
-                className="btn-danger"
-                disabled={actingFeature !== null}
-                onClick={() => void handleFeatureAction(feature.id, "cancel")}
-              >
-                {actingFeature === "cancel" ? "Cancelling…" : "Confirm cancel"}
-              </button>
-            </>
-          )}
-
-          {needsFix && (
-            <button
-              type="button"
-              className="btn-accent"
-              disabled={actingFeature !== null}
-              onClick={() => void handleFeatureAction(feature.id, "fix")}
-            >
-              <Icon name="wrench" />
-              {actingFeature === "fix" ? "Fixing…" : "Fix"}
-            </button>
-          )}
-
-          {feature.pr && /^https?:\/\//i.test(feature.pr.url) && (
-            <a className="m-head-chip" href={feature.pr.url} target="_blank" rel="noreferrer">
-              <Icon name="git-branch" />
-              <span>{feature.pr.ref}</span>
-            </a>
-          )}
-        </section>
-      )}
-
+    <>
       {dockSlip && (
         <div className="m-slip-dock">
           <button
             type="button"
             className="slip-paper urgent-strip"
-            onClick={() => setOpenSlipKey(slipId(dockSlip))}
+            onClick={(): void => props.onOpenSlipKey(slipId(dockSlip))}
           >
             <span className="urgent-copy">
               <strong>{slipTitle(dockSlip)}</strong>
-              <span>{slipDockSubtitle(dockSlip, chatSlips.length - 1)}</span>
+              <span>{slipDockSubtitle(dockSlip, props.extraSlipCount)}</span>
             </span>
             <Icon name="chevron-right" />
           </button>
         </div>
       )}
 
-      <Composer
-        turnRuns={turnRuns}
-        queue={state.queues[chatId] ?? null}
-        restored={restored}
-        onSend={handleSend}
-        onStop={handleStop}
-        onTakeQueue={handleTakeQueue}
-        onCancelQueue={handleCancelQueue}
-        onResumeQueue={handleResumeQueue}
-      />
-
       {diffOpen && openChange && (
         <DiffModalSheet
           change={openChange}
-          loadDiff={loadDiff}
+          loadDiff={props.loadDiff}
           hasWaitingChangeSlip={waitingChangeSlip !== null}
-          onOpenSlip={() => {
-            if (waitingChangeSlip) setOpenSlipKey(slipId(waitingChangeSlip));
+          onOpenSlip={(): void => {
+            if (waitingChangeSlip) props.onOpenSlipKey(slipId(waitingChangeSlip));
           }}
-          onClose={() => setDiffOpen(false)}
+          onClose={props.onCloseDiff}
         />
       )}
 
@@ -1285,13 +1471,254 @@ export default function ChatView(p: ChatViewProps) {
         <SlipSheet
           key={slipId(openSlip)}
           slip={openSlip}
-          feature={openSlipFeature}
-          loadDiff={openSlip.kind === "change" ? loadDiff : undefined}
-          loadShot={openSlip.kind === "gate" ? loadShot : undefined}
-          onAnswer={handleAnswerSlip(openSlip)}
-          onClose={() => setOpenSlipKey(null)}
+          feature={props.openSlipFeature}
+          loadDiff={openSlip.kind === "change" ? props.loadDiff : undefined}
+          loadShot={openSlip.kind === "gate" ? props.loadShot : undefined}
+          onAnswer={props.onAnswerSlip(openSlip)}
+          onClose={(): void => props.onOpenSlipKey(null)}
         />
       )}
+    </>
+  );
+}
+
+function featureRecoveryFlags(feature: FeatureSummary | null): {
+  readonly needsRetry: boolean;
+  readonly needsFix: boolean;
+  readonly cancelKey: string;
+} {
+  if (!feature) return { needsRetry: false, needsFix: false, cancelKey: "" };
+  const needsRetry = feature.state === "halted" || feature.state === "ship_failed";
+  const needsFix =
+    feature.state === "waiting_merge" &&
+    (feature.mergeRequest?.checks === "failed" || Boolean(feature.mergeRequest?.conflict));
+  return { needsRetry, needsFix, cancelKey: `${feature.id}:${feature.state}` };
+}
+
+function useLiveClockMs(active: boolean): number {
+  const [nowMs, setNowMs] = useState((): number => Date.now());
+  useEffect(() => {
+    if (!active) return;
+    const id = window.setInterval((): void => setNowMs(Date.now()), 1000);
+    return (): void => window.clearInterval(id);
+  }, [active]);
+  return nowMs;
+}
+
+function useChatSlipSelection(
+  chatSlips: readonly SlipMessage[],
+  features: readonly FeatureSummary[],
+  fallbackFeature: FeatureSummary | null,
+): {
+  readonly openSlipKey: string | null;
+  readonly setOpenSlipKey: (key: string | null) => void;
+  readonly dockSlip: SlipMessage | null;
+  readonly openSlip: SlipMessage | null;
+  readonly openSlipFeature: FeatureSummary | null;
+  readonly waitingChangeSlip: SlipMessage | null;
+} {
+  const [openSlipKey, setOpenSlipKey] = useState<string | null>(null);
+  const dockSlip = useMemo(
+    (): SlipMessage | null => frontOf(chatSlips, openSlipKey ?? "", openSlipKey ?? "") ?? null,
+    [chatSlips, openSlipKey],
+  );
+  const openSlip = useMemo(
+    (): SlipMessage | null =>
+      openSlipKey ? (chatSlips.find((slip) => slipId(slip) === openSlipKey) ?? null) : null,
+    [chatSlips, openSlipKey],
+  );
+
+  useEffect(() => {
+    if (openSlipKey !== null && openSlip === null) setOpenSlipKey(null);
+  }, [openSlipKey, openSlip]);
+
+  const openSlipFeature = openSlip
+    ? (features.find((item) => item.id === openSlip.channel) ?? fallbackFeature)
+    : null;
+  const waitingChangeSlip = chatSlips.find((slip) => slip.kind === "change") ?? null;
+
+  return {
+    openSlipKey,
+    setOpenSlipKey,
+    dockSlip,
+    openSlip,
+    openSlipFeature,
+    waitingChangeSlip,
+  };
+}
+
+function ChatLogArea(props: {
+  readonly logRef: { readonly current: HTMLDivElement | null };
+  readonly onScroll: (event: UIEvent<HTMLDivElement>) => void;
+  readonly bannerError: string | null;
+  readonly actionError: string | null;
+  readonly data: ReturnType<typeof useChatTranscriptData>;
+  readonly state: SessionState;
+  readonly chatId: string;
+  readonly nowMs: number;
+  readonly activeWaitingSteers: ReadonlySet<string>;
+  readonly stoppingAgentKey: string | null;
+  readonly onStopAgent: (key: string, channel: string, id: string) => Promise<void>;
+}): ReactNode {
+  return (
+    <main ref={props.logRef} className="m-log" onScroll={props.onScroll}>
+      {props.bannerError && (
+        <div className="m-banner err" role="alert">
+          <Icon name="triangle-alert" />
+          <span>{props.bannerError}</span>
+        </div>
+      )}
+      {props.actionError && (
+        <div className="m-banner err" role="alert">
+          <Icon name="triangle-alert" />
+          <span>{props.actionError}</span>
+        </div>
+      )}
+      {props.data.lines.length === 0 && (
+        <p className="m-group-note">
+          {props.data.turnRuns ? "Working on your task…" : "Send a message to start."}
+        </p>
+      )}
+      <TranscriptStream
+        lines={props.data.lines}
+        view={props.data.view}
+        state={props.state}
+        chatId={props.chatId}
+        live={props.data.live}
+        nowMs={props.nowMs}
+        activeSlipIds={props.data.activeSlipIds}
+        activeWaitingSteers={props.activeWaitingSteers}
+        stoppingAgentKey={props.stoppingAgentKey}
+        onStopAgent={props.onStopAgent}
+      />
+    </main>
+  );
+}
+
+function useMountedRef(): { readonly current: boolean } {
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return (): void => {
+      mountedRef.current = false;
+    };
+  }, []);
+  return mountedRef;
+}
+
+export default function ChatView(props: ChatViewProps): ReactNode {
+  const { machine, session, state, chatId, onBack } = props;
+  const logRef = useRef<HTMLDivElement>(null);
+  const stickRef = useRef(true);
+  const mountedRef = useMountedRef();
+
+  const [diffOpen, setDiffOpen] = useState(false);
+  const [confirmCancelKey, setConfirmCancelKey] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [restored, setRestored] = useState<RestoredDraft | null>(null);
+  const [waitingSteers, setWaitingSteers] = useState<ReadonlySet<string>>(
+    (): ReadonlySet<string> => new Set(),
+  );
+
+  const data = useChatTranscriptData(state, chatId);
+  const actions = useChatActions(
+    session,
+    chatId,
+    mountedRef,
+    stickRef,
+    setActionError,
+    setRestored,
+    setWaitingSteers,
+    setConfirmCancelKey,
+  );
+  const handleScroll = useChatScrollFollow(logRef, stickRef, data.view.items);
+  const nowMs = useLiveClockMs(data.live || data.runningAgents.length > 0);
+  const slips = useChatSlipSelection(data.chatSlips, state.features, data.feature);
+
+  const activeWaitingSteers = useMemo((): ReadonlySet<string> => {
+    if (!data.turnRuns || waitingSteers.size === 0) return new Set<string>();
+    return new Set([...waitingSteers].filter((id) => !state.marks[id]));
+  }, [data.turnRuns, waitingSteers, state.marks]);
+
+  const openChange = state.activeChat === chatId ? state.change : null;
+  const recovery = featureRecoveryFlags(data.feature);
+  const bannerError = state.streamState !== "reconnecting" ? state.error : null;
+
+  return (
+    <div className="m-screen">
+      <ChatHeader
+        title={data.title}
+        subtitle={data.subtitle}
+        machineName={machine.name}
+        reconnecting={state.streamState === "reconnecting"}
+        changeFileCount={openChange?.files.length ?? 0}
+        turnRuns={data.turnRuns}
+        onBack={onBack}
+        onReconnect={(): void => session.reconnectNow()}
+        onOpenDiff={(): void => setDiffOpen(true)}
+        onStop={actions.handleStop}
+      />
+
+      {data.feature && <FeatureWayBar feature={data.feature} />}
+      <RunningAgentsStrip
+        agents={data.runningAgents}
+        stoppingAgentKey={actions.stoppingAgentKey}
+        onStopAgent={actions.handleStopAgent}
+      />
+
+      <ChatLogArea
+        logRef={logRef}
+        onScroll={handleScroll}
+        bannerError={bannerError}
+        actionError={actionError}
+        data={data}
+        state={state}
+        chatId={chatId}
+        nowMs={nowMs}
+        activeWaitingSteers={activeWaitingSteers}
+        stoppingAgentKey={actions.stoppingAgentKey}
+        onStopAgent={actions.handleStopAgent}
+      />
+
+      {data.feature && (recovery.needsRetry || recovery.needsFix) && (
+        <FeatureRecoveryBar
+          feature={data.feature}
+          needsRetry={recovery.needsRetry}
+          needsFix={recovery.needsFix}
+          confirmCancel={confirmCancelKey !== null && confirmCancelKey === recovery.cancelKey}
+          actingFeature={actions.actingFeature}
+          onAction={actions.handleFeatureAction}
+          onToggleConfirmCancel={(confirm: boolean): void =>
+            setConfirmCancelKey(confirm ? recovery.cancelKey : null)
+          }
+        />
+      )}
+
+      <ChatOverlays
+        dockSlip={slips.dockSlip}
+        extraSlipCount={data.chatSlips.length - 1}
+        openSlip={slips.openSlip}
+        openSlipFeature={slips.openSlipFeature}
+        diffOpen={diffOpen}
+        openChange={openChange}
+        waitingChangeSlip={slips.waitingChangeSlip}
+        loadDiff={actions.loadDiff}
+        loadShot={actions.loadShot}
+        onAnswerSlip={actions.handleAnswerSlip}
+        onOpenSlipKey={slips.setOpenSlipKey}
+        onCloseDiff={(): void => setDiffOpen(false)}
+      />
+
+      <Composer
+        turnRuns={data.turnRuns}
+        queue={state.queues[chatId] ?? null}
+        restored={restored}
+        onSend={actions.handleSend}
+        onStop={actions.handleStop}
+        onTakeQueue={actions.handleTakeQueue}
+        onCancelQueue={actions.handleCancelQueue}
+        onResumeQueue={actions.handleResumeQueue}
+      />
     </div>
   );
 }

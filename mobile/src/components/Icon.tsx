@@ -1,6 +1,5 @@
-import type { CSSProperties } from "react";
+import type { CSSProperties, ReactNode } from "react";
 
-/** SVG asset from ui/public/assets/icons (Lucide, ISC), painted in currentColor via CSS mask. */
 export type IconName =
   | "arrow-down"
   | "arrow-up"
@@ -63,12 +62,12 @@ export interface IconProps {
   readonly className?: string;
 }
 
-export default function Icon(p: IconProps) {
+export default function Icon(props: IconProps): ReactNode {
   return (
     <i
-      className={p.className ? `icon ${p.className}` : "icon"}
+      className={props.className ? `icon ${props.className}` : "icon"}
       aria-hidden
-      style={{ "--icon": `url(/assets/icons/${p.name}.svg)` } as CSSProperties}
+      style={{ "--icon": `url(/assets/icons/${props.name}.svg)` } as CSSProperties}
     />
   );
 }

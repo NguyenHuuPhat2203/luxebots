@@ -2,8 +2,28 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { gitGuard, type Shell } from "../src/repo/git_guard.ts";
 
-/** Commands the guard refuses: what the old prefix rules caught, and how they were bypassed. */
 const REFUSED: [string, Shell][] = [
+  ['env -S "git push"', "bash"],
+  ["env -S'git push'", "bash"],
+  ["env --split-string='git reset --hard'", "bash"],
+  ["env -i -S 'git push' origin", "bash"],
+  ["git --exec-path=./x ls-remote https://example.com/x.git", "bash"],
+  ["git fetch . +HEAD:refs/heads/main", "bash"],
+  ["git fetch origin main:main", "bash"],
+  ["winpty git push", "bash"],
+  ["flock /tmp/lock git push", "bash"],
+  ["winpty git -C . reset --hard", "bash"],
+  ["git -c gpg.ssh.defaultKeyCommand=/tmp/x log", "bash"],
+  ["git -c gc.recentObjectsHook=/tmp/x log", "bash"],
+  ["git -c http.followRedirects=true fetch", "bash"],
+  ["env git commit -S -m x", "bash"],
+  ["env GIT_X=1 git push origin main -S", "bash"],
+  ["env bash -c 'git push' -S", "bash"],
+  ["env -iS 'git push'", "bash"],
+  ["env -vS 'git push'", "bash"],
+  ["git fetch --refmap=+HEAD:refs/heads/main . HEAD", "bash"],
+  ["echo +HEAD:refs/heads/main | git fetch --stdin .", "bash"],
+  ["winpty git -c core.pager=x log", "bash"],
   ["git push", "bash"],
   ["git push -f origin main", "bash"],
   ["git commit -m x", "bash"],
@@ -129,7 +149,6 @@ const REFUSED: [string, Shell][] = [
   ["git push > /dev/null", "bash"],
   [">out git push", "bash"],
   ["git status; # note\ngit push", "bash"],
-  // PowerShell
   ["git push", "powershell"],
   ["& git push", "powershell"],
   ['& "C:\\Program Files\\Git\\cmd\\git.exe" push', "powershell"],
@@ -155,8 +174,24 @@ const REFUSED: [string, Shell][] = [
   ['"unbalanced git push', "powershell"],
 ];
 
-/** Commands that must pass: reads, text that only mentions git, and programs that are not git. */
 const ALLOWED: [string, Shell][] = [
+  ["apt-get install git -y", "bash"],
+  ["apk add git --no-cache", "bash"],
+  ["winget install git -e", "powershell"],
+  ["brew install git --quiet", "bash"],
+  ["ls git -la", "bash"],
+  ["wc src/git -l", "bash"],
+  ["tree src/git -L 2", "bash"],
+  ["env -u SHELL git status", "bash"],
+  ["env grep -S git", "bash"],
+  ["git --exec-path", "bash"],
+  ["git fetch origin main:refs/remotes/origin/main", "bash"],
+  ["git fetch https://example.com/x.git main", "bash"],
+  ["env -S 'git status'", "bash"],
+  ["winpty git status", "bash"],
+  ["apt install git", "bash"],
+  ["grep git reset.txt", "bash"],
+  ["echo git push", "bash"],
   ["git status", "bash"],
   ["git status --short -b", "bash"],
   ["git diff", "bash"],
@@ -252,7 +287,6 @@ const ALLOWED: [string, Shell][] = [
   ["cmd /c dir", "powershell"],
 ];
 
-/** Edge shapes of the same rule: line endings, spacing, case, a very long text. */
 const EDGE_REFUSED: [string, Shell][] = [
   ["git status\r\ngit push", "bash"],
   ["git  \t push", "bash"],
@@ -299,8 +333,10 @@ test("test_a_refusal_names_the_subcommand_and_a_command_that_cannot_be_read_is_r
   assert.match(gitGuard("echo 'git status", "bash") ?? "", /could not read this command/);
   assert.equal(gitGuard("echo 'hello", "bash"), null);
 
-  // an encoded PowerShell command is decoded before it is judged
-  const encode = (s: string) => Buffer.from(s, "utf16le").toString("base64");
-  assert.ok(gitGuard(`pwsh -EncodedCommand ${encode("git push")}`, "powershell"));
+  const encode = (script: string): string => Buffer.from(script, "utf16le").toString("base64");
+  assert.ok(
+    gitGuard(`pwsh -EncodedCommand ${encode("git push")}`, "powershell"),
+    "an encoded PowerShell command is decoded before it is judged",
+  );
   assert.equal(gitGuard(`pwsh -EncodedCommand ${encode("git status")}`, "powershell"), null);
 });

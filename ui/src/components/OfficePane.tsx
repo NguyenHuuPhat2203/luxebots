@@ -1,24 +1,38 @@
-import { lazy, Suspense } from "react";
-import type { ChatView } from "../useChatView";
-import type { Feed } from "../useFeed";
-import { LeadDag } from "./Dag";
-import TeamStrip from "./TeamStrip";
+import {
+  type ComponentType,
+  lazy,
+  type LazyExoticComponent,
+  type ReactNode,
+  Suspense,
+} from "react";
+import type { ChatPaneView } from "../useChatView.ts";
+import type { Feed } from "../useFeed.ts";
+import { LeadDag } from "./Dag.tsx";
+import TeamStrip from "./TeamStrip.tsx";
 
-const Office = lazy(() => import("../office/Office")); // three.js loads as its own chunk, after the page
+type OfficeInput = Pick<Feed, "subscribe"> & { rateLimit: Feed["rate"] };
 
-/** The Office pane: the 3D office, and over it the team strip, the lead's fan-out of the turn and the quota notice. */
-export default function OfficePane(p: {
+const Office: LazyExoticComponent<ComponentType<OfficeInput>> = lazy(
+  () => import("../office/Office.tsx"),
+);
+
+type OfficePaneProps = {
   feed: Pick<Feed, "subscribe" | "rate">;
-  view: Pick<ChatView, "activity" | "leadBusy" | "turnCalls" | "tasks" | "results" | "turnResult">;
-}) {
-  const { subscribe, rate } = p.feed;
-  const { activity, leadBusy, turnCalls, tasks, results, turnResult } = p.view;
+  view: Pick<
+    ChatPaneView,
+    "activity" | "leadBusy" | "turnCalls" | "tasks" | "results" | "turnResult"
+  >;
+};
+
+export default function OfficePane({ feed, view }: OfficePaneProps): ReactNode {
+  const { subscribe, rate } = feed;
+  const { activity, leadBusy, turnCalls, tasks, results, turnResult } = view;
   return (
     <section className="stage">
       <Suspense fallback={null}>
-        <Office subscribe={subscribe} rate={rate} />
+        <Office subscribe={subscribe} rateLimit={rate} />
       </Suspense>
-      <div className="hud">
+      <div className="office-overlay">
         <TeamStrip activity={activity} leadBusy={leadBusy} />
         {turnCalls.length > 0 && (
           <LeadDag

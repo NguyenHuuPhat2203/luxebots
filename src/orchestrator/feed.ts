@@ -1,70 +1,79 @@
-/** What a feature's events teach the project's memory: its name, plan, approved changes and every human answer at a gate. */
-
 import type { HarnessMemory, Memory } from "../memory/index.ts";
-import { By, type Feature, Gate, title } from "./state.ts";
+import { featureTitle } from "./slips.ts";
+import { type Decision, DecisionSource, type Feature, Gate } from "./state.ts";
+
+export interface FedSoFar {
+  decisionCount: number;
+  isPlanFed?: boolean;
+  isRenamed?: boolean;
+  shouldSettle?: boolean;
+}
+
+function filesOfDecision(feature: Readonly<Feature>, taskId: string | null): string[] {
+  if (taskId === null) return [];
+  const touched = feature.touched.get(taskId) ?? [];
+  if (touched.length > 0) return [...touched];
+  return [...(feature.approvedPlan?.tasks.find((task) => task.id === taskId)?.files ?? [])];
+}
 
 export class MemoryFeed {
   private readonly memory: Pick<Memory, "harness" | "fresh">;
-  private rebuilt = false;
+  private isRebuilt: boolean = false;
 
   constructor(memory: Pick<Memory, "harness" | "fresh">) {
     this.memory = memory;
   }
 
-  /**
-   * Rebuild the memory from the event log, once: when its file is new (the first open of the
-   * graph; a company server never resumes). An older graph is not replayed, so what the human
-   * deleted from it stays deleted; live events feed it as they come.
-   */
   rebuild(features: readonly Readonly<Feature>[]): void {
-    if (this.rebuilt) return; // once: a later call would bring back what the human deleted
-    this.rebuilt = true;
+    if (this.isRebuilt) return;
+    this.isRebuilt = true;
     if (!this.memory.fresh) return;
-    for (const f of features) this.feed(f, { before: 0, settle: false });
+    for (const feature of features) {
+      this.feed(feature, { decisionCount: 0, isRenamed: true, shouldSettle: false });
+    }
   }
 
-  /**
-   * What the feature's new events teach the memory: its name and request, the plan's tasks and
-   * files (once it has one, approved by a human or not asked), the changes approved, every
-   * human answer at a gate (`decided` keeps the rejections and the answers given with a
-   * reason). `before`: how many decisions were already fed. `planned`: the plan was already
-   * recorded. `settle` is off when rebuilding from the log: those gates were answered long
-   * ago, and the facts written since belong to the gates still to come.
-   */
-  feed(
-    f: Readonly<Feature>,
-    {
-      before,
-      planned = false,
-      settle = true,
-    }: { before: number; planned?: boolean; settle?: boolean },
+  feed(feature: Readonly<Feature>, fed: FedSoFar): void {
+    const { decisionCount, isPlanFed = false, isRenamed = false, shouldSettle = true } = fed;
+    const harness: HarnessMemory = this.memory.harness;
+    const newPlan = isPlanFed ? null : feature.approvedPlan;
+    if (!isRenamed && newPlan === null && feature.decisions.length === decisionCount) return;
+    harness.recordFeature(feature.id, featureTitle(feature), feature.request);
+    if (newPlan !== null) {
+      harness.recordPlan(
+        feature.id,
+        newPlan.tasks.map((task) => ({
+          id: task.id,
+          role: String(task.role),
+          files: task.files,
+        })),
+      );
+    }
+    for (const [offset, decision] of feature.decisions.slice(decisionCount).entries()) {
+      this.feedDecision(feature, decisionCount + offset, decision, shouldSettle);
+    }
+  }
+
+  private feedDecision(
+    feature: Readonly<Feature>,
+    index: number,
+    decision: Decision,
+    shouldSettle: boolean,
   ): void {
-    const h: HarnessMemory = this.memory.harness;
-    h.feature(f.id, title(f), f.request);
-    if (f.planned && !planned) {
-      h.planned(
-        f.id,
-        f.planned.tasks.map((t) => [t.id, String(t.role), t.files]),
-      );
+    const harness: HarnessMemory = this.memory.harness;
+    const { gate, taskId, approved, passedBy: answeredBy, reason } = decision;
+    const files = filesOfDecision(feature, taskId);
+    harness.recordDecision(
+      feature.id,
+      index,
+      { gate, task: taskId, approved, decidedBy: answeredBy, reason },
+      files,
+    );
+    if (shouldSettle) {
+      harness.settle(feature.id, taskId, { approved, human: answeredBy === DecisionSource.HUMAN });
     }
-    for (let n = before; n < f.decisions.length; n++) {
-      const d = f.decisions[n];
-      const task: string | null = d.task_id;
-      let files = task ? [...(f.touched.get(task) ?? [])] : [];
-      if (task && files.length === 0 && f.planned) {
-        files = [...(f.planned.tasks.find((t) => t.id === task)?.files ?? [])];
-      }
-      h.decided(
-        f.id,
-        n,
-        { gate: d.gate, task, approved: d.approved, by: d.by, reason: d.reason },
-        files,
-      );
-      if (settle) h.settle(f.id, task, { approved: d.approved, human: d.by === By.HUMAN });
-      if (d.approved && d.gate === Gate.CHANGE && task) {
-        const shipped = (f.changes.get(task) ?? f.shipped.get(task))?.files;
-        h.changed(f.id, task, shipped && shipped.length > 0 ? shipped : files);
-      }
-    }
+    if (!approved || gate !== Gate.CHANGE || !taskId) return;
+    const shipped = (feature.changes.get(taskId) ?? feature.shipped.get(taskId))?.files;
+    harness.recordChangedFiles(feature.id, taskId, shipped && shipped.length > 0 ? shipped : files);
   }
 }

@@ -1,47 +1,39 @@
-import { fmtDur } from "../blocks.ts";
-import { money } from "../fmt.ts";
-import { toolInfo } from "../tools.ts";
-import { slipId } from "../slips.ts";
+import type { ChannelMessage } from "../../../src/core/wire.ts";
+import { formatDuration } from "../blocks.ts";
 import { agentName, resultInput, subagentState } from "../feed.ts";
-import type { ChannelMsg } from "../../../src/core/wire.ts";
-import type { Trace } from "../types.ts";
+import { money } from "../format.ts";
+import { slipId } from "../slips.ts";
+import { toolInfo } from "../tool_table.ts";
+import type { TraceMessage } from "../types.ts";
 
 export type Icon = "wait" | "error" | "think" | "done";
-/** Line under the name tag. `since` (ms epoch): ticking `· 12s`; `fade`: shown briefly, then gone. */
-export type Label = { text: string; since?: number; fade?: boolean };
 
-/** What a figure should do next. Durations/paths are the stage's business. */
+export type Label = {
+  readonly text: string;
+  readonly startedAt?: number;
+  readonly isFading?: boolean;
+};
+
 export type Action =
   | { kind: "enter" }
   | { kind: "leave" }
-  | { kind: "fetch" } // walk to the shelf, bring a book back, read it
+  | { kind: "fetch" }
   | { kind: "read" }
   | { kind: "write" }
   | { kind: "type" }
-  | { kind: "gate" } // carry a paper to the meeting table and wait for the human
+  | { kind: "gate" }
   | { kind: "release"; approved: boolean }
   | { kind: "say"; text: string }
-  | { kind: "idle"; on: boolean } // stand up beside the desk / sit back down
-  | { kind: "status"; icon: Icon | null } // the one marker above the head (on change only)
-  | { kind: "label"; label: Label | null }; // the line under the name tag (on change only)
+  | { kind: "idle"; isStanding: boolean }
+  | { kind: "status"; icon: Icon | null }
+  | { kind: "label"; label: Label | null };
 
-export type Cue = { fig: string; role: string; sub: boolean; action: Action };
+export type Cue = { figureId: string; role: string; isSubagent: boolean; action: Action };
 
-/** A role with no trace for this long (nothing in flight, no gate) stands up. */
-const IDLE_MS = 20_000;
-/** A path becomes its basename; anything else its first line, trimmed. */
-const short = (s: string) => {
-  s = s.trim().split("\n")[0];
-  if (/^[^\s]*[\\/][^\s]*$/.test(s))
-    s =
-      s
-        .replace(/[\\/]+$/, "")
-        .split(/[\\/]/)
-        .pop() || s;
-  return s.length > 24 ? `${s.slice(0, 23)}…` : s;
-};
+const IDLE_AFTER_MS = 20_000;
+const MAX_TARGET_LENGTH = 24;
+const SUBAGENT_PREFIX = "sub:";
 
-/** Which role a gate's slip walks to (`GATES` of src/orchestrator/state.ts are its keys; a test compares them). */
 export const GATE_ROLE: Record<string, string> = {
   spec: "business-analyst",
   plan: "tech-lead",
@@ -49,301 +41,392 @@ export const GATE_ROLE: Record<string, string> = {
   bugs: "quality-assurance",
   done: "devops-engineer",
 };
-/** A slip waiting for the human: its channel, its `slipId` (a gate's tasks and a chat's changes are told apart by key) and the desk it sits at. */
-type Open = { fid: string; slip: string; role: string };
-/** What the director knows about one figure (role, or `sub:<call>`). */
-type Fig = {
-  role: string;
-  sub: boolean;
-  inflight: Map<string, { tool: string; text: string; at: number; fid: string }>; // tool_use without its tool_result yet
-  thinking: boolean; // deltas stream
-  chat: string; // channel of its last trace: whose turn its "thinking" belongs to, where a subagent runs
-  err: "tool" | "turn" | null; // "tool": until the next tool_use/diff; "turn": until the next trace
-  done: boolean; // last turn ended fine
-  summary: string | null; // `$0.04 · 31s` after a turn
-  progress: string | null; // subagent: last `task` text
-  last: number; // time of the last trace; 0 = none yet
-  idle: boolean;
-  icon: Icon | null; // what was last emitted
-  labelKey: string; // likewise
+const UNKNOWN_GATE_ROLE = "business-analyst";
+const CHAT_SLIP_ROLE = "software-engineer";
+
+type AskMessage = Extract<ChannelMessage, { type: "ask" }>;
+
+type OpenSlip = { readonly channel: string; readonly slip: string; readonly role: string };
+
+type ToolCall = {
+  readonly tool: string;
+  readonly text: string;
+  readonly startedAt: number;
+  readonly channel: string;
 };
 
-/** Incremental state the director keeps between batches. Time only enters as the `now` argument. */
+type FigureState = {
+  readonly role: string;
+  readonly isSubagent: boolean;
+  readonly openToolCalls: Map<string, ToolCall>;
+  isThinking: boolean;
+  channel: string;
+  errorScope: "until-next-tool" | "until-next-trace" | null;
+  hasFinished: boolean;
+  summary: string | null;
+  progress: string | null;
+  lastTraceAtMs: number;
+  isIdle: boolean;
+  emittedIcon: Icon | null;
+  emittedLabel: Label | null;
+};
+
+type Step = {
+  readonly message: TraceMessage;
+  readonly figureId: string;
+  readonly figure: FigureState;
+  readonly cues: Cue[];
+  readonly now: number;
+};
+
+function shortTarget(text: string): string {
+  let line = text.trim().split("\n")[0];
+  const isPath = /^[^\s]*[\\/][^\s]*$/.test(line);
+  if (isPath)
+    line =
+      line
+        .replace(/[\\/]+$/, "")
+        .split(/[\\/]/)
+        .pop() || line;
+  return line.length > MAX_TARGET_LENGTH ? `${line.slice(0, MAX_TARGET_LENGTH - 1)}…` : line;
+}
+
+function isSameLabel(first: Label | null, second: Label | null): boolean {
+  if (!first || !second) return first === second;
+  return (
+    first.text === second.text &&
+    first.startedAt === second.startedAt &&
+    first.isFading === second.isFading
+  );
+}
+
+function labelOf(figure: FigureState): Label | null {
+  if (figure.isSubagent) return figure.progress ? { text: figure.progress } : null;
+  let latest: ToolCall | undefined;
+  for (const call of figure.openToolCalls.values()) latest = call;
+  if (latest) return { text: `${latest.tool} ${latest.text}`.trim(), startedAt: latest.startedAt };
+  return figure.summary ? { text: figure.summary, isFading: true } : null;
+}
+
+function cue(cues: Cue[], figureId: string, figure: FigureState, action: Action): void {
+  cues.push({ figureId, role: figure.role, isSubagent: figure.isSubagent, action });
+}
+
+function closeEditedCall(figure: FigureState, call: string | null | undefined): void {
+  if (call && figure.openToolCalls.delete(call)) return;
+  const open = [...figure.openToolCalls];
+  const edit = open.findLast(([, started]) => toolInfo(started.tool)?.edit) ?? open.at(-1);
+  if (edit) figure.openToolCalls.delete(edit[0]);
+}
+
 export class Director {
-  private calls = new Map<string, string>(); // Agent call id → subagent role
-  private owners = new Map<string, string>(); // Agent call id → figure that called it
-  private open: Open[] = []; // slips waiting for the human, oldest first
-  private figs = new Map<string, Fig>();
+  private readonly subagentRoles = new Map<string, string>();
+  private readonly subagentCallers = new Map<string, string>();
+  private readonly openSlips: OpenSlip[] = [];
+  private readonly figures = new Map<string, FigureState>();
 
-  /** Turn a batch of new messages into cues, in order. Pure apart from this object's memory. */
-  direct(batch: ChannelMsg[], now = Date.now()): Cue[] {
-    const out: Cue[] = [];
-    for (const m of batch) {
-      if (m.type === "trace") this.trace(m, out, now);
-      else if (m.type === "ask") {
-        // a gate goes to its gate's desk; a change or a tool call is the chat's developer's
-        const role =
-          m.kind === "gate" ? (GATE_ROLE[m.gate] ?? "business-analyst") : "software-engineer";
-        const slip = slipId(m);
-        // one slip, one paper: the same slip put up again (a change, after a turn) is the one already open
-        if (this.open.some((g) => g.slip === slip)) continue;
-        // one figure holds one paper: a second slip for the same role waits behind it
-        if (!this.open.some((g) => g.role === role))
-          out.push({ fig: role, role, sub: false, action: { kind: "gate" } });
-        this.open.push({ fid: m.channel, slip, role });
-        this.settle(role, now, out);
-      } else if (m.type === "decision") {
-        const g = this.open.find((o) => o.slip === slipId(m));
-        if (g) this.close(g, m.approved, out, now);
-      } else if (m.type === "state") {
-        if (m.state === "halted" || m.state === "declined") this.closeAll(m.channel, out, now); // nobody can decide its gates now
-      } else if (m.type === "reset") this.closeAll(m.channel, out, now);
-      else if (m.type === "turn" && !m.running) this.endTurn(m.channel, out);
+  direct(batch: ChannelMessage[], now: number = Date.now()): Cue[] {
+    const cues: Cue[] = [];
+    for (const message of batch) this.apply(message, cues, now);
+    return cues;
+  }
+
+  tick(now: number = Date.now()): Cue[] {
+    const cues: Cue[] = [];
+    for (const [figureId, figure] of this.figures) {
+      if (!this.hasGoneQuiet(figure, now)) continue;
+      figure.isIdle = true;
+      figure.isThinking = false;
+      cue(cues, figureId, figure, { kind: "idle", isStanding: true });
+      this.sync(figureId, figure, cues);
     }
-    return out;
+    return cues;
   }
 
-  /** Time-driven cues: roles that went quiet stand up. Call about once a second. */
-  tick(now = Date.now()): Cue[] {
-    const out: Cue[] = [];
-    for (const [id, f] of this.figs) {
-      if (
-        f.sub ||
-        f.idle ||
-        !f.last ||
-        now - f.last < IDLE_MS ||
-        f.inflight.size ||
-        this.open.some((o) => o.role === f.role)
-      )
-        continue;
-      f.idle = true;
-      f.thinking = false; // no delta for that long: stalled, not thinking
-      out.push({ fig: id, role: f.role, sub: false, action: { kind: "idle", on: true } });
-      this.sync(id, f, out);
+  seat(roles: string[], now: number = Date.now()): void {
+    for (const role of roles)
+      this.figureState(role, { role, isSubagent: false }).lastTraceAtMs ||= now;
+  }
+
+  private hasGoneQuiet(figure: FigureState, now: number): boolean {
+    if (figure.isSubagent || figure.isIdle || !figure.lastTraceAtMs) return false;
+    if (now - figure.lastTraceAtMs < IDLE_AFTER_MS || figure.openToolCalls.size) return false;
+    return !this.isWaiting(figure.role);
+  }
+
+  private isWaiting(role: string): boolean {
+    return this.openSlips.some((open) => open.role === role);
+  }
+
+  private apply(message: ChannelMessage, cues: Cue[], now: number): void {
+    switch (message.type) {
+      case "trace":
+        this.trace(message, cues, now);
+        break;
+      case "ask":
+        this.openSlip(message, cues, now);
+        break;
+      case "decision": {
+        const open = this.openSlips.find((candidate) => candidate.slip === slipId(message));
+        if (open) this.close(open, { approved: message.approved, cues, now });
+        break;
+      }
+      case "state":
+        if (message.state === "halted" || message.state === "declined")
+          this.closeAll(message.channel, cues, now);
+        break;
+      case "reset":
+        this.closeAll(message.channel, cues, now);
+        break;
+      case "turn":
+        if (!message.running) this.endTurn(message.channel, cues);
+        break;
     }
-    return out;
   }
 
-  /** Desk roles count as quiet from `now` until they act, so standing always means idle:
-   *  a role that never worked since the page opened stands up like one that went quiet. */
-  seat(roles: string[], now = Date.now()) {
-    for (const r of roles) this.fig(r, r, false).last ||= now;
+  private openSlip(message: AskMessage, cues: Cue[], now: number): void {
+    const role =
+      message.kind === "gate" ? (GATE_ROLE[message.gate] ?? UNKNOWN_GATE_ROLE) : CHAT_SLIP_ROLE;
+    const slip = slipId(message);
+    if (this.openSlips.some((open) => open.slip === slip)) return;
+    if (!this.isWaiting(role))
+      cues.push({ figureId: role, role, isSubagent: false, action: { kind: "gate" } });
+    this.openSlips.push({ channel: message.channel, slip, role });
+    this.settle(role, now, cues);
   }
 
-  /** Gate decided: its figure walks back to the desk unless another gate still waits on it. */
-  private close(g: Open, approved: boolean, out: Cue[], now: number) {
-    this.open.splice(this.open.indexOf(g), 1);
-    if (!this.open.some((o) => o.role === g.role))
-      out.push({ fig: g.role, role: g.role, sub: false, action: { kind: "release", approved } });
-    this.settle(g.role, now, out);
+  private close(
+    open: OpenSlip,
+    { approved, cues, now }: { approved: boolean; cues: Cue[]; now: number },
+  ): void {
+    this.openSlips.splice(this.openSlips.indexOf(open), 1);
+    const { role } = open;
+    if (!this.isWaiting(role))
+      cues.push({
+        figureId: role,
+        role,
+        isSubagent: false,
+        action: { kind: "release", approved },
+      });
+    this.settle(role, now, cues);
   }
 
-  private closeAll(fid: string, out: Cue[], now: number) {
-    for (const g of this.open.filter((o) => o.fid === fid)) this.close(g, false, out, now);
+  private closeAll(channel: string, cues: Cue[], now: number): void {
+    for (const open of this.openSlips.filter((candidate) => candidate.channel === channel))
+      this.close(open, { approved: false, cues, now });
   }
 
-  /** A chat's turn ended (done, stopped or failed). An aborted turn sends no `tool_result`, so what it left open on a
-   *  figure ends here, as a `result` would end it; the subagents of that chat walk out. */
-  private endTurn(chat: string, out: Cue[]) {
-    for (const [id, f] of [...this.figs]) {
-      if (f.sub) {
-        if (f.chat === chat) this.leave(id.slice(4), false, out);
+  private endTurn(channel: string, cues: Cue[]): void {
+    for (const [figureId, figure] of [...this.figures]) {
+      if (figure.isSubagent) {
+        if (figure.channel === channel)
+          this.leave(figureId.slice(SUBAGENT_PREFIX.length), { hasFailed: false, cues });
         continue;
       }
-      for (const [call, c] of f.inflight) if (c.fid === chat) f.inflight.delete(call);
-      if (f.chat === chat) f.thinking = false;
-      this.sync(id, f, out);
+      for (const [call, started] of figure.openToolCalls)
+        if (started.channel === channel) figure.openToolCalls.delete(call);
+      if (figure.channel === channel) figure.isThinking = false;
+      this.sync(figureId, figure, cues);
     }
   }
 
-  /** A gate opened or closed on a role: restart its quiet timer and refresh its marker. */
-  private settle(role: string, now: number, out: Cue[]) {
-    const f = this.fig(role, role, false);
-    f.last = now;
-    f.idle = false; // the gate cue itself walks the figure; no separate sit-down
-    this.sync(role, f, out);
+  private settle(role: string, now: number, cues: Cue[]): void {
+    const figure = this.figureState(role, { role, isSubagent: false });
+    figure.lastTraceAtMs = now;
+    figure.isIdle = false;
+    this.sync(role, figure, cues);
   }
 
-  private fig(id: string, role: string, sub: boolean): Fig {
-    let f = this.figs.get(id);
-    if (!f) {
-      f = {
+  private figureState(
+    figureId: string,
+    { role, isSubagent }: { role: string; isSubagent: boolean },
+  ): FigureState {
+    let figure = this.figures.get(figureId);
+    if (!figure) {
+      figure = {
         role,
-        sub,
-        inflight: new Map(),
-        thinking: false,
-        chat: "",
-        err: null,
-        done: false,
+        isSubagent,
+        openToolCalls: new Map(),
+        isThinking: false,
+        channel: "",
+        errorScope: null,
+        hasFinished: false,
         summary: null,
         progress: null,
-        last: 0,
-        idle: false,
-        icon: null,
-        labelKey: "null",
+        lastTraceAtMs: 0,
+        isIdle: false,
+        emittedIcon: null,
+        emittedLabel: null,
       };
-      this.figs.set(id, f);
+      this.figures.set(figureId, figure);
     }
-    return f;
+    return figure;
   }
 
-  /** Emit the marker and the label if they changed. Priority: waiting > error > thinking > done. */
-  private sync(id: string, f: Fig, out: Cue[]) {
-    const icon: Icon | null =
-      !f.sub && this.open.some((o) => o.role === f.role)
-        ? "wait"
-        : f.err
-          ? "error"
-          : f.thinking && !f.inflight.size
-            ? "think"
-            : f.done
-              ? "done"
-              : null;
-    if (icon !== f.icon) {
-      f.icon = icon;
-      out.push({ fig: id, role: f.role, sub: f.sub, action: { kind: "status", icon } });
+  private iconOf(figure: FigureState): Icon | null {
+    if (!figure.isSubagent && this.isWaiting(figure.role)) return "wait";
+    if (figure.errorScope) return "error";
+    if (figure.isThinking && !figure.openToolCalls.size) return "think";
+    return figure.hasFinished ? "done" : null;
+  }
+
+  private sync(figureId: string, figure: FigureState, cues: Cue[]): void {
+    const icon = this.iconOf(figure);
+    if (icon !== figure.emittedIcon) {
+      figure.emittedIcon = icon;
+      cue(cues, figureId, figure, { kind: "status", icon });
     }
-    let label: Label | null = null;
-    const c = f.sub ? undefined : [...f.inflight.values()].at(-1);
-    if (f.sub) label = f.progress ? { text: f.progress } : null;
-    else if (c) label = { text: `${c.tool} ${c.text}`.trim(), since: c.at };
-    else if (f.summary) label = { text: f.summary, fade: true };
-    const key = JSON.stringify(label);
-    if (key !== f.labelKey) {
-      f.labelKey = key;
-      out.push({ fig: id, role: f.role, sub: f.sub, action: { kind: "label", label } });
+    const label = labelOf(figure);
+    if (!isSameLabel(label, figure.emittedLabel)) {
+      figure.emittedLabel = label;
+      cue(cues, figureId, figure, { kind: "label", label });
     }
   }
 
-  /** The subagent run ends: it walks out (showing an error mark first if it failed). */
-  private leave(call: string, failed: boolean, out: Cue[]) {
-    const id = `sub:${call}`,
-      // biome-ignore lint/style/noNonNullAssertion: a subagent ends after its Agent call, which recorded its name
-      role = this.calls.get(call)!;
-    const f = this.fig(id, role, true);
-    if (failed) {
-      const ownerId = this.owners.get(call) ?? "";
-      const owner = this.figs.get(ownerId);
-      if (owner) {
-        owner.err = "tool";
-        this.sync(ownerId, owner, out);
-      }
-      f.err = "tool";
+  private leave(call: string, { hasFailed, cues }: { hasFailed: boolean; cues: Cue[] }): void {
+    const figureId = `${SUBAGENT_PREFIX}${call}`;
+    const role = this.subagentRoles.get(call);
+    if (role === undefined) return;
+    const figure = this.figureState(figureId, { role, isSubagent: true });
+    if (hasFailed) {
+      this.markCaller(call, cues);
+      figure.errorScope = "until-next-tool";
     }
-    this.sync(id, f, out);
-    out.push({ fig: id, role, sub: true, action: { kind: "leave" } });
-    this.figs.delete(id);
+    this.sync(figureId, figure, cues);
+    cue(cues, figureId, figure, { kind: "leave" });
+    this.figures.delete(figureId);
   }
 
-  private trace(m: Trace, out: Cue[], now: number) {
-    if (m.kind === "rate_limit") return;
-    if (m.kind === "task") {
-      if (!m.call || !this.calls.has(m.call)) return;
-      const state = subagentState(m);
-      if (state !== "running") this.leave(m.call, state !== "done", out);
-      else if (m.text) {
-        // biome-ignore lint/style/noNonNullAssertion: a task line follows its Agent call, which recorded the name
-        const f = this.fig(`sub:${m.call}`, this.calls.get(m.call)!, true);
-        f.chat = m.channel;
-        f.progress = m.text;
-        out.push({
-          fig: `sub:${m.call}`,
-          role: f.role,
-          sub: true,
-          action: { kind: "say", text: m.text },
-        });
-        this.sync(`sub:${m.call}`, f, out);
-      }
+  private markCaller(call: string, cues: Cue[]): void {
+    const callerId = this.subagentCallers.get(call) ?? "";
+    const caller = this.figures.get(callerId);
+    if (!caller) return;
+    caller.errorScope = "until-next-tool";
+    this.sync(callerId, caller, cues);
+  }
+
+  private task(message: TraceMessage, cues: Cue[]): void {
+    const { call, text } = message;
+    if (!call) return;
+    const role = this.subagentRoles.get(call);
+    if (role === undefined) return;
+    const state = subagentState(message);
+    if (state !== "running") {
+      this.leave(call, { hasFailed: state !== "done", cues });
       return;
     }
-    const subRole = m.parent ? this.calls.get(m.parent) : undefined;
-    const fig = m.parent ? `sub:${m.parent}` : m.role;
-    const role = subRole ?? m.role;
-    const sub = !!m.parent;
-    if (m.parent && !subRole) return; // step of an unknown subagent
-    if (m.kind === "result" && sub) return;
-    const cue = (action: Action) => out.push({ fig, role, sub, action });
+    if (!text) return;
+    const figureId = `${SUBAGENT_PREFIX}${call}`;
+    const figure = this.figureState(figureId, { role, isSubagent: true });
+    figure.channel = message.channel;
+    figure.progress = text;
+    cue(cues, figureId, figure, { kind: "say", text });
+    this.sync(figureId, figure, cues);
+  }
 
-    // a trace is activity: sit back down, drop what the last turn left on the figure
-    const f = this.fig(fig, role, sub);
-    f.chat = m.channel;
-    f.last = now;
-    if (f.idle) {
-      f.idle = false;
-      cue({ kind: "idle", on: false });
+  private trace(message: TraceMessage, cues: Cue[], now: number): void {
+    if (message.kind === "rate_limit") return;
+    if (message.kind === "task") {
+      this.task(message, cues);
+      return;
     }
-    if (m.kind !== "result") {
-      f.done = false;
-      f.summary = null;
-      if (f.err === "turn") f.err = null;
-    }
+    const { parent } = message;
+    const subagentRole = parent ? this.subagentRoles.get(parent) : undefined;
+    if (parent && !subagentRole) return;
+    const isSubagent = !!parent;
+    if (message.kind === "result" && isSubagent) return;
+    const figureId = parent ? `${SUBAGENT_PREFIX}${parent}` : message.role;
+    const role = subagentRole ?? message.role;
+    const figure = this.figureState(figureId, { role, isSubagent });
+    const step: Step = { message, figureId, figure, cues, now };
+    this.wake(step);
+    this.act(step);
+    this.sync(figureId, figure, cues);
+  }
 
-    switch (m.kind) {
+  private wake({ message, figureId, figure, cues, now }: Step): void {
+    figure.channel = message.channel;
+    figure.lastTraceAtMs = now;
+    if (figure.isIdle) {
+      figure.isIdle = false;
+      cue(cues, figureId, figure, { kind: "idle", isStanding: false });
+    }
+    if (message.kind === "result") return;
+    figure.hasFinished = false;
+    figure.summary = null;
+    if (figure.errorScope === "until-next-trace") figure.errorScope = null;
+  }
+
+  private act(step: Step): void {
+    const { message, figureId, figure, cues } = step;
+    switch (message.kind) {
       case "delta":
-        f.thinking = f.inflight.size === 0; // a running tool means the model is not the one working
+        figure.isThinking = figure.openToolCalls.size === 0;
         break;
       case "text":
-        if (m.input?.thinking) break; // the model's kept thinking is not for the figure to say
-        f.thinking = false;
-        cue({ kind: "say", text: m.text });
+        if (message.input?.thinking) break;
+        figure.isThinking = false;
+        cue(cues, figureId, figure, { kind: "say", text: message.text });
         break;
-      case "tool_use": {
-        const tool = m.tool ?? "";
-        f.thinking = false;
-        f.err = null;
-        f.inflight.set(m.call ?? `#${f.inflight.size}`, {
-          tool,
-          text: short(m.text),
-          at: now,
-          fid: m.channel,
-        });
-        if (tool === "Agent" && m.call) {
-          const name = agentName(m);
-          this.calls.set(m.call, name);
-          this.owners.set(m.call, fig);
-          cue({ kind: "type" });
-          out.push({ fig: `sub:${m.call}`, role: name, sub: true, action: { kind: "enter" } });
-        } else if (toolInfo(tool)?.fetch) cue({ kind: "fetch" });
-        else if (toolInfo(tool)?.edit) cue({ kind: "write" });
-        else cue({ kind: "type" });
+      case "tool_use":
+        this.startTool(step);
         break;
-      }
-      case "diff": {
-        // the server sends a diff instead of the tool_result of an edit
-        if (m.call && f.inflight.has(m.call)) f.inflight.delete(m.call);
-        else {
-          const edit =
-            [...f.inflight].findLast(([, c]) => toolInfo(c.tool)?.edit) ?? [...f.inflight].at(-1);
-          if (edit) f.inflight.delete(edit[0]);
-        }
-        f.thinking = false;
-        f.err = null;
-        cue({ kind: "write" });
+      case "diff":
+        closeEditedCall(figure, message.call);
+        figure.isThinking = false;
+        figure.errorScope = null;
+        cue(cues, figureId, figure, { kind: "write" });
         break;
-      }
-      case "tool_result": {
-        const res = resultInput(m);
-        if (m.call) f.inflight.delete(m.call);
-        if (res.is_error) f.err = "tool";
-        if (
-          !m.parent &&
-          m.call &&
-          this.calls.has(m.call) &&
-          subagentState(undefined, m) !== "running"
-        )
-          this.leave(m.call, false, out);
+      case "tool_result":
+        this.endTool(step);
         break;
-      }
-      case "result": {
-        const res = resultInput(m);
-        f.inflight.clear();
-        f.thinking = false;
-        if (res.is_error) f.err = "turn";
-        else f.done = true;
-        f.summary = `${money(res.cost_usd ?? 0, 2)} · ${fmtDur(res.duration_ms ?? 0)}`;
+      case "result":
+        this.endRun(figure, message);
         break;
-      }
     }
-    this.sync(fig, f, out);
+  }
+
+  private startTool({ message, figureId, figure, cues, now }: Step): void {
+    const tool = message.tool ?? "";
+    figure.isThinking = false;
+    figure.errorScope = null;
+    figure.openToolCalls.set(message.call ?? `#${figure.openToolCalls.size}`, {
+      tool,
+      text: shortTarget(message.text),
+      startedAt: now,
+      channel: message.channel,
+    });
+    if (tool === "Agent" && message.call) {
+      const name = agentName(message);
+      this.subagentRoles.set(message.call, name);
+      this.subagentCallers.set(message.call, figureId);
+      cue(cues, figureId, figure, { kind: "type" });
+      cues.push({
+        figureId: `${SUBAGENT_PREFIX}${message.call}`,
+        role: name,
+        isSubagent: true,
+        action: { kind: "enter" },
+      });
+    } else if (toolInfo(tool)?.fetch) cue(cues, figureId, figure, { kind: "fetch" });
+    else if (toolInfo(tool)?.edit) cue(cues, figureId, figure, { kind: "write" });
+    else cue(cues, figureId, figure, { kind: "type" });
+  }
+
+  private endTool({ message, figure, cues }: Step): void {
+    const { call, parent } = message;
+    if (call) figure.openToolCalls.delete(call);
+    if (resultInput(message).isError) figure.errorScope = "until-next-tool";
+    if (parent || !call || !this.subagentRoles.has(call)) return;
+    if (subagentState(undefined, message) !== "running")
+      this.leave(call, { hasFailed: false, cues });
+  }
+
+  private endRun(figure: FigureState, message: TraceMessage): void {
+    const result = resultInput(message);
+    figure.openToolCalls.clear();
+    figure.isThinking = false;
+    if (result.isError) figure.errorScope = "until-next-trace";
+    else figure.hasFinished = true;
+    figure.summary = `${money(result.costUsd ?? 0, 2)} · ${formatDuration(result.durationMs ?? 0)}`;
   }
 }

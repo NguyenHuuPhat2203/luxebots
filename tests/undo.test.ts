@@ -7,46 +7,57 @@ import { InMemorySessionStore } from "../src/brains/sessions.ts";
 import {
   type BrainRequest,
   type BrainResult,
-  newBrainResult,
+  type FeatureSpec,
   newTraceEvent,
-  Role,
-  type Trace,
+  type TraceListener,
 } from "../src/core/domain.ts";
 import { signals } from "../src/core/flow.ts";
+import { Orchestrator } from "../src/orchestrator/orchestrator.ts";
 import { FakeHumans } from "../src/orchestrator/ports.ts";
-import { Orchestrator } from "../src/orchestrator/service.ts";
 import { EventKind, Gate, newEvent } from "../src/orchestrator/state.ts";
 import { EventStore } from "../src/orchestrator/store.ts";
-import { Undo } from "../src/repo/undo.ts";
-import { ValueError } from "../src/std/compat.ts";
-import { lobbyDeps, tmpDir } from "./support/helpers.ts";
-import { freshHome } from "./support/lobby_kit.ts";
+import { TaskUndo } from "../src/repo/undo.ts";
+import type { FileDiff } from "../src/std/difflib.ts";
+import { InvalidValueError } from "../src/std/errors.ts";
+import { freshHome, lobbyDependencies, temporaryFolder } from "./support/helpers.ts";
+import { result, SPEC } from "./support/scripts.ts";
 
-const write = (p: string, text: string) => writeFileSync(p, text, "utf-8");
-const read = (p: string) => readFileSync(p, "utf-8");
+const write = (file: string, text: string): void => writeFileSync(file, text, "utf-8");
+const read = (file: string): string => readFileSync(file, "utf-8");
 
-const SPEC = {
-  title: "Export",
-  user_stories: ["s"],
-  acceptance_criteria: [{ text: "ac1", verify: "read" }],
-  questions: [],
-};
+const EXPORT_SPEC: FeatureSpec = { ...SPEC, title: "Export" };
 const TASK = {
   id: "api",
   role: "software-engineer",
   instruction: "api",
-  depends_on: [],
+  dependsOn: [],
   files: ["api.py"],
 };
 const CHANGE = { status: "changed", summary: "done" };
 
-const result = (session_id: string, structured: unknown): BrainResult =>
-  newBrainResult({ session_id, text: "", structured });
+test("test_a_long_table_written_again_is_compared_without_matching_every_line", () => {
+  const dir = temporaryFolder();
+  const row = (i: number): string => `${i % 365},shop${i % 7},${(i * 37) % 1000}`;
+  const rows = Array.from({ length: 60_000 }, (_, i) => row(i));
+  const undo = new TaskUndo(path.join(dir, "undo"), dir);
+  write(path.join(dir, "sales.csv"), rows.join("\n"));
+  undo.keepContent("sales.csv");
+  write(path.join(dir, "sales.csv"), rows.map((r, i) => (i % 3 === 1 ? `${r}0` : r)).join("\n"));
+  const startedAt = performance.now();
+  const [change] = undo.diffs();
+  assert.ok(performance.now() - startedAt < 10_000, "minutes, line by line");
+  assert.deepEqual(
+    [change.removed.length, change.added.length],
+    [59_998, 59_998],
+    "all but the first and the last",
+  );
+  assert.deepEqual(undo.patch("sales.csv")?.lines.slice(2, 5), [
+    "@@ -1,60000 +1,60000 @@",
+    ` ${row(0)}`,
+    `-${row(1)}`,
+  ]);
+});
 
-/**
- * A coder writes its files the way Claude Code's file tools do: the PreToolUse hook
- * (`before_write`) first, then the write, seen as a tool call.
- */
 class Writing extends FakeBrain {
   private readonly repo: string;
   private readonly writes: Record<string, string>[];
@@ -57,12 +68,12 @@ class Writing extends FakeBrain {
     this.writes = writes;
   }
 
-  override async run(request: BrainRequest, trace?: Trace): Promise<BrainResult> {
-    if (request.before_write) {
+  override async run(request: BrainRequest, trace?: TraceListener): Promise<BrainResult> {
+    if (request.hooks.beforeWrite) {
       const files = this.writes.shift() ?? {};
       for (const [i, [name, text]] of Object.entries(files).entries()) {
         const file = path.join(this.repo, name);
-        request.before_write(file);
+        request.hooks.beforeWrite(file);
         mkdirSync(path.dirname(file), { recursive: true });
         writeFileSync(file, text, "utf-8");
         trace?.(
@@ -80,94 +91,101 @@ class Writing extends FakeBrain {
   }
 }
 
-const everyRole = (dir: string) => Object.fromEntries(Object.values(Role).map((r) => [r, dir]));
-
 test("test_undo_puts_back_what_the_task_wrote_and_takes_the_empty_folders_it_left_and_follows_links", () => {
   {
-    // undo puts back what the task wrote and leaves what changed after it
     freshHome();
-    const tmp = tmpDir();
+    const tmp = temporaryFolder();
     const repo = path.join(tmp, "repo");
     mkdirSync(repo);
     write(path.join(repo, "a.py"), "old a\n");
     write(path.join(repo, "b.py"), "old b\n");
-    const kept = new Undo(path.join(tmp, "undo"), repo);
-    for (const name of ["a.py", "new.py", "b.py"]) kept.keep(path.join(repo, name));
+    const kept = new TaskUndo(path.join(tmp, "undo"), repo);
+    for (const name of ["a.py", "new.py", "b.py"]) kept.keepContent(path.join(repo, name));
     write(path.join(repo, "a.py"), "task a 1\n");
-    kept.keep("a.py"); // a second write (relative path) keeps the first original
-    kept.keep(path.join(tmp, "outside.py")); // outside the repo: not the task's to undo
+    kept.keepContent("a.py");
+    kept.keepContent(path.join(tmp, "outside.py"));
     for (const name of ["a.py", "new.py", "b.py"]) write(path.join(repo, name), `task ${name}\n`);
-    kept.seal();
-    write(path.join(repo, "b.py"), "human b\n"); // someone edits it after the run
+    kept.recordAfterRun();
+    write(path.join(repo, "b.py"), "human b\n");
 
     const { put, left } = kept.restore();
-    assert.deepEqual([...put].sort(), ["a.py", "new.py"]);
+    assert.deepEqual(
+      [...put].sort(),
+      ["a.py", "new.py"],
+      "a second write (relative path) keeps the first original; outside the repo: not the task's to undo; someone edits it after the run",
+    );
     assert.deepEqual(left, ["b.py"]);
     assert.equal(read(path.join(repo, "a.py")), "old a\n");
-    assert.ok(!existsSync(path.join(repo, "new.py"))); // the task created it
+    assert.ok(!existsSync(path.join(repo, "new.py")), "the task created it");
     assert.equal(read(path.join(repo, "b.py")), "human b\n");
     assert.ok(!existsSync(path.join(tmp, "undo")));
     assert.deepEqual(kept.restore(), { put: [], left: [] });
   }
   {
-    // a rejected new file takes the folders it left empty and no other
     freshHome();
-    const tmp = tmpDir();
+    const tmp = temporaryFolder();
     const repo = path.join(tmp, "repo");
     mkdirSync(path.join(repo, "gen", "deep"), { recursive: true });
     mkdirSync(path.join(repo, "src"));
     write(path.join(repo, "src", "old.ts"), "old\n");
-    const kept = new Undo(path.join(tmp, "undo"), repo);
-    kept.keep(path.join(repo, "gen", "deep", "new.txt"), null); // a shell command made it, and its folders
-    kept.keep(path.join(repo, "src", "made.ts"), null);
+    const kept = new TaskUndo(path.join(tmp, "undo"), repo);
+    kept.keepContent(path.join(repo, "gen", "deep", "new.txt"), null);
+    kept.keepContent(path.join(repo, "src", "made.ts"), null);
     write(path.join(repo, "gen", "deep", "new.txt"), "new\n");
     write(path.join(repo, "src", "made.ts"), "made\n");
-    kept.seal();
+    kept.recordAfterRun();
 
-    assert.deepEqual([...kept.restore().put].sort(), ["gen/deep/new.txt", "src/made.ts"]);
-    assert.ok(!existsSync(path.join(repo, "gen"))); // left empty by the Reject: gone
-    assert.equal(read(path.join(repo, "src", "old.ts")), "old\n"); // a folder that holds a file stays
-    assert.ok(existsSync(repo)); // and the repo itself, always
+    assert.deepEqual(
+      [...kept.restore().put].sort(),
+      ["gen/deep/new.txt", "src/made.ts"],
+      "a shell command made it, and its folders",
+    );
+    assert.ok(!existsSync(path.join(repo, "gen")), "left empty by the Reject: gone");
+    assert.equal(
+      read(path.join(repo, "src", "old.ts")),
+      "old\n",
+      "a folder that holds a file stays",
+    );
+    assert.ok(existsSync(repo), "and the repo itself, always");
   }
   {
-    // keep follows a link to the workspace and keeps dot dot names
     freshHome();
-    const tmp = tmpDir();
+    const tmp = temporaryFolder();
     const repo = path.join(tmp, "repo");
     mkdirSync(repo);
     write(path.join(repo, "..env.bak"), "old\n");
     const link = path.join(tmp, "link");
     symlinkSync(repo, link, "junction");
-    const kept = new Undo(path.join(tmp, "undo"), repo);
-    kept.keep(path.join(link, "new.py")); // a write reported through the link, file not there yet
-    kept.keep(path.join(repo, "..env.bak")); // in the repo, though its name starts with ".."
+    const kept = new TaskUndo(path.join(tmp, "undo"), repo);
+    kept.keepContent(path.join(link, "new.py"));
+    kept.keepContent(path.join(repo, "..env.bak"));
     write(path.join(repo, "new.py"), "x\n");
     write(path.join(repo, "..env.bak"), "new\n");
     assert.deepEqual(
       kept.diffs().map((d) => d.file),
       ["new.py", "..env.bak"],
+      'a write reported through the link, file not there yet; in the repo, though its name starts with ".."',
     );
   }
   {
-    // a broken manifest is a value error naming the file
     freshHome();
-    const tmp = tmpDir();
+    const tmp = temporaryFolder();
     const folder = path.join(tmp, "undo");
     mkdirSync(folder);
     writeFileSync(path.join(folder, "manifest.json"), "{not json", "utf-8");
-    const kept = new Undo(folder, tmp);
+    const kept = new TaskUndo(folder, tmp);
     assert.throws(
       () => kept.restore(),
-      (e) => e instanceof ValueError && e.message.includes("manifest.json"),
+      (e) => e instanceof InvalidValueError && e.message.includes("manifest.json"),
+      "a broken manifest is a value error naming the file",
     );
   }
 });
 
 test("test_signals_and_manifest_errors_name_what_they_point_at", () => {
   {
-    // signals point at an edited test a silenced check and check config
     freshHome();
-    const tmp = tmpDir();
+    const tmp = temporaryFolder();
     const repo = path.join(tmp, "repo");
     const before: Record<string, string> = {
       "tests/test_api.py": "assert f() == 2\n",
@@ -184,41 +202,46 @@ test("test_signals_and_manifest_errors_name_what_they_point_at", () => {
       mkdirSync(path.dirname(path.join(repo, name)), { recursive: true });
       write(path.join(repo, name), text);
     }
-    const kept = new Undo(path.join(tmp, "undo"), repo);
+    const kept = new TaskUndo(path.join(tmp, "undo"), repo);
     for (const [name, text] of Object.entries(after)) {
-      kept.keep(path.join(repo, name));
+      kept.keepContent(path.join(repo, name));
       write(path.join(repo, name), text);
     }
 
     const { held, hints } = signals(kept.diffs());
     assert.deepEqual(held, [
-      "edits tests: tests/test_api.py (-1 +1)", // an existing test changed
+      "edits tests: tests/test_api.py (-1 +1)",
       "edits check config: pyproject.toml (-1 +1)",
       "silences a check: api.py: x = 1  # noqa: E501",
     ]);
-    assert.deepEqual(hints, ["adds tests: tests/test_new.py (+2)"]); // a new test is only worth knowing
+    assert.deepEqual(
+      hints,
+      ["adds tests: tests/test_new.py (+2)"],
+      "an existing test changed; a new test is only worth knowing",
+    );
   }
   {
-    // signals match config names with a star and keep case on every platform
     freshHome();
-    const diff = (file: string) => [{ file, removed: ["a"], added: ["b"] }];
-    assert.deepEqual(signals(diff("web/tsconfig.app.json")).held, [
-      "edits check config: web/tsconfig.app.json (-1 +1)",
-    ]);
+    const diff = (file: string): FileDiff[] => [{ file, removed: ["a"], added: ["b"] }];
+    assert.deepEqual(
+      signals(diff("web/tsconfig.app.json")).held,
+      ["edits check config: web/tsconfig.app.json (-1 +1)"],
+      "signals match config names with a star and keep case on every platform",
+    );
     assert.deepEqual(signals(diff("Pyproject.toml")).held, []);
   }
 });
 
 test("test_a_rejected_change_is_undone_before_its_coder_reworks_it", async () => {
-  const tmp = tmpDir();
+  const tmp = temporaryFolder();
   writeFileSync(path.join(tmp, "api.py"), "old\n", "utf-8");
   const brain = new Writing(
     tmp,
     [{ "api.py": "first\n", "new.py": "x\n" }, { "api.py": "second\n" }],
-    result("s-ba", SPEC),
-    result("s-plan", { tasks: [TASK] }),
-    result("s-se", CHANGE),
-    result("s-se", CHANGE),
+    result("s-ba", "", EXPORT_SPEC),
+    result("s-plan", "", { tasks: [TASK] }),
+    result("s-se", "", CHANGE),
+    result("s-se", "", CHANGE),
   );
   const human = new FakeHumans();
   const orch = new Orchestrator(
@@ -226,13 +249,13 @@ test("test_a_rejected_change_is_undone_before_its_coder_reworks_it", async () =>
     brain,
     new InMemorySessionStore(),
     human,
-    everyRole(tmp),
-    lobbyDeps(),
+    tmp,
+    lobbyDependencies(),
   );
 
   await orch.handle(newEvent("F", EventKind.REQUESTED, { request: "r", bypass: true }));
   await orch.waitIdle();
-  assert.deepEqual(human.asked.at(-1), ["F", Gate.CHANGE, "api"]);
+  assert.deepEqual(human.asked.at(-1), { featureId: "F", gate: Gate.CHANGE, taskId: "api" });
   assert.ok(existsSync(path.join(tmp, "new.py")));
   await orch.decide("F", false, { reason: "not like this" });
   await orch.waitIdle();
@@ -245,9 +268,16 @@ test("test_a_rejected_change_is_undone_before_its_coder_reworks_it", async () =>
     ),
   );
   const said = "change (task api) undone: api.py, new.py put back as before the task";
-  assert.ok(human.notices.some((n) => n[0] === "F" && n[1] === said));
-  // The rework started from the old files: it rewrote api.py, and new.py is gone.
-  assert.equal(readFileSync(path.join(tmp, "api.py"), "utf-8"), "second\n");
+  assert.ok(human.notices.some((n) => n.channel === "F" && n.text === said));
+  assert.equal(
+    readFileSync(path.join(tmp, "api.py"), "utf-8"),
+    "second\n",
+    "The rework started from the old files: it rewrote api.py, and new.py is gone.",
+  );
   assert.ok(!existsSync(path.join(tmp, "new.py")));
-  assert.deepEqual(human.asked.at(-1), ["F", Gate.CHANGE, "api"]); // the rework waits at the gate again
+  assert.deepEqual(
+    human.asked.at(-1),
+    { featureId: "F", gate: Gate.CHANGE, taskId: "api" },
+    "the rework waits at the gate again",
+  );
 });

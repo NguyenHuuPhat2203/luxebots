@@ -1,59 +1,73 @@
-import { useCallback, useRef, useState } from "react";
-import { checkImage, type Pic } from "./compose";
+import { useCallback, useMemo, useRef, useState } from "react";
+import { checkFile, type Pic } from "./composer";
 
-// the web's tsconfig predates `Promise.withResolvers`, so the executor form
-const readPic = (f: File) =>
+const readPic = (file: File): Promise<Pic> =>
   new Promise<Pic>((resolve, reject) => {
-    const r = new FileReader();
-    r.onload = () =>
+    const reader = new FileReader();
+    reader.onload = (): void =>
       resolve({
-        media_type: f.type,
-        data: String(r.result).replace(/^data:[^,]*,/, ""),
-        name: f.name,
+        mediaType: file.type,
+        data: String(reader.result).replace(/^data:[^,]*,/, ""),
+        name: file.name,
       });
-    r.onerror = () => reject(r.error);
-    r.readAsDataURL(f);
+    reader.onerror = (): void => reject(reader.error);
+    reader.readAsDataURL(file);
   });
 
-/** The images attached to the message being typed, and why the last one was refused (`note`, empty when none was).
- *  `add` checks the files against the limits and reads them; the limit counts the images attached plus those still being
- *  read, so a second `add` before the first is read cannot go over it. */
-export function useImages() {
+export type Images = {
+  images: Pic[];
+  note: string;
+  add: (list: File[]) => Promise<void>;
+  restore: (attachments: readonly Pic[]) => void;
+  remove: (index: number) => void;
+  clear: () => void;
+  clearNote: () => void;
+};
+
+type Accepted = { files: File[]; refusal: string };
+
+function accept(list: readonly File[], held: number): Accepted {
+  let refusal = "";
+  const files: File[] = [];
+  for (const file of list) {
+    const why = checkFile(file, held + files.length);
+    if (why) refusal = why;
+    else files.push(file);
+  }
+  return { files, refusal };
+}
+
+export function useImages(): Images {
   const [images, setImages] = useState<Pic[]>([]);
   const [note, setNote] = useState("");
-  const held = useRef(0); // images attached plus those being read: what the limit counts
-  const add = useCallback(async (list: File[]) => {
-    let err = "";
-    const ok: File[] = [];
-    for (const f of list) {
-      const why = checkImage(f, held.current + ok.length);
-      if (why) err = why;
-      else ok.push(f);
-    }
-    setNote(err);
-    held.current += ok.length; // reserved now, so a second add before these are read counts them
+  const held = useRef(0);
+  const add = useCallback(async (list: File[]): Promise<void> => {
+    const { files, refusal } = accept(list, held.current);
+    setNote(refusal);
+    held.current += files.length;
     try {
-      const pics = await Promise.all(ok.map(readPic));
-      setImages((cur) => [...cur, ...pics]);
+      const attachments = await Promise.all(files.map(readPic));
+      setImages((current) => [...current, ...attachments]);
     } catch {
-      held.current -= ok.length;
-      setNote("An image could not be read.");
+      held.current -= files.length;
+      setNote("A file could not be read.");
     }
   }, []);
-  /** Images that were attached here once (an Edit, Esc or Alt+Up gives them back) join the ones attached. */
-  const restore = useCallback((pics: readonly Pic[]) => {
-    held.current += pics.length;
-    setImages((cur) => [...cur, ...pics]);
+  const restore = useCallback((attachments: readonly Pic[]): void => {
+    held.current += attachments.length;
+    setImages((current) => [...current, ...attachments]);
   }, []);
-  const remove = useCallback((at: number) => {
+  const remove = useCallback((index: number): void => {
     held.current -= 1;
-    setImages((cur) => cur.filter((_, i) => i !== at));
+    setImages((current) => current.filter((_, position) => position !== index));
   }, []);
-  /** The message was sent: the attached images go; those still being read stay counted. */
-  const clear = () => {
+  const clear = useCallback((): void => {
     held.current -= images.length;
     setImages([]);
-  };
+  }, [images]);
   const clearNote = useCallback(() => setNote(""), []);
-  return { images, note, add, restore, remove, clear, clearNote };
+  return useMemo(
+    () => ({ images, note, add, restore, remove, clear, clearNote }),
+    [images, note, add, restore, remove, clear, clearNote],
+  );
 }

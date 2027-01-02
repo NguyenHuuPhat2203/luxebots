@@ -4,173 +4,188 @@ import { mock, test } from "node:test";
 import {
   Gateway,
   type GatewayTiming,
-  LIMIT,
+  MESSAGE_CHARS,
   Rest,
   type WebSocketLike,
 } from "../src/integrations/discord.ts";
-import { OSError, pieces } from "../src/std/compat.ts";
+import { SystemFailureError } from "../src/std/errors.ts";
+import { splitForMessages } from "../src/std/text.ts";
+import { eventually } from "./support/helpers.ts";
 
 const TOKEN = "SECRET-TOKEN-123";
 
 class FakeSocket implements WebSocketLike {
   sent: { op: number; d: unknown }[] = [];
-  closed = false;
-  ack: boolean;
-  private fns: Record<string, ((e: never) => void)[]> = {};
-  url: string;
-  constructor(url: string, ack: boolean) {
+  closed: boolean = false;
+  private readonly isAcknowledging: boolean;
+  private readonly listeners: Record<string, ((event: never) => void)[]> = {};
+  readonly url: string;
+  constructor(url: string, isAcknowledging: boolean) {
     this.url = url;
-    this.ack = ack;
+    this.isAcknowledging = isAcknowledging;
   }
   send(data: string): void {
-    const m = JSON.parse(data);
-    this.sent.push(m);
-    if (m.op === 1 && this.ack) this.recv({ op: 11 }); // Discord answers every heartbeat
+    const message = JSON.parse(data);
+    this.sent.push(message);
+    if (message.op === 1 && this.isAcknowledging) this.receive({ op: 11 });
   }
   close(): void {
     this.closed = true;
   }
-  addEventListener(type: string, fn: (e: never) => void): void {
-    this.fns[type] = [...(this.fns[type] ?? []), fn];
+  addEventListener(type: string, listener: (event: never) => void): void {
+    this.listeners[type] = [...(this.listeners[type] ?? []), listener];
   }
-  emit(type: string, e: unknown): void {
-    for (const fn of this.fns[type] ?? []) fn(e as never);
+  emit(type: string, event: unknown): void {
+    for (const listener of this.listeners[type] ?? []) listener(event as never);
   }
-  recv(p: unknown): void {
-    this.emit("message", { data: JSON.stringify(p) });
-  }
-}
-
-Math.random = () => 0.5; // heartbeat jitter and the invalid-session wait become fixed
-
-/** Waits for `cond` itself (a poll with a generous deadline), never for a guessed duration. */
-async function until(cond: () => boolean, what: string): Promise<void> {
-  const end = Date.now() + 5000;
-  while (!cond()) {
-    if (Date.now() > end) assert.fail(`timed out waiting for ${what}`);
-    await new Promise((r) => setTimeout(r, 1));
+  receive(payload: unknown): void {
+    this.emit("message", { data: JSON.stringify(payload) });
   }
 }
 
-/** Lets every pending promise reaction run (macrotask turn; mocked timers do not touch it). */
-const flush = () => new Promise((r) => setImmediate(r));
+Math.random = (): number => 0.5;
 
-const beats = (s: FakeSocket) => s.sent.filter((m) => m.op === 1);
+const flush = (): Promise<unknown> => new Promise((resolve) => setImmediate(resolve));
 
-function rig(
-  onEvent: (t: string, d: unknown) => void = () => {},
-  ack = true,
-  timing: GatewayTiming = { backoff: 1, invalidMs: 1, interval: 10 },
-) {
+const heartbeatsOf = (socket: FakeSocket): { op: number; d: unknown }[] =>
+  socket.sent.filter((message) => message.op === 1);
+
+interface StartedGateway {
+  readonly gateway: Gateway;
+  readonly sockets: FakeSocket[];
+  readonly controller: AbortController;
+  readonly done: Promise<void>;
+  readonly failures: unknown[];
+}
+
+function startGateway(
+  onEvent: (type: string, data: unknown) => void = (): void => {},
+  isAcknowledging = true,
+  timing: GatewayTiming = { backoffMs: 1, invalidSessionMs: 1, heartbeatMs: 10 },
+): StartedGateway {
   const sockets: FakeSocket[] = [];
-  const gw = new Gateway(
-    TOKEN,
-    4096,
-    onEvent,
-    (url) => {
-      const s = new FakeSocket(url, ack);
-      sockets.push(s);
-      return s;
+  const failures: unknown[] = [];
+  const gateway = new Gateway(TOKEN, 4096, onEvent, {
+    socket: (url: string): FakeSocket => {
+      const socket = new FakeSocket(url, isAcknowledging);
+      sockets.push(socket);
+      return socket;
     },
     timing,
-  );
-  const ac = new AbortController();
-  const done = gw.run(ac.signal);
-  return { gw, sockets, ac, done };
+    onError: (error: unknown): void => void failures.push(error),
+  });
+  const controller = new AbortController();
+  const done = gateway.run(controller.signal);
+  return { gateway, sockets, controller, done, failures };
 }
 
 test("test_gateway_identifies_heartbeats_resumes_shows_a_drop_and_stops", async () => {
   {
     const seen: string[] = [];
-    const { gw, sockets, ac, done } = rig((t) => {
-      seen.push(t);
-      throw new Error("handler failed"); // must not drop the connection
+    const { gateway, sockets, controller, done, failures } = startGateway((type) => {
+      seen.push(type);
+      throw new Error("handler failed");
     });
-    const a = sockets[0];
-    a.recv({ op: 10, d: { heartbeat_interval: 10 } });
-    assert.deepEqual(a.sent[0].d, {
+    const first = sockets[0];
+    first.receive({ op: 10, d: { heartbeat_interval: 10 } });
+    assert.deepEqual(first.sent[0].d, {
       token: TOKEN,
       intents: 4096,
       properties: { os: process.platform, browser: "luxebots", device: "luxebots" },
     });
-    assert.equal(a.sent[0].op, 2);
-    a.recv({ op: 0, s: 1, t: "READY", d: { session_id: "S", resume_gateway_url: "wss://r" } });
-    a.recv({ op: 0, s: 2, t: "MESSAGE_CREATE", d: {} });
-    await until(() => beats(a).length >= 3, "three heartbeats"); // each one is acknowledged
-    assert.ok(beats(a).every((m) => m.d === 2)); // carrying the last sequence number
-    await until(() => seen.length === 2, "both events");
+    assert.equal(first.sent[0].op, 2);
+    first.receive({
+      op: 0,
+      s: 1,
+      t: "READY",
+      d: { session_id: "S", resume_gateway_url: "wss://r" },
+    });
+    first.receive({ op: 0, s: 2, t: "MESSAGE_CREATE", d: {} });
+    await eventually("three heartbeats", () => heartbeatsOf(first).length >= 3);
+    assert.ok(heartbeatsOf(first).every((message) => message.d === 2));
+    await eventually("both events", () => seen.length === 2);
     assert.deepEqual(seen, ["READY", "MESSAGE_CREATE"]);
-    assert.ok(!a.closed);
+    await eventually("each handler failure reported", () => failures.length === 2);
+    assert.ok(!first.closed);
 
-    a.emit("close", { code: 1006 }); // dropped: resume
-    await until(() => sockets.length >= 2, "a second socket");
-    const b = sockets[1];
-    assert.equal(b.url, "wss://r/?v=10&encoding=json");
-    b.recv({ op: 10, d: { heartbeat_interval: 10 } });
-    assert.deepEqual(b.sent[0], { op: 6, d: { token: TOKEN, session_id: "S", seq: 2 } });
+    first.emit("close", { code: 1006 });
+    await eventually("a second socket", () => sockets.length >= 2);
+    const second = sockets[1];
+    assert.equal(second.url, "wss://r/?v=10&encoding=json");
+    second.receive({ op: 10, d: { heartbeat_interval: 10 } });
+    assert.deepEqual(second.sent[0], { op: 6, d: { token: TOKEN, session_id: "S", seq: 2 } });
 
-    b.recv({ op: 9, d: false }); // cannot resume: identify again
-    await until(() => sockets.length >= 3, "a third socket");
-    const c = sockets[2];
-    c.recv({ op: 10, d: { heartbeat_interval: 10 } });
-    assert.equal(c.sent[0].op, 2);
+    second.receive({ op: 9, d: false });
+    await eventually("a third socket", () => sockets.length >= 3);
+    const third = sockets[2];
+    third.receive({ op: 10, d: { heartbeat_interval: 10 } });
+    assert.equal(third.sent[0].op, 2);
 
-    c.emit("close", { code: 4004 });
+    third.emit("close", { code: 4004 });
     await done;
-    assert.match(gw.error, /4004/);
-    assert.ok(!gw.error.includes(TOKEN));
+    assert.match(gateway.error, /4004/);
+    assert.ok(!gateway.error.includes(TOKEN));
     assert.equal(sockets.length, 3);
-    ac.abort();
+    controller.abort();
   }
   {
-    const { gw, sockets, ac, done } = rig();
-    const a = sockets[0];
-    a.recv({ op: 10, d: { heartbeat_interval: 10 } });
-    a.recv({ op: 0, s: 1, t: "READY", d: { session_id: "S", resume_gateway_url: "wss://r" } });
-    assert.equal(gw.error, "");
-    a.emit("close", { code: 1006 });
-    await until(() => sockets.length >= 2, "a second socket");
-    assert.equal(gw.error, "closed 1006, reconnecting");
-    const b = sockets[1];
-    b.recv({ op: 10, d: { heartbeat_interval: 10 } });
-    b.recv({ op: 0, s: 2, t: "RESUMED", d: {} });
-    assert.equal(gw.error, ""); // connected again
-    ac.abort();
+    const { gateway, sockets, controller, done } = startGateway();
+    const first = sockets[0];
+    first.receive({ op: 10, d: { heartbeat_interval: 10 } });
+    first.receive({
+      op: 0,
+      s: 1,
+      t: "READY",
+      d: { session_id: "S", resume_gateway_url: "wss://r" },
+    });
+    assert.equal(gateway.error, "");
+    first.emit("close", { code: 1006 });
+    await eventually("a second socket", () => sockets.length >= 2);
+    assert.equal(gateway.error, "closed 1006, reconnecting");
+    const second = sockets[1];
+    second.receive({ op: 10, d: { heartbeat_interval: 10 } });
+    second.receive({ op: 0, s: 2, t: "RESUMED", d: {} });
+    assert.equal(gateway.error, "");
+    controller.abort();
     await done;
   }
 });
 
 test("test_gateway_reconnects_without_ack_or_on_a_garbage_frame_and_abort_closes", async () => {
   {
-    const { sockets, ac, done } = rig(undefined, false);
-    sockets[0].recv({ op: 10, d: { heartbeat_interval: 10 } });
-    await until(() => sockets.length > 1, "a reconnect after two beats without ACK");
+    const { sockets, controller, done } = startGateway(undefined, false);
+    sockets[0].receive({ op: 10, d: { heartbeat_interval: 10 } });
+    await eventually("a reconnect after two beats without ACK", () => sockets.length > 1);
     assert.ok(sockets[0].closed);
-    assert.equal(beats(sockets[0]).length, 1); // the second beat found no ACK and closed
-    ac.abort();
+    assert.equal(heartbeatsOf(sockets[0]).length, 1);
+    controller.abort();
     await done;
     assert.ok(sockets.at(-1)?.closed);
   }
   {
-    const { sockets, ac, done } = rig();
+    const { sockets, controller, done } = startGateway();
     sockets[0].emit("message", { data: "not json{" });
     assert.ok(sockets[0].closed);
-    await until(() => sockets.length === 2, "a reconnect");
-    ac.abort();
+    await eventually("a reconnect", () => sockets.length === 2);
+    controller.abort();
     await done;
   }
   {
-    // the server asks for a heartbeat at once (op 1) and to reconnect (op 7): the socket closes and a new one opens
-    const { sockets, ac, done } = rig();
-    const a = sockets[0];
-    a.recv({ op: 10, d: { heartbeat_interval: 10_000 } });
-    a.recv({ op: 0, s: 3, t: "READY", d: { session_id: "S", resume_gateway_url: "wss://r" } });
-    a.recv({ op: 1 });
-    assert.deepEqual(a.sent.at(-1), { op: 1, d: 3 });
-    a.recv({ op: 7 });
-    assert.ok(a.closed);
-    await until(() => sockets.length === 2, "a reconnect");
-    ac.abort();
+    const { sockets, controller, done } = startGateway();
+    const first = sockets[0];
+    first.receive({ op: 10, d: { heartbeat_interval: 10_000 } });
+    first.receive({
+      op: 0,
+      s: 3,
+      t: "READY",
+      d: { session_id: "S", resume_gateway_url: "wss://r" },
+    });
+    first.receive({ op: 1 });
+    assert.deepEqual(first.sent.at(-1), { op: 1, d: 3 });
+    first.receive({ op: 7 });
+    assert.ok(first.closed);
+    await eventually("a reconnect", () => sockets.length === 2);
+    controller.abort();
     await done;
   }
 });
@@ -178,43 +193,43 @@ test("test_gateway_reconnects_without_ack_or_on_a_garbage_frame_and_abort_closes
 test("test_gateway_events_run_in_order_one_at_a_time", async () => {
   {
     const log: string[] = [];
-    let release = () => {};
-    const { sockets, ac, done } = rig(async (t) => {
-      log.push(`start ${t}`);
-      if (t === "A") await new Promise<void>((r) => (release = r));
-      log.push(`end ${t}`);
+    let release = (): void => {};
+    const { sockets, controller, done } = startGateway(async (type) => {
+      log.push(`start ${type}`);
+      if (type === "A") await new Promise<void>((resolve) => (release = resolve));
+      log.push(`end ${type}`);
     });
-    sockets[0].recv({ op: 10, d: { heartbeat_interval: 10 } });
-    sockets[0].recv({ op: 0, s: 1, t: "A", d: {} });
-    sockets[0].recv({ op: 0, s: 2, t: "B", d: {} });
-    await until(() => log.length > 0, "the first handler");
-    await until(() => beats(sockets[0]).length >= 2, "heartbeats while it is busy");
+    sockets[0].receive({ op: 10, d: { heartbeat_interval: 10 } });
+    sockets[0].receive({ op: 0, s: 1, t: "A", d: {} });
+    sockets[0].receive({ op: 0, s: 2, t: "B", d: {} });
+    await eventually("the first handler", () => log.length > 0);
+    await eventually("heartbeats while it is busy", () => heartbeatsOf(sockets[0]).length >= 2);
     await flush();
-    assert.deepEqual(log, ["start A"]); // B waits: A's deferred is ours to resolve
+    assert.deepEqual(log, ["start A"]);
     assert.ok(!sockets[0].closed);
     release();
-    await until(() => log.length === 4, "both handlers");
+    await eventually("both handlers", () => log.length === 4);
     assert.deepEqual(log, ["start A", "end A", "start B", "end B"]);
-    ac.abort();
+    controller.abort();
     await done;
   }
 });
 
 test("test_gateway_backoff_resets_on_resumed_and_invalid_session_waits", async () => {
-  mock.timers.enable({ apis: ["setTimeout"] }); // the clock is the test's: no wall time
-  syncBuiltinESMExports(); // `aio.sleep` imports `timers/promises`' setTimeout by name
+  mock.timers.enable({ apis: ["setTimeout"] });
+  syncBuiltinESMExports();
   try {
-    const { sockets, ac, done } = rig(undefined, true, {
-      backoff: 15,
-      invalidMs: 2,
-      interval: 10_000, // no heartbeat within this test's time
+    const { sockets, controller, done } = startGateway(undefined, true, {
+      backoffMs: 15,
+      invalidSessionMs: 2,
+      heartbeatMs: 10_000,
     });
-    const advance = async (ms: number) => {
-      mock.timers.tick(ms);
+    const advance = async (milliseconds: number): Promise<void> => {
+      mock.timers.tick(milliseconds);
       await flush();
     };
-    sockets[0].recv({ op: 10, d: { heartbeat_interval: 10 } });
-    sockets[0].recv({
+    sockets[0].receive({ op: 10, d: { heartbeat_interval: 10 } });
+    sockets[0].receive({
       op: 0,
       s: 1,
       t: "READY",
@@ -223,23 +238,23 @@ test("test_gateway_backoff_resets_on_resumed_and_invalid_session_waits", async (
     for (let i = 0; i < 4; i++) {
       sockets[i].emit("close", { code: 1006 });
       await flush();
-      await advance(14); // one ms short of the base backoff
+      await advance(14);
       assert.equal(sockets.length, i + 1);
-      await advance(1); // a doubled wait (30, 60, ...) would not be over
+      await advance(1);
       assert.equal(sockets.length, i + 2);
-      sockets[i + 1].recv({ op: 10, d: { heartbeat_interval: 10 } });
-      sockets[i + 1].recv({ op: 0, s: i + 2, t: "RESUMED", d: {} });
+      sockets[i + 1].receive({ op: 10, d: { heartbeat_interval: 10 } });
+      sockets[i + 1].receive({ op: 0, s: i + 2, t: "RESUMED", d: {} });
     }
-    sockets[4].recv({ op: 9, d: false });
+    sockets[4].receive({ op: 9, d: false });
     await flush();
-    await advance(5); // the 2 + 0.5 * 8 = 6 ms wait Discord asks for is not over
+    await advance(5);
     assert.equal(sockets.length, 5);
     await advance(1);
-    await advance(14); // the invalid-session wait is over, the backoff is not
+    await advance(14);
     assert.equal(sockets.length, 5);
     await advance(1);
     assert.equal(sockets.length, 6);
-    ac.abort();
+    controller.abort();
     await done;
   } finally {
     mock.timers.reset();
@@ -260,7 +275,7 @@ test("test_rest_headers_retry_after_429_errors_without_token_and_a_download_stop
       return answers.shift();
     }) as unknown as typeof fetch;
     const rest = new Rest(TOKEN, fake);
-    const out = await rest.call("POST", "/channels/1/messages", { content: "hi" });
+    const out = await rest.call("POST", "/channels/1/messages", { body: { content: "hi" } });
     assert.deepEqual(out, { id: "1" });
     assert.equal(calls.length, 2);
     assert.equal(calls[0].url, "https://discord.com/api/v10/channels/1/messages");
@@ -269,39 +284,40 @@ test("test_rest_headers_retry_after_429_errors_without_token_and_a_download_stop
     assert.equal(headers["User-Agent"], "DiscordBot (luxebots, 1.0)");
     assert.equal(calls[0].init.body, '{"content":"hi"}');
 
-    await assert.rejects(rest.call("GET", "/x"), (e: Error) => {
-      assert.ok(e instanceof OSError);
-      assert.equal(e.message, "Discord answered 403 Missing Access");
+    await assert.rejects(rest.call("GET", "/x"), (event: Error) => {
+      assert.ok(event instanceof SystemFailureError);
+      assert.equal(event.message, "Discord answered 403 Missing Access");
       return true;
     });
 
     const down = new Rest(TOKEN, (async () => {
       throw new Error(`connect to ${TOKEN} failed`.replace(TOKEN, "host"));
     }) as unknown as typeof fetch);
-    await assert.rejects(down.call("GET", "/x"), (e: Error) => {
-      assert.ok(e instanceof OSError && e.message.startsWith("Discord unreachable"));
-      assert.ok(!e.message.includes(TOKEN));
+    await assert.rejects(down.call("GET", "/x"), (event: Error) => {
+      assert.ok(
+        event instanceof SystemFailureError && event.message.startsWith("Discord unreachable"),
+      );
+      assert.ok(!event.message.includes(TOKEN));
       return true;
     });
   }
   {
-    const sized = (n: number) =>
+    const sized = (size: number): Rest =>
       new Rest(
         TOKEN,
-        (async () => new Response(new Uint8Array(n).fill(7))) as unknown as typeof fetch,
+        (async () => new Response(new Uint8Array(size).fill(7))) as unknown as typeof fetch,
       );
     assert.deepEqual(
-      await sized(10).download("https://cdn/a.png", undefined, 10),
+      await sized(10).download("https://cdn/a.png", { limit: 10 }),
       new Uint8Array(10).fill(7),
     );
     assert.deepEqual(await sized(10).download("https://cdn/a.png"), new Uint8Array(10).fill(7));
-    await assert.rejects(sized(10).download("https://cdn/a.png", undefined, 9), (e: Error) => {
-      assert.ok(e instanceof OSError);
-      assert.equal(e.message, "Discord file not downloaded: more than 9 bytes");
+    await assert.rejects(sized(10).download("https://cdn/a.png", { limit: 9 }), (event: Error) => {
+      assert.ok(event instanceof SystemFailureError);
+      assert.equal(event.message, "Discord file not downloaded: more than 9 bytes");
       return true;
     });
 
-    // an endless body is cut off after the first chunk past the limit, not read to its end
     let pulled = 0;
     const endless = new Rest(
       TOKEN,
@@ -309,16 +325,16 @@ test("test_rest_headers_retry_after_429_errors_without_token_and_a_download_stop
         new Response(
           new ReadableStream(
             {
-              pull(c) {
+              pull(stream: ReadableStreamDefaultController<Uint8Array>): void {
                 pulled++;
-                c.enqueue(new Uint8Array(4));
+                stream.enqueue(new Uint8Array(4));
               },
             },
             { highWaterMark: 0 },
           ),
         )) as unknown as typeof fetch,
     );
-    await assert.rejects(endless.download("https://cdn/big", undefined, 6), OSError);
+    await assert.rejects(endless.download("https://cdn/big", { limit: 6 }), SystemFailureError);
     assert.ok(pulled <= 3, `pulled ${pulled} chunks`);
   }
 });
@@ -326,14 +342,14 @@ test("test_rest_headers_retry_after_429_errors_without_token_and_a_download_stop
 test("test_pieces_cut_at_line_ends_within_2000_and_never_split_a_surrogate_pair", () => {
   {
     const text = "line\n".repeat(1000);
-    const parts = pieces(text, LIMIT);
+    const parts = splitForMessages(text, MESSAGE_CHARS);
     assert.ok(parts.length > 1);
     assert.ok(parts.join("") === text && parts.every((x) => x.length <= 2000 && x.endsWith("\n")));
-    assert.deepEqual(pieces("short", LIMIT), ["short"]);
+    assert.deepEqual(splitForMessages("short", MESSAGE_CHARS), ["short"]);
   }
   {
     const text = `${"a".repeat(1999)}\u{1F600}tail`;
-    const parts = pieces(text, LIMIT);
+    const parts = splitForMessages(text, MESSAGE_CHARS);
     assert.equal(parts.join(""), text);
     assert.ok(parts.every((x) => x.length <= 2000 && !/[\ud800-\udbff]$/.test(x)));
   }

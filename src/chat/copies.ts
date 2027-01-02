@@ -1,15 +1,6 @@
-/**
- * The tasks that work in a copy of the project's code: a git worktree of its own for a chat, on
- * its own branch, so two tasks never write over each other and the human's folder stays as it is.
- * The copy is made at the chat's first developer turn, from the last commit, and stays (the
- * agent's session is bound to its path) until the human discards it. What it holds goes on when
- * the human says so: into the folder, as changes not committed (`bring`), or to the git host as a
- * request to merge (`request`). A folder both sides changed is taken into the copy for the
- * agent to put together (`mix`). Kept in `<project>/copies.json`.
- */
 import { randomBytes } from "node:crypto";
+import { existsSync } from "node:fs";
 import path from "node:path";
-import { redactTokens } from "../core/flow.ts";
 import type { GitConfig, Resolved } from "../core/git_config.ts";
 import { projectDir } from "../core/home.ts";
 import type { CopyView } from "../core/wire.ts";
@@ -22,91 +13,117 @@ import {
   commitAndPush,
   createLocalWorktree,
   defaultBase,
+  filesWithConflictMarkers,
   headOf,
   isRepoRoot,
+  isWorktreeReady,
   makeBranchName,
-  markedIn,
-  ready,
   remoteUrl,
   removeWorktree,
   resolveBaseRef,
   takeIn,
-  uncommitted,
+  uncommittedCount,
   WorktreeError,
 } from "../repo/worktree.ts";
 import { Lock } from "../std/aio.ts";
-import { errorText, isDir, readJson, unixNow, writeJson } from "../std/compat.ts";
+import { unixNow } from "../std/dates.ts";
+import { errorText } from "../std/errors.ts";
+import { isDir, readJson, writeJson } from "../std/files.ts";
+import { redactTokens } from "../std/redact.ts";
+import { listFiles } from "../std/text.ts";
+import { getOrCreate } from "../std/values.ts";
 
-/** One copy, as it is kept. */
-interface Rec {
-  /** its folder's name; never changes, since the agent's session is bound to the path */
-  id: string;
-  /** the chats that work in it: the one it was made for and its forks */
+interface CopyRecord {
+  readonly id: string;
   chats: string[];
   branch: string;
-  /** the branch the folder was on when the copy was made; null: none */
   base: string | null;
-  /** the commit the folder and the copy last had in common; null: the copy is not made yet */
   from: string | null;
-  /** the request to merge its branch, once there is one */
   pr: { ref: string; url: string } | null;
-  /** the repo's remote is on a connected git host, as last seen */
   host: boolean;
-  /** the files that kept it from going into the folder: both sides changed them */
   clash: string[];
-  /** the files an agent was given with git's conflict markers in them */
   mixed: string[];
-  /** when its work was last committed (unix seconds): what was asked later is what the next commit holds */
   at?: number;
+  askedId?: number;
 }
 
-export interface CopiesDeps {
+type AskedMessage = { text: string; at?: number; id?: number };
+
+function askedAfterCommit(record: CopyRecord): (message: AskedMessage) => boolean {
+  const lastId: number | undefined = record.askedId;
+  return lastId === undefined
+    ? (message: AskedMessage): boolean => (message.at ?? 0) > (record.at ?? 0)
+    : (message: AskedMessage): boolean => (message.id ?? 0) > lastId;
+}
+
+export interface CopiesDependencies {
   repo: string;
-  /** `<project>/copies.json` */
   file: string;
-  /** the owner's git hosts; null: none here */
   git: Pick<GitConfig, "resolve"> | null;
-  /** whether the repo's human trusts it: a copy's checks file answers to it too */
-  trust: Pick<Trust, "covers">;
-  /** what a chat is about: its human's first words */
+  trust: Pick<Trust, "refusal">;
   title: (chat: string) => string;
-  /** what its human typed in it, whole, oldest first */
-  asked: (chat: string) => { text: string; at?: number }[];
+  asked: (chat: string) => AskedMessage[];
   notify: (chat: string, text: string) => Promise<void>;
+  secrets?: () => Readonly<Record<string, string>>;
 }
 
-/** How many files a note names before it counts the rest. */
-const NAMED = 5;
+interface CopyPaths {
+  repo: string;
+  worktreesRoot: string;
+  dir: string;
+}
 
-const listed = (files: readonly string[]): string =>
-  files.slice(0, NAMED).join(", ") +
-  (files.length > NAMED ? ` and ${files.length - NAMED} more` : "");
+interface CopyJob {
+  record: CopyRecord;
+  from: string;
+  paths: CopyPaths;
+}
+
+interface PushTarget {
+  chat: string;
+  record: CopyRecord;
+  paths: CopyPaths;
+  declared: checks.GitDecl | null;
+  gitHost: Resolved;
+}
+
+type PullRequest = Awaited<ReturnType<Resolved["host"]["openMergeRequest"]>>;
+
+const DEFAULT_REMOTE = "origin";
+const GIT_ENTRY = ".git";
+const ID_BYTES = 4;
+const RETRY_TAG_BYTES = 2;
+const BRANCH_TAG_LENGTH = 4;
+const MAX_SUBJECT_LENGTH = 72;
+
+const filesCount = (count: number): string => `${count} file${count === 1 ? "" : "s"}`;
 
 export class Copies {
-  private readonly d: CopiesDeps;
-  private readonly recs: Rec[];
-  /** copy -> one git job on it at a time */
+  private readonly dependencies: CopiesDependencies;
+  private readonly records: CopyRecord[];
   private readonly locks = new Map<string, Lock>();
+  private hasCommittedRepo: boolean = false;
 
-  constructor(deps: CopiesDeps) {
-    this.d = deps;
-    this.recs = readJson<Rec[]>(deps.file, []);
-    for (const r of this.recs) deps.trust.covers(this.dir(r));
+  constructor(dependencies: CopiesDependencies) {
+    this.dependencies = dependencies;
+    this.records = readJson<CopyRecord[]>(dependencies.file, []);
   }
 
-  /** Whether a task of this project can have a copy: the folder is the top of a git repository with a commit in it. */
   async can(): Promise<boolean> {
-    return (await isRepoRoot(this.d.repo)) && (await headOf(this.d.repo)) !== null;
+    const { repo } = this.dependencies;
+    if (!existsSync(path.join(repo, GIT_ENTRY))) return false;
+    if (this.hasCommittedRepo) return true;
+    this.hasCommittedRepo = (await isRepoRoot(repo)) && (await headOf(repo)) !== null;
+    return this.hasCommittedRepo;
   }
 
-  /** From now on `chat` works in a copy of its own (made at its first turn); nothing changes when it has one. */
   choose(chat: string, title: string): void {
-    if (this.of(chat) !== null) return;
-    const tag = randomBytes(4).toString("hex");
-    const rec: Rec = {
+    if (this.recordOf(chat) !== null) return;
+    const tag: string = randomBytes(ID_BYTES).toString("hex");
+    const record: CopyRecord = {
       id: `task-${tag}`,
       chats: [chat],
-      branch: makeBranchName("task", tag.slice(0, 4), title),
+      branch: makeBranchName("task", tag.slice(0, BRANCH_TAG_LENGTH), this.published(title)),
       base: null,
       from: null,
       pr: null,
@@ -114,273 +131,322 @@ export class Copies {
       clash: [],
       mixed: [],
     };
-    this.recs.push(rec);
-    this.d.trust.covers(this.dir(rec));
+    this.records.push(record);
     this.save();
   }
 
-  /** `fork` works where `chat` does: its developer continues the same session, which is bound to the folder. */
   share(chat: string, fork: string): void {
-    const rec = this.of(chat);
-    if (rec === null) return;
-    rec.chats.push(fork);
+    const record = this.recordOf(chat);
+    if (record === null) return;
+    record.chats.push(fork);
     this.save();
   }
 
-  /** The folder `chat` works in: its copy's, there yet or not, or the repo. */
   where(chat: string): string {
-    const rec = this.of(chat);
-    return rec === null ? this.d.repo : this.dir(rec);
+    const record = this.recordOf(chat);
+    return record === null ? this.dependencies.repo : this.dirOf(record);
   }
 
-  /** The copy `chat` works in as the UI shows it; null: it works in the repo's folder. */
   view(chat: string): CopyView | null {
-    const rec = this.of(chat);
-    if (rec === null) return null;
-    const { branch, pr, host, clash } = rec;
-    return { branch, dir: this.dir(rec), pr, host, clash: [...clash] };
+    const record = this.recordOf(chat);
+    if (record === null) return null;
+    const { branch, pr: pullRequest, host, clash } = record;
+    return {
+      branch,
+      dir: this.dirOf(record),
+      pr: pullRequest,
+      canRequestMerge: host,
+      clash: [...clash],
+    };
   }
 
-  /** The branch of every copy that was made, with the chat it is for. */
   branches(): { branch: string; chat: string }[] {
-    return this.recs.flatMap((r) =>
-      r.from === null ? [] : { branch: r.branch, chat: r.chats[0] },
+    return this.records.flatMap((record) =>
+      record.from === null ? [] : { branch: record.branch, chat: record.chats[0] },
     );
   }
 
-  /** The chats that work in the same copy as `chat`, itself included; none when it has none. */
   sharing(chat: string): readonly string[] {
-    return this.of(chat)?.chats ?? [];
+    return this.recordOf(chat)?.chats ?? [];
   }
 
-  /**
-   * The folder `chat`'s developer is about to work in. Its copy is made (and set up with the
-   * repo's `[git] setup`) when it is not there; a copy that cannot be made throws: the turn
-   * never falls back to the human's folder.
-   */
   async enter(chat: string, signal?: AbortSignal): Promise<string> {
-    const { repo, notify } = this.d;
-    const rec = this.of(chat);
-    if (rec === null) return repo;
-    const dir = this.dir(rec);
-    await this.lock(rec).run(async () => {
-      const decl = this.declared();
-      const host = (await this.host(decl?.remote ?? "origin")) !== null;
-      if (host !== rec.host) {
-        rec.host = host;
-        this.save();
-      }
-      if (ready(dir)) return;
-      if (rec.from === null) {
-        rec.base = await branchOf(repo);
-        rec.from = await headOf(repo);
-        if (rec.from === null) throw new WorktreeError("the folder has no commit yet");
-        this.save();
-        const left = await uncommitted(repo);
-        await notify(
-          chat,
-          `this task works in its own copy of the code, on branch ${rec.branch}` +
-            (left > 0
-              ? `; it starts from your last commit, so the ${left} file${left === 1 ? "" : "s"} you have not committed ${left === 1 ? "is" : "are"} not in it`
-              : ""),
-        );
-      }
-      if (decl?.setup) await notify(chat, `setting the copy up: ${decl.setup.join(" ")}`);
-      await createLocalWorktree({
-        repo,
-        worktreesRoot: this.root(),
-        dir,
-        branch: rec.branch,
-        setup: decl?.setup ?? null,
-        setupTimeoutS: decl?.setup_timeout,
-        signal,
-      });
+    const record = this.recordOf(chat);
+    if (record === null) return this.dependencies.repo;
+    const dir: string = this.dirOf(record);
+    await this.lockOf(record).run(async () => {
+      if (record.host && isWorktreeReady(dir)) return;
+      const declared = this.declaredGit();
+      await this.refreshHost(record, declared);
+      if (isWorktreeReady(dir)) return;
+      if (record.from === null) await this.startFrom(chat, record);
+      await this.createCopy({ chat, record, declared, signal });
     }, signal);
     return dir;
   }
 
-  /**
-   * What the copy holds goes into the repo's folder, not committed -> what to say. When the
-   * folder and the copy changed the same lines nothing is written: it throws, and `view` names
-   * the files (`clash`).
-   */
   bring(chat: string): Promise<string> {
-    return this.job(chat, async (rec, at) => {
-      const { files, conflicts } = await bringBack({ ...at, from: rec.from as string });
-      rec.clash = conflicts;
+    return this.job(chat, async ({ record, from, paths }) => {
+      const { files, conflicts } = await bringBack({ ...paths, from });
+      record.clash = conflicts;
       if (conflicts.length > 0) {
         this.save();
         throw new WorktreeError(
-          `you and this task both changed ${listed(conflicts)}, so nothing was brought into your folder`,
+          `you and this task both changed ${listFiles(conflicts)}, so nothing was brought into your folder`,
         );
       }
-      rec.from = await headOf(at.dir); // the folder has it from here on
-      rec.mixed = [];
+      record.from = await headOf(paths.dir);
+      record.mixed = [];
       this.save();
       return files.length === 0
         ? "your folder has all of it already"
-        : `brought ${files.length} file${files.length === 1 ? "" : "s"} into your folder, not committed: ${listed(files)}`;
+        : `brought ${filesCount(files.length)} into your folder, not committed: ${listFiles(files)}`;
     });
   }
 
-  /** The copy's branch is pushed and its request to merge opened, or brought up to date -> what to say. */
   request(chat: string): Promise<string> {
-    return this.job(chat, async (rec, at) => {
-      const { repo, title, asked } = this.d;
-      const decl = this.declared();
-      const remote = decl?.remote ?? "origin";
-      const to = await this.host(remote);
-      if (to === null) {
+    return this.job(chat, async ({ record, paths }) => {
+      const declared = this.declaredGit();
+      const gitHost = await this.gitHostOf(declared?.remote ?? DEFAULT_REMOTE);
+      if (gitHost === null) {
+        record.host = false;
+        this.save();
         throw new WorktreeError(
           "this project is on no connected git host: connect GitHub or GitLab in Settings › Connections",
         );
       }
-      const own =
-        rec.base !== null && (await resolveBaseRef(repo, remote, rec.base)) !== null
-          ? rec.base
-          : null;
-      const base = decl?.base ?? own ?? (await defaultBase(repo, remote));
       try {
-        await commitAndPush({
-          ...at,
-          branch: rec.branch,
-          base,
-          remote,
-          url: to.url,
-          message: this.message(chat, rec),
-          auth: to.auth,
-        });
-        const open = await to.host.findOpenPR(rec.branch, base);
-        const pr =
-          open ??
-          (await to.host.createPR({
-            branch: rec.branch,
-            base,
-            title: redactTokens(subjectOf(title(chat))),
-            // the first request only: what else is said in a chat is not for the request's readers
-            body: redactTokens(
-              `Asked for in luxebots:\n\n${(asked(chat)[0]?.text ?? title(chat)).trim().replace(/^/gm, "> ")}`,
-            ),
-            draft: decl?.draft ?? false,
-            labels: decl?.labels ?? [],
-          }));
-        rec.pr = { ref: pr.ref, url: pr.url };
-        rec.mixed = [];
-        this.save();
-        return open ? `pushed to ${pr.ref}: ${pr.url}` : `opened ${pr.ref}: ${pr.url}`;
-      } catch (e) {
-        throw new WorktreeError(to.scrub(errorText(e)));
+        return await this.pushRequest({ chat, record, paths, declared, gitHost });
+      } catch (error) {
+        throw new WorktreeError(gitHost.scrub(errorText(error)));
       }
     });
   }
 
-  /**
-   * What changed in the repo's folder is taken into the copy -> what its developer is asked to do:
-   * null when nothing is left to put together by hand.
-   */
   mix(chat: string): Promise<string | null> {
-    return this.job(chat, async (rec, at) => {
-      const { from, conflicts } = await takeIn({ ...at, from: rec.from as string });
-      Object.assign(rec, { from, clash: [], mixed: conflicts });
+    return this.job(chat, async ({ record, from, paths }) => {
+      const taken = await takeIn({ ...paths, from });
+      Object.assign(record, { from: taken.from, clash: [], mixed: taken.conflicts });
       this.save();
-      return conflicts.length === 0
+      return taken.conflicts.length === 0
         ? null
-        : `The human's folder changed the same lines as you did. Their changes are in your working tree now, with git's conflict markers in: ${conflicts.join(", ")}.` +
+        : `The human's folder changed the same lines as you did. Their changes are in your working tree now, with git's conflict markers in: ${taken.conflicts.join(", ")}.` +
             " Resolve them: keep what both sides meant, and leave no marker. Then say in a line or two what you put together.";
     });
   }
 
-  /** The copy and its branch are removed, with what was not brought or pushed; the chat's next turn makes a new one. */
   async discard(chat: string): Promise<void> {
-    const rec = this.of(chat);
-    if (rec === null) return;
-    await this.lock(rec).run(async () => {
-      const dir = this.dir(rec);
-      await removeWorktree(this.d.repo, this.root(), dir, rec.branch);
-      if (isDir(dir))
+    const record = this.recordOf(chat);
+    if (record === null) return;
+    await this.lockOf(record).run(async () => {
+      const dir: string = this.dirOf(record);
+      const { leftBranch } = await removeWorktree({
+        repo: this.dependencies.repo,
+        worktreesRoot: this.worktreesRoot(),
+        dir,
+        branch: record.branch,
+      });
+      if (isDir(dir)) {
         throw new WorktreeError(`${dir} could not be removed: a program has a file open in it`);
-      const tag = randomBytes(2).toString("hex"); // the old branch may be on the host still
-      const branch = makeBranchName("task", tag, this.d.title(chat));
-      Object.assign(rec, { branch, base: null, from: null, pr: null, clash: [], mixed: [] });
+      }
+      if (leftBranch) {
+        await this.dependencies.notify(
+          chat,
+          `git could not delete the branch ${record.branch}: it is still in your repository`,
+        );
+      }
+      const freshBranchTag: string = randomBytes(RETRY_TAG_BYTES).toString("hex");
+      const branch = makeBranchName("task", freshBranchTag, this.dependencies.title(chat));
+      Object.assign(record, { branch, base: null, from: null, pr: null, clash: [], mixed: [] });
       this.save();
     });
   }
 
-  /** `fn` on the copy of `chat`, its work committed first; one at a time. */
-  private async job<T>(
-    chat: string,
-    fn: (rec: Rec, at: { repo: string; worktreesRoot: string; dir: string }) => Promise<T>,
-  ): Promise<T> {
-    const rec = this.of(chat);
-    if (rec === null) throw new WorktreeError("this chat works in your folder, not in a copy");
-    return this.lock(rec).run(async () => {
-      const at = { repo: this.d.repo, worktreesRoot: this.root(), dir: this.dir(rec) };
-      if (rec.from === null || !ready(at.dir)) {
-        throw new WorktreeError("this task has no copy yet: nothing was done in it");
-      }
-      const left = markedIn(at.dir, rec.mixed);
-      if (left.length > 0) {
-        throw new WorktreeError(
-          `conflict markers are left in ${listed(left)}: ask the agent to finish them`,
-        );
-      }
-      if ((await commitAll({ ...at, message: this.message(chat, rec) })) !== null) {
-        rec.at = unixNow();
-        this.save();
-      }
-      return fn(rec, at);
+  leave(chat: string): void {
+    const record = this.recordOf(chat);
+    if (record === null) return;
+    record.chats = record.chats.filter((other) => other !== chat);
+    if (record.chats.length === 0) this.records.splice(this.records.indexOf(record), 1);
+    this.save();
+  }
+
+  private async refreshHost(record: CopyRecord, declared: checks.GitDecl | null): Promise<void> {
+    const hasHost: boolean = (await this.gitHostOf(declared?.remote ?? DEFAULT_REMOTE)) !== null;
+    if (hasHost === record.host) return;
+    record.host = hasHost;
+    this.save();
+  }
+
+  private async startFrom(chat: string, record: CopyRecord): Promise<void> {
+    const { repo, notify } = this.dependencies;
+    record.base = await branchOf(repo);
+    record.from = await headOf(repo);
+    if (record.from === null) throw new WorktreeError("the folder has no commit yet");
+    this.save();
+    const left: number = await uncommittedCount(repo);
+    const verb: string = left === 1 ? "is" : "are";
+    const missing: string =
+      left > 0
+        ? `; it starts from your last commit, so the ${filesCount(left)} you have not committed ${verb} not in it`
+        : "";
+    await notify(
+      chat,
+      `this task works in its own copy of the code, on branch ${record.branch}${missing}`,
+    );
+  }
+
+  private async createCopy({
+    chat,
+    record,
+    declared,
+    signal,
+  }: {
+    chat: string;
+    record: CopyRecord;
+    declared: checks.GitDecl | null;
+    signal: AbortSignal | undefined;
+  }): Promise<void> {
+    if (declared?.setup) {
+      await this.dependencies.notify(chat, `setting the copy up: ${declared.setup.join(" ")}`);
+    }
+    await createLocalWorktree({
+      repo: this.dependencies.repo,
+      worktreesRoot: this.worktreesRoot(),
+      dir: this.dirOf(record),
+      branch: record.branch,
+      setup: declared?.setup ?? null,
+      setupTimeoutS: declared?.setupTimeoutS,
+      signal,
     });
   }
 
-  /** What the next commit of the copy says: the first thing asked since the last one. */
-  private message(chat: string, rec: Rec): string {
-    const next = this.d.asked(chat).find((m) => (m.at ?? 0) > (rec.at ?? 0));
-    if (next === undefined && rec.mixed.length > 0) return "Put together with the project's folder";
-    return redactTokens(subjectOf(next?.text ?? this.d.title(chat)));
+  private async baseBranch(record: CopyRecord, declared: checks.GitDecl | null): Promise<string> {
+    const { repo } = this.dependencies;
+    const remote: string = declared?.remote ?? DEFAULT_REMOTE;
+    if (declared?.base) return declared.base;
+    const isOnRemote: boolean =
+      record.base !== null && (await resolveBaseRef(repo, remote, record.base)) !== null;
+    return isOnRemote && record.base !== null ? record.base : await defaultBase(repo, remote);
   }
 
-  private of(chat: string): Rec | null {
-    return this.recs.find((r) => r.chats.includes(chat)) ?? null;
+  private async pushRequest(target: PushTarget): Promise<string> {
+    const { chat, record, paths, declared, gitHost } = target;
+    const base: string = await this.baseBranch(record, declared);
+    await commitAndPush({
+      ...paths,
+      branch: record.branch,
+      base,
+      remote: declared?.remote ?? DEFAULT_REMOTE,
+      url: gitHost.url,
+      message: this.commitMessage(chat, record),
+      auth: gitHost.auth,
+    });
+    const open = await gitHost.host.findOpenMergeRequest(record.branch, base);
+    const pullRequest: PullRequest = open ?? (await this.createRequest(target, base));
+    record.pr = { ref: pullRequest.ref, url: pullRequest.url };
+    record.mixed = [];
+    this.save();
+    return open
+      ? `pushed to ${pullRequest.ref}: ${pullRequest.url}`
+      : `opened ${pullRequest.ref}: ${pullRequest.url}`;
   }
 
-  private root(): string {
-    return path.join(projectDir(this.d.repo), "worktrees");
+  private createRequest(target: PushTarget, base: string): Promise<PullRequest> {
+    const { chat, record, declared, gitHost } = target;
+    const { title, asked } = this.dependencies;
+    const firstAsked: string = (asked(chat)[0]?.text ?? title(chat)).trim();
+    return gitHost.host.openMergeRequest({
+      branch: record.branch,
+      base,
+      title: subjectOf(this.published(title(chat))),
+      body: `Asked for in luxebots:\n\n${this.published(firstAsked).replace(/^/gm, "> ")}`,
+      draft: declared?.draft ?? false,
+      labels: declared?.labels ?? [],
+    });
   }
 
-  private dir(rec: Rec): string {
-    return path.join(this.root(), rec.id);
+  private async job<Result>(
+    chat: string,
+    work: (job: CopyJob) => Promise<Result>,
+  ): Promise<Result> {
+    const record = this.recordOf(chat);
+    if (record === null) throw new WorktreeError("this chat works in your folder, not in a copy");
+    return this.lockOf(record).run(async () => {
+      const paths: CopyPaths = {
+        repo: this.dependencies.repo,
+        worktreesRoot: this.worktreesRoot(),
+        dir: this.dirOf(record),
+      };
+      const from: string | null = record.from;
+      if (from === null || !isWorktreeReady(paths.dir)) {
+        throw new WorktreeError("this task has no copy yet: nothing was done in it");
+      }
+      await this.commitWork(chat, record, paths);
+      return work({ record, from, paths });
+    });
   }
 
-  private lock(rec: Rec): Lock {
-    let lock = this.locks.get(rec.id);
-    if (lock === undefined) {
-      lock = new Lock();
-      this.locks.set(rec.id, lock);
+  private async commitWork(chat: string, record: CopyRecord, paths: CopyPaths): Promise<void> {
+    const left: string[] = filesWithConflictMarkers(paths.dir, record.mixed);
+    if (left.length > 0) {
+      throw new WorktreeError(
+        `conflict markers are left in ${listFiles(left)}: ask the agent to finish them`,
+      );
     }
+    if ((await commitAll({ ...paths, message: this.commitMessage(chat, record) })) === null) return;
+    record.at = unixNow();
+    record.askedId = this.dependencies.asked(chat).at(-1)?.id ?? record.askedId;
+    this.save();
+  }
+
+  private commitMessage(chat: string, record: CopyRecord): string {
+    const next = this.dependencies.asked(chat).find(askedAfterCommit(record));
+    if (next === undefined && record.mixed.length > 0) {
+      return "Put together with the project's folder";
+    }
+    return subjectOf(this.published(next?.text ?? this.dependencies.title(chat)));
+  }
+
+  private published(text: string): string {
+    return redactTokens(text, this.dependencies.secrets?.());
+  }
+
+  private recordOf(chat: string): CopyRecord | null {
+    return this.records.find((record) => record.chats.includes(chat)) ?? null;
+  }
+
+  private worktreesRoot(): string {
+    return path.join(projectDir(this.dependencies.repo), "worktrees");
+  }
+
+  private dirOf(record: CopyRecord): string {
+    return path.join(this.worktreesRoot(), record.id);
+  }
+
+  private lockOf(record: CopyRecord): Lock {
+    const lock = getOrCreate(this.locks, record.id, () => new Lock());
     return lock;
   }
 
-  /** The repo's `[git]` table; null: none, or its checks file may not be read (a repo not trusted). */
-  private declared(): checks.GitDecl | null {
-    return checks.loadOrNone(this.d.repo)?.git ?? null;
+  private declaredGit(): checks.GitDecl | null {
+    const { repo, trust } = this.dependencies;
+    return checks.loadOrNone(repo, { refusal: trust.refusal })?.git ?? null;
   }
 
-  private async host(remote: string): Promise<Resolved | null> {
-    const url = this.d.git === null ? null : await remoteUrl(this.d.repo, remote);
-    return url === null ? null : (this.d.git?.resolve(url) ?? null);
+  private async gitHostOf(remote: string): Promise<Resolved | null> {
+    const { git, repo } = this.dependencies;
+    if (git === null) return null;
+    const url: string | null = await remoteUrl(repo, remote);
+    return url === null ? null : git.resolve(url);
   }
 
   private save(): void {
-    writeJson(this.d.file, this.recs);
+    writeJson(this.dependencies.file, this.records);
   }
 }
 
-/** The first line of `title` as a commit's subject. */
 function subjectOf(title: string): string {
-  const line = title.trim().split("\n")[0].replace(/\s+/g, " ");
-  return line === ""
-    ? "Changes made in luxebots"
-    : line.length > 72
-      ? `${line.slice(0, 71)}…`
-      : line;
+  const line: string = title.trim().split("\n")[0].replace(/\s+/g, " ");
+  if (line === "") return "Changes made in luxebots";
+  return line.length > MAX_SUBJECT_LENGTH ? `${line.slice(0, MAX_SUBJECT_LENGTH - 1)}…` : line;
 }

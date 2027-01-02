@@ -1,392 +1,465 @@
-/**
- * What a known CLI's output says, read without a model: a test run's pass count, the errors a type check
- * found, a build's time. `reader` takes a command's text as it comes; `viewOf` reads a finished output.
- * The views are `JobView`s (`wire.ts`): the harness's live checks and the chat's Bash blocks show them.
- * Pure: no I/O, no clock.
- */
 import type { JobView } from "../core/wire.ts";
 
-type Stat = { label: string; value: string };
+interface Stat {
+  readonly label: string;
+  readonly value: string;
+}
 type Meter = NonNullable<JobView["meter"]>;
 type Kind = "error" | "warning";
 
-/** One command's output, fed as it comes; `view()` at any time. A last line with no newline yet is not read by a CLI's rules. */
 export interface OutputReader {
   feed(text: string): void;
   view(): JobView | null;
 }
 
-/** A CLI the module knows: the command that runs it, and what its output says so far. */
-interface Tool {
-  /** Prefixes a stat label another tool's stat shares. */
-  name: string;
-  cmd: RegExp;
-  active: boolean;
-  /** Reads one line; true when the line is worth showing as the stage. */
-  line(l: string): boolean;
-  /** A `Found N errors.` or `Found N warnings.` line that is this tool's. */
-  found?(kind: Kind, n: number): void;
-  meter?: Meter;
+interface CliReader {
+  readonly name: string;
+  readonly command: RegExp;
+  isActive: boolean;
+  line(line: string): boolean;
+  found?(kind: Kind, count: number): void;
+  readonly meter?: Meter;
   stats(): Stat[];
-  glance?: string;
+  readonly glance?: string;
 }
 
-const STAGE_MAX = 200;
-const STATS_MAX = 6;
-const ESC = String.fromCharCode(27);
+const MAX_STAGE_CHARS = 200;
+const MAX_STATS = 6;
+const ESC: string = String.fromCharCode(27);
 const ANSI = new RegExp(`${ESC}\\[[0-9;?]*[ -/]*[@-~]`, "g");
 const FOUND = /^Found (\d+) (error|warning)s?\.$/;
 const CHECKED = /^Checked (\d+) files? in /;
 const RUFF_LINE = /^\S+:\d+:\d+: [A-Z]+\d+ |^All checks passed!$|^\[\*\] \d+ fixable/;
 
-/** A line as a terminal shows it: no colour codes, and a progress line redrawn with `\r` keeps its last draw. */
-function clean(raw: string): string {
-  const s = raw.replace(ANSI, "").replace(/\r+$/, "");
-  return s.slice(s.lastIndexOf("\r") + 1);
+function asShown(raw: string): string {
+  const plain = raw.replace(ANSI, "").replace(/\r+$/, "");
+  return plain.slice(plain.lastIndexOf("\r") + 1);
 }
 
-/** `node --test`, `npm test`: the spec reporter's ✔ ✖ ﹣ lines and its `ℹ` summary. */
-function nodeTest(): Tool {
-  let pass = 0;
-  let fail = 0;
-  let skipped = 0;
-  let total: number | null = null;
-  let seen = false;
-  let over = false; // the summary or the failing-tests list came: the lines before it were counted
-  const suites: string[] = [];
-  const tool: Tool = {
-    name: "node",
-    cmd: /\bnode\b.*--test\b|\bnpm\s+(?:run\s+)?test\b|\bnpm\s+t\b/,
-    active: false,
-    line(l) {
-      const sum = /^ℹ (tests|pass|fail|skipped) (\d+)$/.exec(l);
-      if (sum) {
-        const n = Number(sum[2]);
-        if (sum[1] === "tests") total = n;
-        else if (sum[1] === "pass") pass = n;
-        else if (sum[1] === "fail") fail = n;
-        else skipped = n;
-        tool.active = seen = over = true;
-        return false;
-      }
-      if (/^✖ failing tests:/.test(l)) {
-        over = true;
-        return false;
-      }
-      const m = /^(\s*)([▶✔✖﹣]) (.+)$/.exec(l);
-      if (!m || over) return false;
-      const [, indent, mark, rest] = m;
-      const hasTime = / \(\d+(?:\.\d+)?ms\)/.test(rest);
-      if (mark !== "﹣" && !hasTime && mark !== "▶") return false;
-      const name = rest.replace(/ \(\d+(?:\.\d+)?ms\).*$/, "").replace(/ # (?:SKIP|TODO).*$/, "");
-      const key = indent + name;
-      if (mark === "▶") {
-        suites.push(key);
-        return false;
-      }
-      const open = suites.lastIndexOf(key);
-      if (open >= 0) {
-        suites.length = open; // a suite closing, not a test
-        return false;
-      }
-      tool.active = seen = true;
-      if (mark === "✔") pass++;
-      else if (mark === "✖") fail++;
-      else skipped++;
-      return true;
-    },
-    get meter() {
-      return seen ? { label: "tests passed", done: pass, total } : undefined;
-    },
-    stats() {
-      if (!seen) return [];
-      const out = [{ label: "fail", value: String(fail) }];
-      if (skipped > 0) out.push({ label: "skipped", value: String(skipped) });
-      return out;
-    },
-  };
-  return tool;
-}
+const NODE_SUMMARY = /^ℹ (tests|pass|fail|skipped) (\d+)$/;
+const NODE_TIME = / \(\d+(?:\.\d+)?ms\)/;
 
-/** pytest: `-v` lines (`PASSED`), dot lines, `[ 45%]`, and the `== 3 failed, 120 passed in 4.20s ==` summary. */
-function pytest(): Tool {
-  const n = { passed: 0, failed: 0, skipped: 0, errors: 0 };
-  let total: number | null = null;
-  let pct: number | null = null;
-  let seen = false;
-  const tool: Tool = {
-    name: "pytest",
-    cmd: /\bpytest\b/,
-    active: false,
-    line(l) {
-      if (/^=+ test session starts =+$/.test(l)) {
-        tool.active = true;
-        return false;
-      }
-      const percent = /\[\s*(\d+)%\]\s*$/.exec(l);
-      const v = /^\S+::.+?\s+(PASSED|FAILED|SKIPPED|ERROR)\b/.exec(l);
-      const dots = /^\S+\.py\s+([.FEsxX]+)\s*(?:\[\s*\d+%\]\s*)?$/.exec(l);
-      if (v || dots) {
-        tool.active = seen = true;
-        if (percent) pct = Number(percent[1]);
-        for (const c of v ? [v[1]] : [...(dots as RegExpExecArray)[1]]) {
-          if (c === "PASSED" || c === ".") n.passed++;
-          else if (c === "FAILED" || c === "F") n.failed++;
-          else if (c === "ERROR" || c === "E") n.errors++;
-          else if (c === "SKIPPED" || c === "s") n.skipped++;
-        }
-        return true;
-      }
-      const sum = /^(=*) ?(\d+ [a-z]+(?:, \d+ [a-z]+)*) in \d+(?:\.\d+)?s\b/.exec(l);
-      if (!sum || !(sum[1] || tool.active)) return false;
-      const got = new Map<string, number>();
-      for (const [, count, word] of sum[2].matchAll(/(\d+) ([a-z]+)/g))
-        got.set(word, Number(count));
-      n.passed = got.get("passed") ?? 0;
-      n.failed = got.get("failed") ?? 0;
-      n.skipped = got.get("skipped") ?? 0;
-      n.errors = (got.get("error") ?? 0) + (got.get("errors") ?? 0);
-      const counted = ["passed", "failed", "skipped", "error", "errors", "xfailed", "xpassed"];
-      total = counted.reduce((sumOf, w) => sumOf + (got.get(w) ?? 0), 0);
-      tool.active = seen = true;
-      pct = null;
+class NodeTestReader implements CliReader {
+  readonly name: string = "node";
+  readonly command: RegExp = /\bnode\b.*--test\b|\bnpm\s+(?:run\s+)?test\b|\bnpm\s+t\b/;
+  isActive = false;
+  private passed = 0;
+  private failed = 0;
+  private skipped = 0;
+  private total: number | null = null;
+  private hasResults = false;
+  private isOver = false;
+  private readonly suites: string[] = [];
+
+  line(line: string): boolean {
+    const summary = NODE_SUMMARY.exec(line);
+    if (summary) {
+      this.summarize(summary[1], Number(summary[2]));
       return false;
-    },
-    get meter() {
-      return seen ? { label: "tests passed", done: n.passed, total } : undefined;
-    },
-    stats() {
-      if (!seen) return [];
-      const out = [{ label: "failed", value: String(n.failed) }];
-      if (n.skipped > 0) out.push({ label: "skipped", value: String(n.skipped) });
-      if (n.errors > 0) out.push({ label: "errors", value: String(n.errors) });
-      if (pct !== null) out.push({ label: "progress", value: `${pct}%` });
-      return out;
-    },
-  };
-  return tool;
-}
-
-/** tsc and `npm run check`: `error TS` lines counted, and `Found N errors in ...` as the final word. */
-function tsc(): Tool {
-  let counted = 0;
-  let found: number | null = null;
-  const tool: Tool = {
-    name: "tsc",
-    cmd: /\btsc\b|\bnpm\s+run\s+check\b/,
-    active: false,
-    line(l) {
-      const f = /^Found (\d+) errors? in /.exec(l);
-      if (f) {
-        found = Number(f[1]);
-        tool.active = true;
-        return false;
-      }
-      if (!/\berror TS\d+:/.test(l)) return false;
-      counted++;
-      tool.active = true;
-      return true;
-    },
-    found(kind, n) {
-      if (kind === "error") {
-        found = n;
-        tool.active = true;
-      }
-    },
-    stats: () => [{ label: "TS errors", value: String(found ?? counted) }],
-  };
-  return tool;
-}
-
-/** biome: `Checked N files`, then `Found N errors.` and `Found N warnings.`. */
-function biome(): Tool {
-  const got = new Map<string, string>();
-  const tool: Tool = {
-    name: "biome",
-    cmd: /\bbiome\b|\bnpm\s+run\s+lint\b/,
-    active: false,
-    line(l) {
-      const c = CHECKED.exec(l);
-      if (!c) return false;
-      got.set("files", c[1]);
-      tool.active = true;
-      return true;
-    },
-    found(kind, n) {
-      got.set(kind === "error" ? "errors" : "warnings", String(n));
-      tool.active = true;
-    },
-    stats: () =>
-      ["files", "errors", "warnings"].flatMap((k) =>
-        got.has(k) ? [{ label: k, value: got.get(k) as string }] : [],
-      ),
-  };
-  return tool;
-}
-
-/** ruff: `All checks passed!`, or the rule lines and `Found N errors.`. */
-function ruff(): Tool {
-  let errors: number | null = null;
-  const tool: Tool = {
-    name: "ruff",
-    cmd: /\bruff\b/,
-    active: false,
-    line(l) {
-      if (!RUFF_LINE.test(l)) return false;
-      tool.active = true;
-      if (/^All checks passed!$/.test(l)) errors = 0;
-      else if (!l.startsWith("[*]")) errors = (errors ?? 0) + 1;
-      return false;
-    },
-    found(kind, n) {
-      tool.active = true;
-      if (kind === "error") errors = n;
-    },
-    stats: () => (errors === null ? [] : [{ label: "ruff errors", value: String(errors) }]),
-  };
-  return tool;
-}
-
-/** eslint: `✖ N problems (E errors, W warnings)`. */
-function eslint(): Tool {
-  let sum: RegExpExecArray | null = null;
-  const tool: Tool = {
-    name: "eslint",
-    cmd: /\beslint\b/,
-    active: false,
-    line(l) {
-      const m = /^✖ \d+ problems? \((\d+) errors?, (\d+) warnings?\)/.exec(l);
-      if (m) {
-        sum = m;
-        tool.active = true;
-      }
-      return false;
-    },
-    stats: () =>
-      sum
-        ? [
-            { label: "errors", value: sum[1] },
-            { label: "warnings", value: sum[2] },
-          ]
-        : [],
-  };
-  return tool;
-}
-
-/** vite build: `✓ N modules transformed.` and `✓ built in 3.41s`. */
-function vite(): Tool {
-  let modules: string | null = null;
-  const tool: Tool = {
-    name: "vite",
-    cmd: /\bvite\b/,
-    active: false,
-    line(l) {
-      const m = /^✓ (\d+) modules transformed\./.exec(l);
-      if (m) modules = m[1];
-      const built = /^✓ built in (\S+)$/.exec(l);
-      if (built) tool.glance = `built in ${built[1]}`;
-      if (!m && !built && !/^(?:transforming|rendering chunks|computing gzip)/.test(l))
-        return false;
-      tool.active = true;
-      return true;
-    },
-    stats: () => (modules === null ? [] : [{ label: "modules", value: modules }]),
-  };
-  return tool;
-}
-
-function read(command: string, fallback: boolean): OutputReader {
-  const [nodeT, pytestT, tscT, biomeT, ruffT, eslintT, viteT] = [
-    nodeTest(),
-    pytest(),
-    tsc(),
-    biome(),
-    ruff(),
-    eslint(),
-    vite(),
-  ];
-  const tools = [nodeT, pytestT, tscT, biomeT, ruffT, eslintT, viteT];
-  // the tools the command names, in its order; a tool whose output shows up later joins after them
-  const order: Tool[] = tools
-    .map((t) => ({ t, at: t.cmd.exec(command)?.index }))
-    .filter((x): x is { t: Tool; at: number } => x.at !== undefined)
-    .sort((a, b) => a.at - b.at)
-    .map((x) => x.t);
-  for (const t of order) t.active = true;
-  let pending = "";
-  let lines = 0;
-  let last = "";
-  let stage = "";
-  let linter: Tool | undefined; // the linter whose output a bare `Found N errors.` follows
-
-  function take(l: string): void {
-    lines++;
-    if (l.trim() !== "") last = l.trim();
-    if (CHECKED.test(l)) linter = biomeT;
-    else if (RUFF_LINE.test(l)) linter = ruffT;
-    const f = FOUND.exec(l);
-    if (f) {
-      const target = linter ?? [ruffT, biomeT, tscT].find((t) => t.active);
-      target?.found?.(f[2] as Kind, Number(f[1]));
-    } else {
-      for (const t of tools) if (t.line(l)) stage = l.trim();
     }
-    for (const t of tools) if (t.active && !order.includes(t)) order.push(t);
+    if (/^✖ failing tests:/.test(line)) {
+      this.isOver = true;
+      return false;
+    }
+    const marked = /^(\s*)([▶✔✖﹣]) (.+)$/.exec(line);
+    if (!marked || this.isOver) return false;
+    const [, indent, mark, rest] = marked;
+    return this.result(indent, mark, rest);
   }
 
-  return {
-    feed(text) {
-      const parts = (pending + text).split("\n");
-      pending = parts.pop() ?? "";
-      for (const raw of parts) take(clean(raw));
-    },
-    view() {
-      const tail = clean(pending).trim();
-      const latest = tail || last;
-      if (order.length === 0) {
-        if (!fallback) return null;
-        const n = lines + (tail ? 1 : 0);
-        const view: JobView = {
-          stats: [{ label: "lines", value: String(n) }],
-          glance: `lines ${n}`,
-        };
-        if (latest) view.stage = latest.slice(0, STAGE_MAX);
-        return view;
-      }
-      const meter = order.find((t) => t.meter)?.meter;
-      const all = order.flatMap((t) => t.stats().map((s) => ({ ...s, tool: t.name })));
-      const stats = all
-        .map(({ label, value, tool }) => ({
-          label:
-            all.filter((s) => s.label === label).length > 1 && !label.startsWith(tool)
-              ? `${tool} ${label}`
-              : label,
-          value,
-        }))
-        .slice(0, STATS_MAX);
-      const view: JobView = {};
-      if (meter) view.meter = meter;
-      if (stats.length) view.stats = stats;
-      const glance = meter
-        ? `${meter.label} ${meter.done}${meter.total === null ? "" : `/${meter.total}`}`
-        : (order.find((t) => t.glance)?.glance ??
-          (stats[0] ? `${stats[0].label} ${stats[0].value}` : undefined));
-      if (glance) view.glance = glance;
-      const shown = (stage || latest).slice(0, STAGE_MAX);
-      if (shown) view.stage = shown;
-      return view;
-    },
+  private summarize(key: string, count: number): void {
+    if (key === "tests") this.total = count;
+    else if (key === "pass") this.passed = count;
+    else if (key === "fail") this.failed = count;
+    else this.skipped = count;
+    this.isActive = true;
+    this.hasResults = true;
+    this.isOver = true;
+  }
+
+  private result(indent: string, mark: string, rest: string): boolean {
+    if (mark !== "﹣" && mark !== "▶" && !NODE_TIME.test(rest)) return false;
+    const name = rest.replace(/ \(\d+(?:\.\d+)?ms\).*$/, "").replace(/ # (?:SKIP|TODO).*$/, "");
+    if (mark === "▶") {
+      this.suites.push(indent + name);
+      return false;
+    }
+    const openSuite = this.suites.lastIndexOf(indent + name);
+    if (openSuite >= 0) {
+      this.suites.length = openSuite;
+      return false;
+    }
+    this.isActive = true;
+    this.hasResults = true;
+    if (mark === "✔") this.passed++;
+    else if (mark === "✖") this.failed++;
+    else this.skipped++;
+    return true;
+  }
+
+  get meter(): Meter | undefined {
+    return this.hasResults
+      ? { label: "tests passed", done: this.passed, total: this.total }
+      : undefined;
+  }
+
+  stats(): Stat[] {
+    if (!this.hasResults) return [];
+    const stats: Stat[] = [{ label: "fail", value: String(this.failed) }];
+    if (this.skipped > 0) stats.push({ label: "skipped", value: String(this.skipped) });
+    return stats;
+  }
+}
+
+type PytestCount = "passed" | "failed" | "skipped" | "errors";
+
+const PYTEST_OUTCOMES: Record<string, PytestCount> = {
+  PASSED: "passed",
+  ".": "passed",
+  FAILED: "failed",
+  F: "failed",
+  ERROR: "errors",
+  E: "errors",
+  SKIPPED: "skipped",
+  s: "skipped",
+};
+const PYTEST_VERBOSE = /^\S+::.+?\s+(PASSED|FAILED|SKIPPED|ERROR)\b/;
+const PYTEST_DOTS = /^\S+\.py\s+([.FEsxX]+)\s*(?:\[\s*\d+%\]\s*)?$/;
+const PYTEST_SUMMARY = /^(=*) ?(\d+ [a-z]+(?:, \d+ [a-z]+)*) in \d+(?:\.\d+)?s\b/;
+const PYTEST_TOTAL_WORDS: readonly string[] = [
+  "passed",
+  "failed",
+  "skipped",
+  "error",
+  "errors",
+  "xfailed",
+  "xpassed",
+];
+
+function outcomesOf(line: string): string[] | null {
+  const verbose = PYTEST_VERBOSE.exec(line);
+  if (verbose) return [verbose[1]];
+  const dots = PYTEST_DOTS.exec(line);
+  return dots ? [...dots[1]] : null;
+}
+
+class PytestReader implements CliReader {
+  readonly name: string = "pytest";
+  readonly command: RegExp = /\bpytest\b/;
+  isActive = false;
+  private readonly counts: Record<PytestCount, number> = {
+    passed: 0,
+    failed: 0,
+    skipped: 0,
+    errors: 0,
   };
+  private total: number | null = null;
+  private percent: number | null = null;
+  private hasResults = false;
+
+  line(line: string): boolean {
+    if (/^=+ test session starts =+$/.test(line)) {
+      this.isActive = true;
+      return false;
+    }
+    const outcomes = outcomesOf(line);
+    if (outcomes === null) {
+      this.summarize(line);
+      return false;
+    }
+    this.count(line, outcomes);
+    return true;
+  }
+
+  private count(line: string, outcomes: string[]): void {
+    this.isActive = true;
+    this.hasResults = true;
+    const percent = /\[\s*(\d+)%\]\s*$/.exec(line);
+    if (percent) this.percent = Number(percent[1]);
+    for (const outcome of outcomes) {
+      const count = PYTEST_OUTCOMES[outcome];
+      if (count) this.counts[count]++;
+    }
+  }
+
+  private summarize(line: string): void {
+    const summary = PYTEST_SUMMARY.exec(line);
+    if (!summary || !(summary[1] || this.isActive)) return;
+    const found = new Map<string, number>();
+    for (const [, count, word] of summary[2].matchAll(/(\d+) ([a-z]+)/g))
+      found.set(word, Number(count));
+    this.counts.passed = found.get("passed") ?? 0;
+    this.counts.failed = found.get("failed") ?? 0;
+    this.counts.skipped = found.get("skipped") ?? 0;
+    this.counts.errors = (found.get("error") ?? 0) + (found.get("errors") ?? 0);
+    this.total = PYTEST_TOTAL_WORDS.reduce((total, word) => total + (found.get(word) ?? 0), 0);
+    this.isActive = true;
+    this.hasResults = true;
+    this.percent = null;
+  }
+
+  get meter(): Meter | undefined {
+    return this.hasResults
+      ? { label: "tests passed", done: this.counts.passed, total: this.total }
+      : undefined;
+  }
+
+  stats(): Stat[] {
+    if (!this.hasResults) return [];
+    const { failed, skipped, errors } = this.counts;
+    const stats: Stat[] = [{ label: "failed", value: String(failed) }];
+    if (skipped > 0) stats.push({ label: "skipped", value: String(skipped) });
+    if (errors > 0) stats.push({ label: "errors", value: String(errors) });
+    if (this.percent !== null) stats.push({ label: "progress", value: `${this.percent}%` });
+    return stats;
+  }
 }
 
-/** A reader for `command`: the known CLIs it recognises plus the fallback (`lines N`, last line). */
+class TscReader implements CliReader {
+  readonly name: string = "tsc";
+  readonly command: RegExp = /\btsc\b|\bnpm\s+run\s+check\b/;
+  isActive = false;
+  private counted = 0;
+  private reported: number | null = null;
+
+  line(line: string): boolean {
+    const summary = /^Found (\d+) errors? in /.exec(line);
+    if (summary) {
+      this.reported = Number(summary[1]);
+      this.isActive = true;
+      return false;
+    }
+    if (!/\berror TS\d+:/.test(line)) return false;
+    this.counted++;
+    this.isActive = true;
+    return true;
+  }
+
+  found(kind: Kind, count: number): void {
+    if (kind !== "error") return;
+    this.reported = count;
+    this.isActive = true;
+  }
+
+  stats(): Stat[] {
+    return [{ label: "TS errors", value: String(this.reported ?? this.counted) }];
+  }
+}
+
+class BiomeReader implements CliReader {
+  readonly name: string = "biome";
+  readonly command: RegExp = /\bbiome\b|\bnpm\s+run\s+lint\b/;
+  isActive = false;
+  private readonly counts: Map<string, string> = new Map();
+
+  line(line: string): boolean {
+    const checked = CHECKED.exec(line);
+    if (!checked) return false;
+    this.counts.set("files", checked[1]);
+    this.isActive = true;
+    return true;
+  }
+
+  found(kind: Kind, count: number): void {
+    this.counts.set(kind === "error" ? "errors" : "warnings", String(count));
+    this.isActive = true;
+  }
+
+  stats(): Stat[] {
+    return ["files", "errors", "warnings"].flatMap((label) => {
+      const value = this.counts.get(label);
+      return value === undefined ? [] : [{ label, value }];
+    });
+  }
+}
+
+class RuffReader implements CliReader {
+  readonly name: string = "ruff";
+  readonly command: RegExp = /\bruff\b/;
+  isActive = false;
+  private errors: number | null = null;
+
+  line(line: string): boolean {
+    if (!RUFF_LINE.test(line)) return false;
+    this.isActive = true;
+    if (/^All checks passed!$/.test(line)) this.errors = 0;
+    else if (!line.startsWith("[*]")) this.errors = (this.errors ?? 0) + 1;
+    return false;
+  }
+
+  found(kind: Kind, count: number): void {
+    this.isActive = true;
+    if (kind === "error") this.errors = count;
+  }
+
+  stats(): Stat[] {
+    return this.errors === null ? [] : [{ label: "ruff errors", value: String(this.errors) }];
+  }
+}
+
+class EslintReader implements CliReader {
+  readonly name: string = "eslint";
+  readonly command: RegExp = /\beslint\b/;
+  isActive = false;
+  private summary: RegExpExecArray | null = null;
+
+  line(line: string): boolean {
+    const summary = /^✖ \d+ problems? \((\d+) errors?, (\d+) warnings?\)/.exec(line);
+    if (summary) {
+      this.summary = summary;
+      this.isActive = true;
+    }
+    return false;
+  }
+
+  stats(): Stat[] {
+    if (!this.summary) return [];
+    return [
+      { label: "errors", value: this.summary[1] },
+      { label: "warnings", value: this.summary[2] },
+    ];
+  }
+}
+
+class ViteReader implements CliReader {
+  readonly name: string = "vite";
+  readonly command: RegExp = /\bvite\b/;
+  isActive = false;
+  glance: string | undefined;
+  private modules: string | null = null;
+
+  line(line: string): boolean {
+    const transformed = /^✓ (\d+) modules transformed\./.exec(line);
+    if (transformed) this.modules = transformed[1];
+    const built = /^✓ built in (\S+)$/.exec(line);
+    if (built) this.glance = `built in ${built[1]}`;
+    const isProgress = /^(?:transforming|rendering chunks|computing gzip)/.test(line);
+    if (!transformed && !built && !isProgress) return false;
+    this.isActive = true;
+    return true;
+  }
+
+  stats(): Stat[] {
+    return this.modules === null ? [] : [{ label: "modules", value: this.modules }];
+  }
+}
+
+function namedIn(command: string, tools: CliReader[]): CliReader[] {
+  return tools
+    .flatMap((tool) => {
+      const position = tool.command.exec(command)?.index;
+      return position === undefined ? [] : [{ tool, position }];
+    })
+    .sort((first, second) => first.position - second.position)
+    .map(({ tool }) => tool);
+}
+
+function labelledStats(tools: CliReader[]): Stat[] {
+  const all = tools.flatMap((tool) => tool.stats().map((stat) => ({ ...stat, tool: tool.name })));
+  return all
+    .map(({ label, value, tool }) => {
+      const isShared = all.filter((stat) => stat.label === label).length > 1;
+      return { label: isShared && !label.startsWith(tool) ? `${tool} ${label}` : label, value };
+    })
+    .slice(0, MAX_STATS);
+}
+
+function glanceOf(meter: Meter | undefined, tools: CliReader[], stats: Stat[]): string | undefined {
+  if (meter) {
+    const total = meter.total === null ? "" : `/${meter.total}`;
+    return `${meter.label} ${meter.done}${total}`;
+  }
+  const own = tools.find((tool) => tool.glance)?.glance;
+  return own ?? (stats[0] ? `${stats[0].label} ${stats[0].value}` : undefined);
+}
+
+class CommandOutput implements OutputReader {
+  private readonly hasFallback: boolean;
+  private readonly tscReader: TscReader = new TscReader();
+  private readonly biomeReader: BiomeReader = new BiomeReader();
+  private readonly ruffReader: RuffReader = new RuffReader();
+  private readonly tools: CliReader[];
+  private readonly shown: CliReader[];
+  private pending = "";
+  private lineCount = 0;
+  private lastLine = "";
+  private stage = "";
+  private linter: CliReader | undefined;
+
+  constructor(command: string, { hasFallback }: { hasFallback: boolean }) {
+    this.hasFallback = hasFallback;
+    this.tools = [
+      new NodeTestReader(),
+      new PytestReader(),
+      this.tscReader,
+      this.biomeReader,
+      this.ruffReader,
+      new EslintReader(),
+      new ViteReader(),
+    ];
+    this.shown = namedIn(command, this.tools);
+    for (const tool of this.shown) tool.isActive = true;
+  }
+
+  feed(text: string): void {
+    const parts = (this.pending + text).split("\n");
+    this.pending = parts.pop() ?? "";
+    for (const raw of parts) this.take(asShown(raw));
+  }
+
+  private take(line: string): void {
+    this.lineCount++;
+    if (line.trim() !== "") this.lastLine = line.trim();
+    if (CHECKED.test(line)) this.linter = this.biomeReader;
+    else if (RUFF_LINE.test(line)) this.linter = this.ruffReader;
+    const found = FOUND.exec(line);
+    if (found) this.tellFound(found[2] as Kind, Number(found[1]));
+    else for (const tool of this.tools) if (tool.line(line)) this.stage = line.trim();
+    for (const tool of this.tools)
+      if (tool.isActive && !this.shown.includes(tool)) this.shown.push(tool);
+  }
+
+  private tellFound(kind: Kind, count: number): void {
+    const active = [this.ruffReader, this.biomeReader, this.tscReader].find(
+      (tool) => tool.isActive,
+    );
+    (this.linter ?? active)?.found?.(kind, count);
+  }
+
+  view(): JobView | null {
+    const tail = asShown(this.pending).trim();
+    const latest = tail || this.lastLine;
+    if (this.shown.length > 0) return this.toolsView(latest);
+    if (!this.hasFallback) return null;
+    const count = this.lineCount + (tail ? 1 : 0);
+    const view: JobView = {
+      stats: [{ label: "lines", value: String(count) }],
+      glance: `lines ${count}`,
+    };
+    if (latest) view.stage = latest.slice(0, MAX_STAGE_CHARS);
+    return view;
+  }
+
+  private toolsView(latest: string): JobView {
+    const meter = this.shown.find((tool) => tool.meter)?.meter;
+    const stats = labelledStats(this.shown);
+    const view: JobView = {};
+    if (meter) view.meter = meter;
+    if (stats.length) view.stats = stats;
+    const glance = glanceOf(meter, this.shown, stats);
+    if (glance) view.glance = glance;
+    const stage = (this.stage || latest).slice(0, MAX_STAGE_CHARS);
+    if (stage) view.stage = stage;
+    return view;
+  }
+}
+
 export function reader(command: string): OutputReader {
-  return read(command, true);
+  return new CommandOutput(command, { hasFallback: true });
 }
 
-/** What a finished output says, or null when no known CLI is in it (no fallback for a finished one). */
 export function viewOf(command: string, output: string): JobView | null {
-  const r = read(command, false);
-  r.feed(output.endsWith("\n") ? output : `${output}\n`);
-  return r.view();
+  const finished = new CommandOutput(command, { hasFallback: false });
+  finished.feed(output.endsWith("\n") ? output : `${output}\n`);
+  return finished.view();
 }

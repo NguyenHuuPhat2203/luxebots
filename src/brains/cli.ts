@@ -1,183 +1,248 @@
-/**
- * A model provider that is a command-line program run once per request (Template Method):
- * check what it cannot serve, build its prompt, start it, feed its JSON lines to a fold, stop it
- * on abort, and let the fold finish into a result. `CodexBrain` and `AntigravityBrain` say only
- * what differs: their command line, their environment, their fold, and which request fields they
- * cannot honour (`notes`).
- */
 import type { ChildProcess } from "node:child_process";
-import { closeSync, mkdtempSync, openSync, readFileSync, rmSync } from "node:fs";
+import { closeSync, openSync } from "node:fs";
+import { type FileHandle, mkdtemp, open, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { createInterface } from "node:readline";
+import { createInterface, type Interface } from "node:readline";
 import {
   type BrainRequest,
+  type BrainRequestFields,
   type BrainResult,
-  describe,
+  describeForHumans,
   newBrainRequest,
   newBrainResult,
-  type Trace,
+  PDF,
+  type TraceListener,
   type Usage,
   writesOrRuns,
 } from "../core/domain.ts";
-import { abortable, abortError } from "../std/aio.ts";
-import { errorText } from "../std/compat.ts";
-import { launch, stop } from "../std/proc.ts";
-import { Brain, BrainError, resultEvent, runCost, Unsupported } from "./brain.ts";
+import { abortError, untilAborted } from "../std/aio.ts";
+import { errorText } from "../std/errors.ts";
+import { launch, stopProcessTree } from "../std/proc.ts";
+import {
+  Brain,
+  BrainError,
+  type ProviderRoute,
+  resultEvent,
+  runCost,
+  UnsupportedRequestError,
+} from "./brain.ts";
 
-const TAIL = 800;
+const STDERR_TAIL_CHARS = 800;
+const MAX_UTF8_BYTES_PER_CHAR = 4;
 
 export const NO_USAGE: Usage = {
   input: 0,
-  cache_read: 0,
-  cache_write: 0,
-  cache_write_1h: 0,
+  cacheRead: 0,
+  cacheWrite: 0,
+  cacheWrite1h: 0,
   output: 0,
   context: 0,
 };
 
-/** What a request without any special ask looks like: the baseline for "was this field set". */
-export const PLAIN = newBrainRequest({ system_prompt: "", instruction: "", cwd: "" });
+const PLAIN_REQUEST: BrainRequest = newBrainRequest({
+  systemPrompt: "",
+  instruction: "",
+  cwd: "",
+});
 
-/** The note a request field earns in the prompt when the caller set it; null: the engine honours the field, or it needs none. */
-export type Note = ((request: BrainRequest) => string | null) | null;
+export type FieldNote = ((request: BrainRequest) => string | null) | null;
 
-/** One note or null for every `BrainRequest` field: a new field does not compile until each engine says what it does with it. */
-export type Notes = Readonly<Record<keyof BrainRequest, Note>>;
+export type Notes = Readonly<Record<keyof BrainRequestFields, FieldNote>>;
 
-export const named = (name: string, set: boolean): string | null => (set ? name : null);
+export const noteIfSet = (name: string, isSet: boolean): string | null => (isSet ? name : null);
 
-/**
- * What the request asks that a read-only CLI engine cannot do, field by field, as the prompt
- * names it, so the model does not plan with a team or a limit it does not have. The table names
- * every `BrainRequest` field: a new one does not compile until it is given a note or null. The
- * keys' order is the note's order; an engine spreads the table and overrides what it differs in
- * (`web`, `images`). A field counts when the caller set it: `max_calls`, `max_budget_usd` and
- * `sandbox` when they differ from `newBrainRequest`'s. `tools` is null (the engine's own sandbox
- * is the limit, and `refuse` takes the writers) and so is `claude_code` (Claude Code's repo
- * settings: no meaning here). `approval` is named when it asks (not `yolo`); `can_use_tool` is
- * its handler, so it is null.
- */
-export const READ_ONLY_NOTES = {
-  functions: (r) =>
-    r.functions.length > 0 ? `tools ${r.functions.map((f) => f.name).join(", ")}` : null,
-  subagents: (r) =>
-    r.subagents.length > 0 ? `subagents ${r.subagents.map((s) => s.name).join(", ")}` : null,
-  after_edits: (r) => named("after_edits", r.after_edits.length > 0),
-  max_calls: (r) => named("max_calls", r.max_calls !== PLAIN.max_calls),
-  max_budget_usd: (r) => named("max_budget_usd", r.max_budget_usd !== PLAIN.max_budget_usd),
-  sandbox: (r) => named("sandbox", JSON.stringify(r.sandbox) !== JSON.stringify(PLAIN.sandbox)),
-  cache_ttl: (r) => named("cache_ttl", r.cache_ttl !== null),
-  steers: (r) => named("steers", r.steers !== null),
-  on_delivered: null, // named with `steers`: the engine reads no message typed meanwhile, so a steer waits for the next turn
-  on_control: null, // named with `subagents`: it has none to stop
-  before_write: (r) => named("before_write", r.before_write !== null),
-  read_root: null, // refused in `refuse`: the engine reads the whole machine, so it cannot honour it
-  web: null, // no web tool here
-  watch_shell: null, // it only reads: none of its commands changes a file
-  before_stop: (r) => named("before_stop", r.before_stop !== null),
-  approval: (r) => named("approval", r.approval !== PLAIN.approval),
-  can_use_tool: null,
-  mcp: null, // the owner's MCP servers are for Claude's agents only (`/mcp` says so)
-  system_prompt: null,
+export const READ_ONLY_NOTES: Notes = {
+  functions: (request: BrainRequest): string | null =>
+    request.access.functions.length > 0
+      ? `tools ${request.access.functions.map((tool) => tool.name).join(", ")}`
+      : null,
+  subagents: (request: BrainRequest): string | null =>
+    request.access.subagents.length > 0
+      ? `subagents ${request.access.subagents.map((subagent) => subagent.name).join(", ")}`
+      : null,
+  afterEdits: (request: BrainRequest): string | null =>
+    noteIfSet("afterEdits", request.hooks.afterEdits.length > 0),
+  maxCalls: (request: BrainRequest): string | null =>
+    noteIfSet("maxCalls", request.limits.maxCalls !== PLAIN_REQUEST.limits.maxCalls),
+  maxBudgetUsd: (request: BrainRequest): string | null =>
+    noteIfSet("maxBudgetUsd", request.limits.maxBudgetUsd !== PLAIN_REQUEST.limits.maxBudgetUsd),
+  sandbox: (request: BrainRequest): string | null =>
+    noteIfSet(
+      "sandbox",
+      JSON.stringify(request.access.sandbox) !== JSON.stringify(PLAIN_REQUEST.access.sandbox),
+    ),
+  stateless: null,
+  liveText: null,
+  cacheTtl: (request: BrainRequest): string | null =>
+    noteIfSet("cacheTtl", request.session.cacheTtl !== null),
+  steers: (request: BrainRequest): string | null =>
+    noteIfSet("steers", request.live.steers !== null),
+  onDelivered: null,
+  onControl: null,
+  beforeWrite: (request: BrainRequest): string | null =>
+    noteIfSet("beforeWrite", request.hooks.beforeWrite !== null),
+  readRoot: null,
+  web: null,
+  watchShell: null,
+  beforeStop: (request: BrainRequest): string | null =>
+    noteIfSet("beforeStop", request.hooks.beforeStop !== null),
+  approval: (request: BrainRequest): string | null =>
+    noteIfSet("approval", request.access.approval !== PLAIN_REQUEST.access.approval),
+  canUseTool: null,
+  mcp: null,
+  systemPrompt: null,
   instruction: null,
   cwd: null,
   model: null,
   effort: null,
-  session_id: null,
-  fork: null, // only Claude Code copies a session; a Claude session id sent here is dropped by `ByModel`
+  sessionId: null,
+  fork: null,
   tools: null,
-  output_schema: null,
-  images: null,
-  claude_code: null,
-  trusted: null, // refused in `refuse` when false: the engine reads the repo's rules and files
-} satisfies Notes;
+  outputSchema: null,
+  images: (request: BrainRequest): string | null =>
+    noteIfSet(
+      "PDFs",
+      request.images.some((attachment) => attachment.mediaType === PDF),
+    ),
+  claudeCode: null,
+  trusted: null,
+};
 
-/** What distinguishes one CLI engine from another, as words and a table. */
-export interface Engine {
-  /** how its messages name it: `codex`, `google` */
+export type CliFamily = "openai" | "google";
+
+export function isFamilyModel(family: CliFamily, model: string): boolean {
+  return model === family || model.startsWith(`${family}/`);
+}
+
+export function namedModel(family: CliFamily, model: string): string | null {
+  return model.startsWith(`${family}/`) ? model.slice(family.length + 1) : null;
+}
+
+export interface CliRouteOptions {
   readonly name: string;
-  /** its sessions' prefix (`openai:<thread>`) */
+  readonly family: CliFamily;
+  readonly brain: Brain | null;
+}
+
+export function cliRoute({ name, family, brain }: CliRouteOptions): ProviderRoute {
+  return {
+    name,
+    owns: (model: string): boolean => isFamilyModel(family, model),
+    prefix: `${family}:`,
+    brain,
+  };
+}
+
+export interface Engine {
+  readonly name: string;
   readonly prefix: string;
-  /** what `Unsupported` says when its program is not on PATH */
   readonly notInstalled: string;
-  /** why it will not run in a repo that is not trusted (the UI adds the command to type) */
   readonly untrusted: string;
   readonly notes: Notes;
 }
 
-/** What `plan` hands the template: the process to start and the fold of its lines. */
-export interface Plan {
+export interface ProcessPlan {
   readonly argv: string[];
   readonly env: NodeJS.ProcessEnv;
-  /** what goes to its stdin, then it is closed */
   readonly stdin: string;
-  /** takes the run's credential out of text that may be shown */
   readonly scrub: (text: string) => string;
-  readonly run: Fold;
+  readonly fold: Fold;
 }
 
-/** Folds the JSON lines of one run into a result, tracing the visible ones. */
+export interface ProcessEnd {
+  readonly exitCode: number | null;
+  readonly stderrTail: string;
+  readonly durationMs: number;
+}
+
 export interface Fold {
   feed(line: string): void;
-  finish(code: number | null, tail: string, ms: number): BrainResult;
+  finish(end: ProcessEnd): BrainResult;
 }
 
-/** What `plan` knows of the request: the session to resume, the prompt, a folder of the run's own, where its trace goes. */
 export interface Launch {
   readonly request: BrainRequest;
-  readonly resume: string | null;
+  readonly resumeId: string | null;
   readonly prompt: string;
-  readonly tmp: string;
-  readonly trace: Trace | undefined;
+  readonly scratchDirectory: string;
+  readonly trace: TraceListener | undefined;
 }
 
-/** `text` with `key` replaced; unchanged when the run has no key. */
-export const scrubbing =
-  (key: string | null) =>
+export const keyScrubber =
+  (key: string | null): ((text: string) => string) =>
   (text: string): string =>
     key === null ? text : text.replaceAll(key, "[key]");
 
-/** One JSON object a program printed, or null for a log line among the events. */
 export function parseEvent<T extends object>(line: string): T | null {
-  let ev: unknown;
+  let event: unknown;
   try {
-    ev = JSON.parse(line);
+    event = JSON.parse(line);
   } catch {
     return null;
   }
-  return typeof ev === "object" && ev !== null && !Array.isArray(ev) ? (ev as T) : null; // the one cast: the boundary with the program
+  return typeof event === "object" && event !== null && !Array.isArray(event) ? (event as T) : null;
 }
 
-/** What a finished run has to say, before it becomes a result. */
 export interface Outcome {
-  readonly trace: Trace;
-  readonly session_id: string;
+  readonly trace: TraceListener;
+  readonly sessionId: string;
   readonly text: string;
   readonly structured: unknown;
   readonly error: string | null;
-  /** null: no turn completed */
   readonly usage: Usage | null;
-  readonly cost_usd: number;
-  readonly ms: number;
+  readonly costUsd: number;
+  readonly durationMs: number;
 }
 
-/** The last step of every fold: the cost and the `result` line, then the result. */
-export function conclude(o: Outcome): BrainResult {
-  const cost = runCost(o.usage ?? NO_USAGE, o.cost_usd, o.ms, o.error !== null);
+export function conclude(outcome: Outcome): BrainResult {
+  const { error, structured, usage } = outcome;
+  const cost: ReturnType<typeof runCost> = runCost(
+    usage ?? NO_USAGE,
+    outcome.costUsd,
+    outcome.durationMs,
+    error !== null,
+  );
   let shown: string | null = null;
-  if (o.error) shown = o.error;
-  else if (o.structured !== null) shown = describe(o.structured);
-  o.trace(resultEvent(cost, shown));
+  if (error) shown = error;
+  else if (structured !== null) shown = describeForHumans(structured);
+  outcome.trace(resultEvent(cost, shown));
   return newBrainResult({
-    session_id: o.session_id,
-    text: o.text,
-    structured: o.structured,
-    cost_usd: cost.cost_usd,
-    is_error: o.error !== null,
-    error: o.error,
-    usage: o.usage ?? {},
+    sessionId: outcome.sessionId,
+    text: outcome.text,
+    structured,
+    costUsd: cost.costUsd,
+    isError: error !== null,
+    error,
+    usage: usage ?? {},
   });
+}
+
+async function readTail(file: string): Promise<string> {
+  const handle: FileHandle = await open(file, "r");
+  try {
+    const { size } = await handle.stat();
+    const length: number = Math.min(size, STDERR_TAIL_CHARS * MAX_UTF8_BYTES_PER_CHAR);
+    const { buffer, bytesRead } = await handle.read(Buffer.alloc(length), 0, length, size - length);
+    return buffer.toString("utf8", 0, bytesRead).trim().slice(-STDERR_TAIL_CHARS);
+  } finally {
+    await handle.close();
+  }
+}
+
+function ignoreEarlyExit(): void {}
+
+async function feedOutput(child: ChildProcess, plan: ProcessPlan): Promise<void> {
+  const { stdout } = child;
+  if (stdout === null) throw new BrainError("the program was started without a stdout pipe");
+  const lines: Interface = createInterface({
+    input: stdout,
+    crlfDelay: Number.POSITIVE_INFINITY,
+  });
+  for await (const line of lines) plan.fold.feed(plan.scrub(line));
+  if (child.exitCode === null && child.signalCode === null) {
+    await new Promise((exited) => child.once("exit", exited));
+  }
 }
 
 export abstract class CliBrain extends Brain {
@@ -190,101 +255,103 @@ export abstract class CliBrain extends Brain {
     this.command = command;
   }
 
-  /** The process and the fold for this request; reads its credential here, at the point of use. */
-  protected abstract plan(launch: Launch): Plan;
+  protected abstract plan(launchPlan: Launch): ProcessPlan;
 
   override async run(
     request: BrainRequest,
-    trace?: Trace,
+    trace?: TraceListener,
     signal?: AbortSignal,
   ): Promise<BrainResult> {
     this.refuse(request);
-    const sid = request.session_id ?? "";
-    const resume = sid.startsWith(this.engine.prefix) ? sid.slice(this.engine.prefix.length) : null;
-    let prompt = request.instruction;
-    if (resume === null) prompt = `${request.system_prompt}\n\n${prompt}`;
-    const missing = Object.values(this.engine.notes).flatMap((note) =>
-      note === null ? [] : (note(request) ?? []),
-    );
-    if (missing.length > 0) prompt += `\n\n(Unavailable on this engine: ${missing.join("; ")}.)`;
-    const tmp = mkdtempSync(path.join(tmpdir(), `luxebots-${this.engine.name}-`));
+    const sessionId: string = request.session.sessionId ?? "";
+    const { prefix, name } = this.engine;
+    const resumeId: string | null = sessionId.startsWith(prefix)
+      ? sessionId.slice(prefix.length)
+      : null;
+    const prompt: string = this.promptFor(request, resumeId);
+    const scratchDirectory: string = await mkdtemp(path.join(tmpdir(), `luxebots-${name}-`));
     try {
-      return await this.exec(
-        this.plan({ request, resume, prompt, tmp, trace }),
+      const plan: ProcessPlan = this.plan({
         request,
-        tmp,
-        signal,
-      );
+        resumeId,
+        prompt,
+        scratchDirectory,
+        trace,
+      });
+      return await this.execute(plan, { cwd: request.cwd, scratchDirectory, signal });
     } finally {
-      rmSync(tmp, { recursive: true, force: true });
+      await rm(scratchDirectory, { recursive: true, force: true });
     }
   }
 
-  /** Throws `Unsupported` for what these engines never serve: they only read, inside a trusted repo. */
+  private promptFor(request: BrainRequest, resumeId: string | null): string {
+    const prompt: string =
+      resumeId === null ? `${request.systemPrompt}\n\n${request.instruction}` : request.instruction;
+    const unavailable: string[] = Object.values(this.engine.notes).flatMap((note) =>
+      note === null ? [] : (note(request) ?? []),
+    );
+    if (unavailable.length === 0) return prompt;
+    return `${prompt}\n\n(Unavailable on this engine: ${unavailable.join("; ")}.)`;
+  }
+
   private refuse(request: BrainRequest): void {
     const { name, untrusted, notInstalled } = this.engine;
-    if (this.command[0] === "") throw new Unsupported("not_installed", notInstalled);
-    const writing = request.tools.filter(writesOrRuns).sort();
+    if (this.command[0] === "") throw new UnsupportedRequestError("not_installed", notInstalled);
+    const writing: string[] = request.access.tools.filter(writesOrRuns).sort();
     if (writing.length > 0) {
-      throw new Unsupported(
+      throw new UnsupportedRequestError(
         "writes",
         `${name} runs read-only roles here; the role needs ${writing.join(", ")}`,
       );
     }
-    if (request.read_root !== null) {
-      throw new Unsupported(
+    if (request.access.readRoot !== null) {
+      throw new UnsupportedRequestError(
         "read_root",
         `${name} cannot keep its reads inside the repo, as this chat needs`,
       );
     }
-    if (!request.trusted) throw new Unsupported("untrusted", untrusted);
+    if (!request.access.trusted) throw new UnsupportedRequestError("untrusted", untrusted);
   }
 
-  private async exec(
-    plan: Plan,
-    request: BrainRequest,
-    tmp: string,
-    signal: AbortSignal | undefined,
+  private async execute(
+    plan: ProcessPlan,
+    run: { cwd: string; scratchDirectory: string; signal: AbortSignal | undefined },
   ): Promise<BrainResult> {
+    const { cwd, scratchDirectory, signal } = run;
     if (signal?.aborted) throw abortError(signal);
-    const started = performance.now();
-    const saidFile = path.join(tmp, "said.txt");
-    const said = openSync(saidFile, "w");
-    let proc: ChildProcess;
+    const startedAt: number = performance.now();
+    const stderrFile: string = path.join(scratchDirectory, "stderr.txt");
+    const child: ChildProcess = await this.start(plan, cwd, stderrFile);
     try {
-      proc = await launch(plan.argv[0], plan.argv.slice(1), {
-        cwd: request.cwd,
+      child.stdin?.on("error", ignoreEarlyExit);
+      child.stdin?.end(plan.stdin, "utf8");
+      await untilAborted(feedOutput(child, plan), signal);
+    } catch (error) {
+      await stopProcessTree(child);
+      throw error;
+    }
+    const stderrTail: string = plan.scrub(await readTail(stderrFile));
+    return plan.fold.finish({
+      exitCode: child.exitCode,
+      stderrTail,
+      durationMs: Math.trunc(performance.now() - startedAt),
+    });
+  }
+
+  private async start(plan: ProcessPlan, cwd: string, stderrFile: string): Promise<ChildProcess> {
+    const stderr: number = openSync(stderrFile, "w");
+    try {
+      return await launch(plan.argv[0], plan.argv.slice(1), {
+        cwd,
         env: plan.env,
-        stdio: ["pipe", "pipe", said],
+        stdio: ["pipe", "pipe", stderr],
       });
-    } catch (e) {
+    } catch (error) {
       throw new BrainError(
-        `${this.engine.name}: cannot start ${plan.argv[0]}: ${plan.scrub(errorText(e))}`,
+        `${this.engine.name}: cannot start ${plan.argv[0]}: ${plan.scrub(errorText(error))}`,
       );
     } finally {
-      closeSync(said);
+      closeSync(stderr);
     }
-    try {
-      const out = proc.stdout as NodeJS.ReadableStream;
-      const stdin = proc.stdin as NodeJS.WritableStream;
-      stdin.on("error", () => undefined); // it ended before reading all of it: its exit says why
-      stdin.end(plan.stdin, "utf8");
-      const lines = createInterface({ input: out, crlfDelay: Number.POSITIVE_INFINITY });
-      await abortable(
-        (async () => {
-          for await (const line of lines) plan.run.feed(line);
-          if (proc.exitCode === null && proc.signalCode === null) {
-            await new Promise((r) => proc.once("exit", r));
-          }
-        })(),
-        signal,
-      );
-    } catch (e) {
-      // the human pressed Stop (or we are being torn down)
-      await stop(proc);
-      throw e;
-    }
-    const tail = plan.scrub(readFileSync(saidFile, "utf8").trim().slice(-TAIL));
-    return plan.run.finish(proc.exitCode, tail, Math.trunc(performance.now() - started));
   }
 }

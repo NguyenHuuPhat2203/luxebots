@@ -1,101 +1,91 @@
-/**
- * The journal of the agents' memory notes: every version of a note that an agent, the human or the
- * `/memory` command left, who changed it and when, kept outside the notes' folder so the agents
- * never read it, with a restore to the text before any version and a write that refuses to
- * overwrite a note changed since the human opened it.
- */
-
-import { randomBytes } from "node:crypto";
-import {
-  appendFileSync,
-  mkdirSync,
-  readdirSync,
-  readFileSync,
-  renameSync,
-  rmSync,
-  statSync,
-  writeFileSync,
-} from "node:fs";
+import { appendFileSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import path from "node:path";
-import { readText, sha256Hex, unixNow } from "../std/compat.ts";
+import { unixNow } from "../std/dates.ts";
+import { isMissingFile, readText, sha256Hex, writeTextAtomic } from "../std/files.ts";
+import { isRecord } from "../std/values.ts";
 import type { NoteVersion } from "./wire.ts";
 
-/** Versions kept per note: a note an agent rewrites on every run must not grow the journal for good. */
-const KEEP = 50;
+const VERSIONS_KEPT_PER_NOTE: number = 50;
 
-/** What `sync` records a change made by hand or by a run it was not told about as. */
-export const OUTSIDE = "changed outside the panel";
+export const CHANGED_OUTSIDE: string = "changed outside the panel";
 
-/** A note's file name: a plain `.md` name, no path (the one rule of every route and command that names a note). */
 export function isNoteName(name: string): boolean {
   return /^[A-Za-z0-9_][A-Za-z0-9_.-]*\.md$/.test(name);
 }
 
-/** The hash a client sends back as `base`: sha256 of the note's text. */
-export function hash(text: string): string {
+export function noteHash(text: string): string {
   return sha256Hex(text);
 }
 
 type Entry = NoteVersion & { name: string };
-type Seen = { mtimeMs: number; size: number };
+
+interface SeenFile {
+  readonly mtimeMs: number;
+  readonly size: number;
+}
+
+function isEntry(value: unknown): value is Entry {
+  return isRecord(value) && typeof value.name === "string" && typeof value.n === "number";
+}
+
+function parseEntry(line: string): Entry | null {
+  if (!line) return null;
+  try {
+    const parsed: unknown = JSON.parse(line);
+    return isEntry(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+function orNullWhenMissing<Result>(read: () => Result): Result | null {
+  try {
+    return read();
+  } catch (error) {
+    if (isMissingFile(error)) return null;
+    throw error;
+  }
+}
+
+function toLine(entry: Entry): string {
+  return `${JSON.stringify(entry)}\n`;
+}
 
 export class NotesJournal {
-  private readonly log: Entry[] = [];
-  /** The file's mtime and size when its text was last compared: an unchanged file is not read again. */
-  private readonly seen = new Map<string, Seen>();
+  private readonly versions: Map<string, Entry[]> = new Map();
+  private readonly seen: Map<string, SeenFile> = new Map();
   private readonly notesDir: string;
   private readonly file: string;
   private readonly now: () => number;
 
-  /**
-   * @param notesDir the notes' folder (`*.md`)
-   * @param file the journal, NDJSON, one version per line; keep it outside `notesDir`
-   */
   constructor(notesDir: string, file: string, now: () => number = unixNow) {
     this.notesDir = notesDir;
     this.file = file;
     this.now = now;
-    let text = "";
-    try {
-      text = readFileSync(file, "utf-8");
-    } catch (e) {
-      if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
-    }
-    for (const line of text.split("\n")) {
-      if (!line) continue;
-      try {
-        this.log.push(JSON.parse(line) as Entry);
-      } catch {
-        // a line that does not parse is dropped: it is history, never worth refusing to start for
-      }
+    const journal: string = orNullWhenMissing(() => readFileSync(file, "utf-8")) ?? "";
+    for (const line of journal.split("\n")) {
+      const entry = parseEntry(line);
+      if (entry !== null) this.versionsOf(entry.name).push(entry);
     }
   }
 
-  /** Records every note that differs from its last known version as a version of its own, by `by`. */
-  sync(by: string): void {
-    const names = new Set(this.names());
-    for (const e of this.log) names.add(e.name);
-    for (const name of names) this.look(name, by);
+  sync(author: string): void {
+    for (const name of new Set([...this.names(), ...this.versions.keys()])) this.look(name, author);
   }
 
-  /** The versions of `name`, newest first. */
   history(name: string): NoteVersion[] {
-    return this.log
-      .filter((e) => e.name === name)
-      .reverse()
-      .map(({ name: _name, ...v }) => v);
+    const newestFirst: Entry[] = (this.versions.get(name) ?? []).toReversed();
+    return newestFirst.map(({ name: _name, ...version }) => version);
   }
 
-  /** Puts `name` back to its text before version `n`; false for a note or a version that is not there. */
-  restore(name: string, n: number): boolean {
-    const v = this.log.find((e) => e.name === name && e.n === n);
-    if (v === undefined) return false;
-    this.look(name, OUTSIDE);
-    this.put(name, v.before, "you");
+  restore(name: string, versionNumber: number): boolean {
+    const version = this.versions.get(name)?.find((entry) => entry.n === versionNumber);
+    if (version === undefined) return false;
+    this.look(name, CHANGED_OUTSIDE);
+    this.put(name, version.before, "you");
     return true;
   }
 
-  /** Writes `text` as `name` as "you", only when the note's hash is `base` (null: it must not exist). */
   write(name: string, text: string, base: string | null): "ok" | "stale" | "bad" {
     if (!isNoteName(name)) return "bad";
     if (!this.holds(name, base)) return "stale";
@@ -103,7 +93,6 @@ export class NotesJournal {
     return "ok";
   }
 
-  /** Deletes `name` as "you", under the same rule as `write`; "missing" when there is no such note. */
   remove(name: string, base: string): "ok" | "stale" | "bad" | "missing" {
     if (!isNoteName(name)) return "bad";
     if (this.text(name) === null) return "missing";
@@ -112,21 +101,23 @@ export class NotesJournal {
     return "ok";
   }
 
-  /** The text of `name` on disk, null when there is none. */
-  private text(name: string): string | null {
-    try {
-      return readText(this.path(name));
-    } catch (e) {
-      if ((e as NodeJS.ErrnoException).code === "ENOENT") return null;
-      throw e;
-    }
+  private versionsOf(name: string): Entry[] {
+    const known = this.versions.get(name);
+    if (known !== undefined) return known;
+    const created: Entry[] = [];
+    this.versions.set(name, created);
+    return created;
   }
 
-  /** Whether the note is as the caller saw it: it holds the hash `base`, or is not there for a null one. */
+  private text(name: string): string | null {
+    return orNullWhenMissing(() => readText(this.path(name)));
+  }
+
   private holds(name: string, base: string | null): boolean {
-    this.look(name, OUTSIDE); // what changed since the last look is the agents', and in the journal first
+    this.look(name, CHANGED_OUTSIDE);
     const text = this.text(name);
-    return base === null ? text === null : text !== null && hash(text) === base;
+    if (base === null) return text === null;
+    return text !== null && noteHash(text) === base;
   }
 
   private path(name: string): string {
@@ -134,70 +125,48 @@ export class NotesJournal {
   }
 
   private names(): string[] {
-    try {
-      return readdirSync(this.notesDir).filter(isNoteName);
-    } catch (e) {
-      if ((e as NodeJS.ErrnoException).code === "ENOENT") return [];
-      throw e;
-    }
+    return orNullWhenMissing(() => readdirSync(this.notesDir).filter(isNoteName)) ?? [];
   }
 
-  /** Records the note's disk text when it is not the journal's last known one. */
-  private look(name: string, by: string): void {
-    let stat: Seen | null = null;
-    try {
-      stat = statSync(this.path(name));
-    } catch (e) {
-      if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
-    }
+  private look(name: string, author: string): void {
+    const stats = orNullWhenMissing(() => statSync(this.path(name)));
     const before = this.seen.get(name);
-    // ponytail: an edit that keeps both mtime and size is missed, hash every file when that bites
-    if (stat !== null && before?.mtimeMs === stat.mtimeMs && before.size === stat.size) return;
+    if (stats !== null && before?.mtimeMs === stats.mtimeMs && before.size === stats.size) return;
     const known = this.last(name);
-    const text = stat === null ? null : this.text(name);
-    if (text !== known) this.record(name, known, text, by);
-    if (stat === null) this.seen.delete(name);
-    else this.seen.set(name, stat);
+    const text = stats === null ? null : this.text(name);
+    if (text !== known) this.record({ name, by: author, before: known, after: text });
+    if (stats === null) this.seen.delete(name);
+    else this.seen.set(name, stats);
   }
 
-  /** Changes the file to `text` (null: deletes it) and records it. */
-  private put(name: string, text: string | null, by: string): void {
+  private put(name: string, text: string | null, author: string): void {
     const before = this.text(name);
     if (text === null) rmSync(this.path(name), { force: true });
-    else {
-      mkdirSync(this.notesDir, { recursive: true });
-      writeFileSync(this.path(name), text, "utf-8");
-    }
-    if (text !== before) this.record(name, before, text, by);
-    this.seen.delete(name); // its stat is the next look's to take
-    this.look(name, by);
+    else writeTextAtomic(this.path(name), text);
+    if (text !== before) this.record({ name, by: author, before, after: text });
+    this.seen.delete(name);
+    this.look(name, author);
   }
 
   private last(name: string): string | null {
-    return this.log.findLast((e) => e.name === name)?.after ?? null;
+    return this.versions.get(name)?.at(-1)?.after ?? null;
   }
 
-  private record(name: string, before: string | null, after: string | null, by: string): void {
-    const n = (this.log.findLast((e) => e.name === name)?.n ?? 0) + 1;
-    const entry: Entry = { n, at: this.now(), name, by, before, after };
-    this.log.push(entry);
-    if (this.log.filter((e) => e.name === name).length > KEEP) {
-      this.log.splice(
-        this.log.findIndex((e) => e.name === name),
-        1,
-      );
+  private record(change: Pick<Entry, "name" | "by" | "before" | "after">): void {
+    const versions = this.versionsOf(change.name);
+    const entry: Entry = { n: (versions.at(-1)?.n ?? 0) + 1, at: this.now(), ...change };
+    versions.push(entry);
+    mkdirSync(path.dirname(this.file), { recursive: true });
+    if (versions.length > VERSIONS_KEPT_PER_NOTE) {
+      versions.shift();
       this.rewrite();
     } else {
-      mkdirSync(path.dirname(this.file), { recursive: true });
-      appendFileSync(this.file, `${JSON.stringify(entry)}\n`, "utf-8");
+      appendFileSync(this.file, toLine(entry), "utf-8");
     }
   }
 
-  /** The whole journal again, written beside the file and moved over it. */
   private rewrite(): void {
-    mkdirSync(path.dirname(this.file), { recursive: true });
-    const tmp = `${this.file}.${randomBytes(4).toString("hex")}.tmp`;
-    writeFileSync(tmp, this.log.map((e) => `${JSON.stringify(e)}\n`).join(""), "utf-8");
-    renameSync(tmp, this.file);
+    const lines = [...this.versions.values()].flat().map(toLine);
+    writeTextAtomic(this.file, lines.join(""));
   }
 }

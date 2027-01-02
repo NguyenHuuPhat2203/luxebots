@@ -1,7 +1,7 @@
-import type { CSSProperties } from "react";
+import type { CSSProperties, ReactNode } from "react";
 import { repoName } from "../../../ui/src/dock.ts";
-import { count } from "../../../ui/src/fmt.ts";
-import { initials, tints } from "../../../ui/src/projects.ts";
+import { count } from "../../../ui/src/format.ts";
+import { initials, tints } from "../../../ui/src/project_tile.ts";
 import type { FleetSnapshot, MachineHealth, MachineSnapshot, UrgentProject } from "../fleet.ts";
 import type { Machine } from "../machines.ts";
 import Icon from "./Icon.tsx";
@@ -34,30 +34,176 @@ function projectRowLabel(name: string, waiting: number, running: number): string
   return parts.join(", ");
 }
 
-function MachineSection(p: {
+function machineHealthMeta(
+  snap: MachineSnapshot,
+  needsPair: boolean,
+  isRevoked: boolean,
+): { readonly className: string; readonly label: string } {
+  if (needsPair) return { className: "m-health pair-required", label: "Pair required" };
+  if (isRevoked) return { className: "m-health revoked", label: "Device revoked" };
+  return { className: `m-health ${snap.health}`, label: HEALTH_LABEL[snap.health] };
+}
+
+function MachineBody(props: {
+  readonly snap: MachineSnapshot;
+  readonly needsPair: boolean;
+  readonly isRevoked: boolean;
+  readonly onEdit: (machine: Machine) => void;
+  readonly onPair: (machine: Machine) => void;
+  readonly onRetry: (machineId: string) => void;
+  readonly onOpenProject: (machineId: string, repo: string) => void;
+}): ReactNode {
+  const { snap, needsPair, isRevoked } = props;
+  if (needsPair) {
+    return (
+      <div className="m-offline-card m-pair-card">
+        <p>
+          Pair this phone for end-to-end encryption. Scan a QR code or paste a pairing link from
+          Desktop Settings › Connections › Mobile access.
+        </p>
+        <div className="m-offline-acts">
+          <button
+            type="button"
+            className="btn-accent"
+            onClick={(): void => props.onPair(snap.machine)}
+          >
+            <Icon name="plug" />
+            Pair
+          </button>
+          <button
+            type="button"
+            className="btn-ghost"
+            onClick={(): void => props.onEdit(snap.machine)}
+          >
+            <Icon name="pencil" />
+            Edit
+          </button>
+        </div>
+      </div>
+    );
+  }
+  if (isRevoked) {
+    return (
+      <div className="m-offline-card m-revoked-card">
+        <p>
+          Device revoked — pair again. Scan a fresh QR code or paste a new pairing link from Desktop
+          Settings.
+        </p>
+        <div className="m-offline-acts">
+          <button
+            type="button"
+            className="btn-accent"
+            onClick={(): void => props.onPair(snap.machine)}
+          >
+            <Icon name="plug" />
+            Pair
+          </button>
+          <button
+            type="button"
+            className="btn-ghost"
+            onClick={(): void => props.onEdit(snap.machine)}
+          >
+            <Icon name="pencil" />
+            Edit
+          </button>
+        </div>
+      </div>
+    );
+  }
+  if (snap.health === "offline") {
+    return (
+      <div className="m-offline-card">
+        <p>
+          {snap.error ??
+            "Could not reach computer. Check that luxebots is running with Mobile access enabled."}
+        </p>
+        <div className="m-offline-acts">
+          <button type="button" onClick={(): void => props.onRetry(snap.machine.id)}>
+            <Icon name="refresh-cw" />
+            Retry
+          </button>
+          <button
+            type="button"
+            className="btn-ghost"
+            onClick={(): void => props.onEdit(snap.machine)}
+          >
+            <Icon name="pencil" />
+            Edit
+          </button>
+        </div>
+      </div>
+    );
+  }
+  if (snap.health === "checking" && snap.projects.length === 0) {
+    return (
+      <div className="m-group">
+        <p className="m-group-note">Checking computer…</p>
+      </div>
+    );
+  }
+  if (snap.projects.length === 0) {
+    return (
+      <div className="m-group">
+        <p className="m-group-note">
+          No projects open on this computer yet. Open a folder in luxebots on this computer to see
+          it here.
+        </p>
+      </div>
+    );
+  }
+  const projectTints = tints(snap.projects.map((row) => row.project));
+  return (
+    <ul className="m-group">
+      {snap.projects.map((row): ReactNode => {
+        const name = repoName(row.project);
+        const tint = projectTints.get(row.project);
+        return (
+          <li key={row.project}>
+            <button
+              type="button"
+              className="m-proj-row"
+              aria-label={projectRowLabel(name, row.waiting, row.running)}
+              onClick={(): void => props.onOpenProject(snap.machine.id, row.project)}
+            >
+              <span className="m-square" aria-hidden style={{ "--tint": tint } as CSSProperties}>
+                {initials(row.project)}
+              </span>
+              <span className="m-proj-name">{name}</span>
+              {(row.waiting > 0 || row.running > 0) && (
+                <span className="m-proj-counts" aria-hidden>
+                  {row.waiting > 0 && (
+                    <span className="m-wait-badge">{row.waiting > 9 ? "9+" : row.waiting}</span>
+                  )}
+                  {row.running > 0 && (
+                    <span className="m-run-count">
+                      <i className="m-run-dot" />
+                      {row.running}
+                    </span>
+                  )}
+                </span>
+              )}
+              <Icon name="chevron-right" className="m-row-chevron" />
+            </button>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+function MachineSection(props: {
   readonly snap: MachineSnapshot;
   readonly onEdit: (machine: Machine) => void;
   readonly onPair: (machine: Machine) => void;
   readonly onRetry: (machineId: string) => void;
   readonly onOpenProject: (machineId: string, repo: string) => void;
-}) {
-  const { snap } = p;
-  const projectTints = tints(snap.projects.map((row) => row.repo));
+}): ReactNode {
+  const { snap } = props;
   const headingId = `machine-${snap.machine.id}`;
   const needsPair = snap.offline_reason === "pair_required" || snap.machine.device_id === null;
   const isRevoked = !needsPair && snap.offline_reason === "revoked";
   const showSas = !needsPair && !isRevoked && snap.machine.sas !== null;
-
-  const healthClass = needsPair
-    ? "m-health pair-required"
-    : isRevoked
-      ? "m-health revoked"
-      : `m-health ${snap.health}`;
-  const healthText = needsPair
-    ? "Pair required"
-    : isRevoked
-      ? "Device revoked"
-      : HEALTH_LABEL[snap.health];
+  const health = machineHealthMeta(snap, needsPair, isRevoked);
 
   return (
     <section className="m-section" aria-labelledby={headingId}>
@@ -68,133 +214,37 @@ function MachineSection(p: {
             {snap.machine.sas}
           </code>
         )}
-        <span className={healthClass}>
+        <span className={health.className}>
           <i className="m-health-dot" aria-hidden />
-          {healthText}
+          {health.label}
         </span>
         <button
           type="button"
           className="btn-icon"
           aria-label={`Edit ${snap.machine.name}`}
-          onClick={() => p.onEdit(snap.machine)}
+          onClick={(): void => props.onEdit(snap.machine)}
         >
           <Icon name="pencil" />
         </button>
       </div>
-
-      {needsPair ? (
-        <div className="m-offline-card m-pair-card">
-          <p>
-            Pair this phone for end-to-end encryption. Scan a QR code or paste a pairing link from
-            Desktop Settings › Connections › Mobile access.
-          </p>
-          <div className="m-offline-acts">
-            <button type="button" className="btn-accent" onClick={() => p.onPair(snap.machine)}>
-              <Icon name="plug" />
-              Pair
-            </button>
-            <button type="button" className="btn-ghost" onClick={() => p.onEdit(snap.machine)}>
-              <Icon name="pencil" />
-              Edit
-            </button>
-          </div>
-        </div>
-      ) : isRevoked ? (
-        <div className="m-offline-card m-revoked-card">
-          <p>
-            Device revoked — pair again. Scan a fresh QR code or paste a new pairing link from
-            Desktop Settings.
-          </p>
-          <div className="m-offline-acts">
-            <button type="button" className="btn-accent" onClick={() => p.onPair(snap.machine)}>
-              <Icon name="plug" />
-              Pair
-            </button>
-            <button type="button" className="btn-ghost" onClick={() => p.onEdit(snap.machine)}>
-              <Icon name="pencil" />
-              Edit
-            </button>
-          </div>
-        </div>
-      ) : snap.health === "offline" ? (
-        <div className="m-offline-card">
-          <p>
-            {snap.error ??
-              "Could not reach computer. Check that luxebots is running with Mobile access enabled."}
-          </p>
-          <div className="m-offline-acts">
-            <button type="button" onClick={() => p.onRetry(snap.machine.id)}>
-              <Icon name="refresh-cw" />
-              Retry
-            </button>
-            <button type="button" className="btn-ghost" onClick={() => p.onEdit(snap.machine)}>
-              <Icon name="pencil" />
-              Edit
-            </button>
-          </div>
-        </div>
-      ) : snap.health === "checking" && snap.projects.length === 0 ? (
-        <div className="m-group">
-          <p className="m-group-note">Checking computer…</p>
-        </div>
-      ) : snap.projects.length === 0 ? (
-        <div className="m-group">
-          <p className="m-group-note">
-            No projects open on this computer yet. Open a folder in luxebots on this computer to see
-            it here.
-          </p>
-        </div>
-      ) : (
-        <ul className="m-group">
-          {snap.projects.map((row) => {
-            const name = repoName(row.repo);
-            const tint = projectTints.get(row.repo);
-            return (
-              <li key={row.repo}>
-                <button
-                  type="button"
-                  className="m-proj-row"
-                  aria-label={projectRowLabel(name, row.waiting, row.running)}
-                  onClick={() => p.onOpenProject(snap.machine.id, row.repo)}
-                >
-                  <span
-                    className="m-square"
-                    aria-hidden
-                    style={{ "--tint": tint } as CSSProperties}
-                  >
-                    {initials(row.repo)}
-                  </span>
-                  <span className="m-proj-name">{name}</span>
-                  {(row.waiting > 0 || row.running > 0) && (
-                    <span className="m-proj-counts" aria-hidden>
-                      {row.waiting > 0 && (
-                        <span className="m-wait-badge">{row.waiting > 9 ? "9+" : row.waiting}</span>
-                      )}
-                      {row.running > 0 && (
-                        <span className="m-run-count">
-                          <i className="m-run-dot" />
-                          {row.running}
-                        </span>
-                      )}
-                    </span>
-                  )}
-                  <Icon name="chevron-right" className="m-row-chevron" />
-                </button>
-              </li>
-            );
-          })}
-        </ul>
-      )}
+      <MachineBody
+        snap={snap}
+        needsPair={needsPair}
+        isRevoked={isRevoked}
+        onEdit={props.onEdit}
+        onPair={props.onPair}
+        onRetry={props.onRetry}
+        onOpenProject={props.onOpenProject}
+      />
     </section>
   );
 }
 
-/** Screen 1: Multi-machine fleet overview with conditional yellow urgent strip and hairline-grouped projects. */
-export default function FleetHub(p: FleetHubProps) {
-  const topUrgent = p.snapshot.total_waiting > 0 ? (p.snapshot.urgent[0] ?? null) : null;
-  const extraUrgent = Math.max(0, p.snapshot.urgent.length - 1);
-  const hasMachines = p.snapshot.machines.length > 0;
-  const hasOnlineProject = p.snapshot.machines.some(
+export default function FleetHub(props: FleetHubProps): ReactNode {
+  const topUrgent = props.snapshot.total_waiting > 0 ? (props.snapshot.urgent[0] ?? null) : null;
+  const extraUrgent = Math.max(0, props.snapshot.urgent.length - 1);
+  const hasMachines = props.snapshot.machines.length > 0;
+  const hasOnlineProject = props.snapshot.machines.some(
     (snap) => snap.health === "online" && snap.projects.length > 0,
   );
 
@@ -209,25 +259,25 @@ export default function FleetHub(p: FleetHubProps) {
           <button
             type="button"
             className="btn-icon"
-            aria-label={p.theme === "dark" ? "Switch to light theme" : "Switch to dark theme"}
-            onClick={p.onToggleTheme}
+            aria-label={props.theme === "dark" ? "Switch to light theme" : "Switch to dark theme"}
+            onClick={props.onToggleTheme}
           >
-            <Icon name={p.theme === "dark" ? "sun" : "moon"} />
+            <Icon name={props.theme === "dark" ? "sun" : "moon"} />
           </button>
           <button
             type="button"
             className="btn-icon"
             aria-label="Refresh computers"
-            disabled={p.refreshing}
-            onClick={p.onRefresh}
+            disabled={props.refreshing}
+            onClick={props.onRefresh}
           >
-            <Icon name="refresh-cw" className={p.refreshing ? "icon-spin" : undefined} />
+            <Icon name="refresh-cw" className={props.refreshing ? "icon-spin" : undefined} />
           </button>
           <button
             type="button"
             className="btn-icon"
             aria-label="Pair computer"
-            onClick={p.onAddMachine}
+            onClick={props.onAddMachine}
           >
             <Icon name="plus" />
           </button>
@@ -239,10 +289,10 @@ export default function FleetHub(p: FleetHubProps) {
           <button
             type="button"
             className="slip-paper urgent-strip"
-            onClick={() => p.onOpenUrgent(topUrgent)}
+            onClick={(): void => props.onOpenUrgent(topUrgent)}
           >
             <span className="urgent-copy">
-              <strong>{count(p.snapshot.total_waiting, "approval")} waiting</strong>
+              <strong>{count(props.snapshot.total_waiting, "approval")} waiting</strong>
               <span>
                 {topUrgent.machine_name} / {repoName(topUrgent.repo)}
                 {extraUrgent > 0 ? ` (+${extraUrgent} more)` : ""}
@@ -259,22 +309,24 @@ export default function FleetHub(p: FleetHubProps) {
               Scan a QR code from Desktop Settings › Connections › Mobile access, or paste a pairing
               link to check projects, start tasks, and approve changes end-to-end.
             </p>
-            <button type="button" className="btn-accent" onClick={p.onAddMachine}>
+            <button type="button" className="btn-accent" onClick={props.onAddMachine}>
               <Icon name="plus" />
               Pair computer
             </button>
           </section>
         ) : (
-          p.snapshot.machines.map((snap) => (
-            <MachineSection
-              key={snap.machine.id}
-              snap={snap}
-              onEdit={p.onEditMachine}
-              onPair={p.onPairMachine}
-              onRetry={p.onRetryMachine}
-              onOpenProject={p.onOpenProject}
-            />
-          ))
+          props.snapshot.machines.map(
+            (snap): ReactNode => (
+              <MachineSection
+                key={snap.machine.id}
+                snap={snap}
+                onEdit={props.onEditMachine}
+                onPair={props.onPairMachine}
+                onRetry={props.onRetryMachine}
+                onOpenProject={props.onOpenProject}
+              />
+            ),
+          )
         )}
       </main>
 
@@ -284,7 +336,7 @@ export default function FleetHub(p: FleetHubProps) {
             type="button"
             className="btn-accent"
             disabled={!hasOnlineProject}
-            onClick={p.onNewTask}
+            onClick={props.onNewTask}
           >
             <Icon name="plus" />
             New task

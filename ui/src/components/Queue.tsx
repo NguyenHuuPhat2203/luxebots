@@ -1,29 +1,29 @@
-import { PAUSE_TEXT, type Queue as QueueState } from "../dock.ts";
+import type { ReactNode } from "react";
+import type { QueueCard } from "../../../src/core/wire.ts";
+import { PAUSE_TEXT, type Queue, type Sent } from "../dock.ts";
 import Icon from "./Icon.tsx";
 
-/** The open chat's queued messages as cards above the composer: the steers waiting to be read, then the follow-ups. */
-export default function Queue(p: {
-  queue: QueueState;
+type QueueCardsProps = {
+  queue: Queue;
   onPromote: (id: string) => void;
-  onEdit: (id: string) => void; // a follow-up back to the composer
-  onTakeBack: (id: string) => void; // a steer back to the composer, if the developer has not got it
+  onEditFollowUp: (id: string) => void;
+  onTakeBackSteer: (id: string) => void;
   onDelete: (id: string) => void;
   onNext: () => void;
-  turnRuns: boolean; // the chat's turn runs: `Send next` then only runs the queue again
-}) {
-  const { follow, steer, paused } = p.queue;
-  if (!follow.length && !steer.length) return null;
-  const body = (text: string, images: number) => (
-    <>
-      <span className="queue-text">{text || "(images only)"}</span>
-      {images > 0 && (
-        <span className="queue-images">
-          <Icon name="image" />
-          {images}
-        </span>
-      )}
-    </>
-  );
+  isTurnRunning: boolean;
+};
+
+export default function QueueCards({
+  queue,
+  onPromote,
+  onEditFollowUp,
+  onTakeBackSteer,
+  onDelete,
+  onNext,
+  isTurnRunning,
+}: QueueCardsProps): ReactNode {
+  const { follow: followUps, steer: steers, paused } = queue;
+  if (!followUps.length && !steers.length) return null;
   return (
     <section className="queue" aria-label="Queued messages">
       {paused && (
@@ -32,72 +32,124 @@ export default function Queue(p: {
           <button
             type="button"
             title={
-              p.turnRuns
+              isTurnRunning
                 ? "Run the queue again: the next message goes when this turn ends"
                 : undefined
             }
-            onClick={p.onNext}
+            onClick={onNext}
           >
-            {p.turnRuns ? "Resume" : "Send next"}
+            {isTurnRunning ? "Resume" : "Send next"}
           </button>
         </p>
       )}
       <ul>
-        {steer.map((m) => (
-          <li key={m.id} className="steer">
-            {body(m.text, m.images.length)}
-            <span className="queue-tag">
-              {m.reached ? "with the developer" : "waiting for the developer"}
-            </span>
-            <button
-              type="button"
-              className="ghost"
-              aria-label="Take back"
-              title={
-                m.reached
-                  ? "The developer has it: it can no longer be taken back"
-                  : "Take it back into the composer (Alt+Up)"
-              }
-              disabled={m.reached || m.taking}
-              onClick={() => p.onTakeBack(m.id)}
-            >
-              <Icon name="pencil" />
-            </button>
-          </li>
-        ))}
-        {follow.map((m) => (
-          <li key={m.id}>
-            {body(m.text, m.images)}
-            <span className="queue-tag">after this turn</span>
-            <button
-              type="button"
-              className="ghost"
-              title="Send it into the running turn now"
-              onClick={() => p.onPromote(m.id)}
-            >
-              Steer now
-            </button>
-            <button
-              type="button"
-              className="ghost"
-              aria-label="Edit"
-              title="Edit: back to the composer (Alt+Up)"
-              onClick={() => p.onEdit(m.id)}
-            >
-              <Icon name="pencil" />
-            </button>
-            <button
-              type="button"
-              className="ghost"
-              aria-label="Delete"
-              title="Delete"
-              onClick={() => p.onDelete(m.id)}
-            >
-              <Icon name="trash-2" />
-            </button>
-          </li>
-        ))}
+        {steers.map(
+          (steer): ReactNode => (
+            <SteerCard key={steer.id} steer={steer} onTakeBackSteer={onTakeBackSteer} />
+          ),
+        )}
+        {followUps.map(
+          (followUp): ReactNode => (
+            <FollowUpCard
+              key={followUp.id}
+              followUp={followUp}
+              onPromote={onPromote}
+              onEditFollowUp={onEditFollowUp}
+              onDelete={onDelete}
+            />
+          ),
+        )}
       </ul>
     </section>
+  );
+}
+
+type QueuedBodyProps = { text: string; imageCount: number };
+
+function QueuedBody({ text, imageCount }: QueuedBodyProps): ReactNode {
+  return (
+    <>
+      <span className="queue-text">{text || "(no words, only files)"}</span>
+      {imageCount > 0 && (
+        <span className="queue-images">
+          <Icon name="paperclip" />
+          {imageCount}
+        </span>
+      )}
+    </>
+  );
+}
+
+type SteerCardProps = { steer: Sent; onTakeBackSteer: (id: string) => void };
+
+function SteerCard({ steer, onTakeBackSteer }: SteerCardProps): ReactNode {
+  return (
+    <li className="steer">
+      <QueuedBody text={steer.text} imageCount={steer.images.length} />
+      <span className="queue-tag">
+        {steer.reached ? "with the developer" : "waiting for the developer"}
+      </span>
+      <button
+        type="button"
+        className="ghost"
+        aria-label="Take back"
+        title={
+          steer.reached
+            ? "The developer has it: it can no longer be taken back"
+            : "Take it back into the composer (Alt+Up)"
+        }
+        disabled={steer.reached || steer.taking}
+        onClick={(): void => onTakeBackSteer(steer.id)}
+      >
+        <Icon name="pencil" />
+      </button>
+    </li>
+  );
+}
+
+type FollowUpCardProps = {
+  followUp: QueueCard;
+  onPromote: (id: string) => void;
+  onEditFollowUp: (id: string) => void;
+  onDelete: (id: string) => void;
+};
+
+function FollowUpCard({
+  followUp,
+  onPromote,
+  onEditFollowUp,
+  onDelete,
+}: FollowUpCardProps): ReactNode {
+  return (
+    <li>
+      <QueuedBody text={followUp.text} imageCount={followUp.images} />
+      <span className="queue-tag">after this turn</span>
+      <button
+        type="button"
+        className="ghost"
+        title="Send it into the running turn now"
+        onClick={(): void => onPromote(followUp.id)}
+      >
+        Steer now
+      </button>
+      <button
+        type="button"
+        className="ghost"
+        aria-label="Edit"
+        title="Edit: back to the composer (Alt+Up)"
+        onClick={(): void => onEditFollowUp(followUp.id)}
+      >
+        <Icon name="pencil" />
+      </button>
+      <button
+        type="button"
+        className="ghost"
+        aria-label="Delete"
+        title="Delete"
+        onClick={(): void => onDelete(followUp.id)}
+      >
+        <Icon name="trash-2" />
+      </button>
+    </li>
   );
 }

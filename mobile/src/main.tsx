@@ -1,9 +1,16 @@
-/// <reference types="vite/client" />
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import App, { type Theme } from "./App.tsx";
 import "./styles/tokens.css";
 import "./styles/mobile.css";
+
+declare global {
+  interface ImportMeta {
+    readonly env: {
+      readonly PROD: boolean;
+    };
+  }
+}
 
 function readInitialTheme(): Theme {
   try {
@@ -13,7 +20,7 @@ function readInitialTheme(): Theme {
   }
 }
 
-const initialTheme = readInitialTheme();
+const initialTheme: Theme = readInitialTheme();
 document.documentElement.dataset.theme = initialTheme;
 
 const themeColorMeta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
@@ -31,8 +38,8 @@ if (rootEl) {
 }
 
 if (import.meta.env.PROD && "serviceWorker" in navigator && window.isSecureContext) {
-  const register = () => {
-    void navigator.serviceWorker.register("/sw.js").catch(() => undefined);
+  const register = (): void => {
+    void navigator.serviceWorker.register("/sw.js").catch((): undefined => undefined);
   };
   if (document.readyState === "complete") {
     register();

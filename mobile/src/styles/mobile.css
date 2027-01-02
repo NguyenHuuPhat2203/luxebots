@@ -2240,7 +2240,8 @@ a.m-head-chip {
   font: 500 var(--t-label) / 1.2 var(--sans);
 }
 
-.slip-opt[aria-checked="true"] {
+.slip-opt[aria-checked="true"],
+.slip-opt[aria-pressed="true"] {
   background: color-mix(in srgb, var(--paper-ink) 10%, transparent);
   border-color: var(--paper-ink);
   color: var(--paper-ink);

@@ -65,9 +65,9 @@
     <h1>Who may import whom</h1>
 
     <div class="diagram-container">
-      <svg viewBox="0 0 960 916" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="layers-title layers-desc">
-        <title id="layers-title">Seventeen module ranks of src, stacked in five layers</title>
-        <desc id="layers-desc">Seventeen module ranks from 0 to 16, grouped into five layers; a module may import only modules of a lower rank, and tests/layers.test.ts checks that.</desc>
+      <svg viewBox="0 0 960 983" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="layers-title layers-desc">
+        <title id="layers-title">Eighteen module ranks of src, stacked in five layers</title>
+        <desc id="layers-desc">Eighteen module ranks from 1 to 18, grouped into five layers; a module may import only modules of a lower rank, and tests/layers.test.ts checks that.</desc>
         <defs>
           <marker id="arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/></marker>
           <marker id="arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#bf4520"/></marker>
@@ -79,98 +79,100 @@
         <!-- Direction indicator in the left margin: imports point down -->
         <text x="32" y="48" fill="#5a6580" font-size="12" font-weight="500" font-family="'Geist', system-ui, sans-serif">import</text>
         <text x="32" y="64" fill="#5a6580" font-size="12" font-weight="500" font-family="'Geist', system-ui, sans-serif">go down</text>
-        <line x1="56" y1="80" x2="56" y2="764" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <line x1="56" y1="80" x2="56" y2="831" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
 
-        <!-- Tier: ui (rank 16) -->
         <rect x="96" y="32" width="832" height="60" rx="8" fill="rgba(45,49,66,0.02)" stroke="rgba(45,49,66,0.10)" stroke-width="0.8"/>
-        <text x="108" y="50" fill="#5a6580" font-size="12" font-weight="500" font-family="'Geist', system-ui, sans-serif">UI · cli.ts counts in this rank too</text>
+        <text x="108" y="50" fill="#5a6580" font-size="12" font-weight="500" font-family="'Geist', system-ui, sans-serif">Server · cli.ts counts in this rank too</text>
         <rect x="108" y="68" width="20" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
-        <text x="118" y="77" fill="rgba(45,49,66,0.8)" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">16</text>
-        <text x="140" y="77" fill="#2d3142" font-size="10" font-family="'Geist Mono', ui-monospace, monospace">ui</text>
+        <text x="118" y="77" fill="rgba(45,49,66,0.8)" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">18</text>
+        <text x="140" y="77" fill="#2d3142" font-size="10" font-family="'Geist Mono', ui-monospace, monospace">server</text>
 
-        <!-- Tier: gated flow and what drives it (ranks 12-15) -->
-        <rect x="96" y="104" width="832" height="144" rx="8" fill="rgba(45,49,66,0.02)" stroke="rgba(45,49,66,0.10)" stroke-width="0.8"/>
-        <text x="108" y="122" fill="#5a6580" font-size="12" font-weight="500" font-family="'Geist', system-ui, sans-serif">The gated flow and what drives it</text>
+        <rect x="96" y="104" width="832" height="172" rx="8" fill="rgba(45,49,66,0.02)" stroke="rgba(45,49,66,0.10)" stroke-width="0.8"/>
+        <text x="108" y="122" fill="#5a6580" font-size="12" font-weight="500" font-family="'Geist', system-ui, sans-serif">The chat and the gated flow</text>
         <rect x="108" y="140" width="20" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
-        <text x="118" y="149" fill="rgba(45,49,66,0.8)" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">15</text>
-        <text x="140" y="149" fill="#2d3142" font-size="10" font-family="'Geist Mono', ui-monospace, monospace">chat/{lobby,context,autoresearch} · reports/*</text>
+        <text x="118" y="149" fill="rgba(45,49,66,0.8)" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">17</text>
+        <text x="140" y="149" fill="#2d3142" font-size="10" font-family="'Geist Mono', ui-monospace, monospace">chat/lobby</text>
         <rect x="108" y="168" width="20" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
-        <text x="118" y="177" fill="rgba(45,49,66,0.8)" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">14</text>
-        <text x="140" y="177" fill="#2d3142" font-size="10" font-family="'Geist Mono', ui-monospace, monospace">chat/humans</text>
+        <text x="118" y="177" fill="rgba(45,49,66,0.8)" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">16</text>
+        <text x="140" y="177" fill="#2d3142" font-size="10" font-family="'Geist Mono', ui-monospace, monospace">chat/{autoresearch,context,humans} · reports/{retro,routines,stats}</text>
         <rect x="108" y="196" width="20" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
-        <text x="118" y="205" fill="rgba(45,49,66,0.8)" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">13</text>
+        <text x="118" y="205" fill="rgba(45,49,66,0.8)" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">15</text>
         <text x="140" y="205" fill="#2d3142" font-size="10" font-family="'Geist Mono', ui-monospace, monospace">chat/developer</text>
         <rect x="108" y="224" width="20" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
-        <text x="118" y="233" fill="rgba(45,49,66,0.8)" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">12</text>
-        <text x="140" y="233" fill="#2d3142" font-size="10" font-family="'Geist Mono', ui-monospace, monospace">orchestrator</text>
+        <text x="118" y="233" fill="rgba(45,49,66,0.8)" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">14</text>
+        <text x="140" y="233" fill="#2d3142" font-size="10" font-family="'Geist Mono', ui-monospace, monospace">chat/{department_answers,developer_checks,gate_answers,side_questions,turn_aftermath}</text>
+        <rect x="108" y="252" width="20" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
+        <text x="118" y="261" fill="rgba(45,49,66,0.8)" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">13</text>
+        <text x="140" y="261" fill="#2d3142" font-size="10" font-family="'Geist Mono', ui-monospace, monospace">chat/{developer_memory,message_routing} · orchestrator</text>
 
-        <!-- Tier: providers and agents (ranks 5-11) -->
-        <rect x="96" y="260" width="832" height="228" rx="8" fill="rgba(45,49,66,0.02)" stroke="rgba(45,49,66,0.10)" stroke-width="0.8"/>
-        <text x="108" y="278" fill="#5a6580" font-size="12" font-weight="500" font-family="'Geist', system-ui, sans-serif">Providers, agents and mailboxes</text>
-        <rect x="108" y="296" width="20" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
-        <text x="118" y="305" fill="rgba(45,49,66,0.8)" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">11</text>
-        <text x="140" y="305" fill="#2d3142" font-size="10" font-family="'Geist Mono', ui-monospace, monospace">agents/roster · mail/inbox · chat/watchdog · chat/chat_search</text>
+        <rect x="96" y="288" width="832" height="241" rx="8" fill="rgba(45,49,66,0.02)" stroke="rgba(45,49,66,0.10)" stroke-width="0.8"/>
+        <text x="108" y="306" fill="#5a6580" font-size="12" font-weight="500" font-family="'Geist', system-ui, sans-serif">Providers, agents and mailboxes</text>
         <rect x="108" y="324" width="20" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
-        <text x="118" y="333" fill="rgba(45,49,66,0.8)" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">10</text>
-        <text x="140" y="333" fill="#2d3142" font-size="10" font-family="'Geist Mono', ui-monospace, monospace">agents/lobby_agents</text>
+        <text x="118" y="333" fill="rgba(45,49,66,0.8)" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">12</text>
+        <text x="140" y="333" fill="#2d3142" font-size="10" font-family="'Geist Mono', ui-monospace, monospace">agents/roster · chat/{answer_check,challenge,chat_search,watchdog} · mail/inbox</text>
         <rect x="108" y="352" width="20" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
-        <text x="118" y="361" fill="rgba(45,49,66,0.8)" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">9</text>
-        <text x="140" y="361" fill="#2d3142" font-size="10" font-family="'Geist Mono', ui-monospace, monospace">agents/agents · mail/{mailboxes,store}</text>
+        <text x="118" y="361" fill="rgba(45,49,66,0.8)" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">11</text>
+        <text x="140" y="361" fill="#2d3142" font-size="10" font-family="'Geist Mono', ui-monospace, monospace">agents/lobby_agents · mail/{inbox_config,mail_listing}</text>
         <rect x="108" y="380" width="20" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
-        <text x="118" y="389" fill="rgba(45,49,66,0.8)" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">8</text>
-        <text x="140" y="389" fill="#2d3142" font-size="10" font-family="'Geist Mono', ui-monospace, monospace">brains/{codex,claude,antigravity} · mail/source</text>
+        <text x="118" y="389" fill="rgba(45,49,66,0.8)" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">10</text>
+        <text x="140" y="389" fill="#2d3142" font-size="10" font-family="'Geist Mono', ui-monospace, monospace">agents/agents · mail/{mail_store,mailboxes}</text>
         <rect x="108" y="408" width="20" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
-        <text x="118" y="417" fill="rgba(45,49,66,0.8)" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">7</text>
-        <text x="140" y="417" fill="#2d3142" font-size="10" font-family="'Geist Mono', ui-monospace, monospace">brains/claude_hooks</text>
+        <text x="118" y="417" fill="rgba(45,49,66,0.8)" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">9</text>
+        <text x="140" y="417" fill="#2d3142" font-size="10" font-family="'Geist Mono', ui-monospace, monospace">brains/{antigravity,claude,codex} · mail/source</text>
         <rect x="108" y="436" width="20" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
-        <text x="118" y="445" fill="rgba(45,49,66,0.8)" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">6</text>
-        <text x="140" y="445" fill="#2d3142" font-size="10" font-family="'Geist Mono', ui-monospace, monospace">brains/{claude_trace,claude_prompt}</text>
+        <text x="118" y="445" fill="rgba(45,49,66,0.8)" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">8</text>
+        <text x="140" y="445" fill="#2d3142" font-size="10" font-family="'Geist Mono', ui-monospace, monospace">brains/claude_hooks · repo/branches</text>
         <rect x="108" y="464" width="20" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
-        <text x="118" y="473" fill="rgba(45,49,66,0.8)" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">5</text>
-        <text x="140" y="473" fill="#2d3142" font-size="10" font-family="'Geist Mono', ui-monospace, monospace">brains/{cli,claude_sdk,claude_values,meter} · chat/copies · repo/branches</text>
+        <text x="118" y="473" fill="rgba(45,49,66,0.8)" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">7</text>
+        <text x="140" y="473" fill="#2d3142" font-size="10" font-family="'Geist Mono', ui-monospace, monospace">brains/{claude_prompt,claude_trace} · chat/{copies,data_guard} · repo/history</text>
+        <rect x="108" y="492" width="20" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
+        <text x="118" y="501" fill="rgba(45,49,66,0.8)" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">6</text>
+        <text x="140" y="501" fill="#2d3142" font-size="10" font-family="'Geist Mono', ui-monospace, monospace">brains/{claude_models,claude_sdk,claude_values,cli,meter} · chat/{canvas,changes,turn_reader} · core/git_config</text>
+        <text x="140" y="514" fill="#2d3142" font-size="10" font-family="'Geist Mono', ui-monospace, monospace">repo/worktree</text>
 
-        <!-- Tier: domain and state (ranks 3-4) -->
-        <rect x="96" y="500" width="832" height="127" rx="8" fill="rgba(45,49,66,0.02)" stroke="rgba(45,49,66,0.10)" stroke-width="0.8"/>
-        <text x="108" y="518" fill="#5a6580" font-size="12" font-weight="500" font-family="'Geist', system-ui, sans-serif">Domain and state</text>
-        <rect x="108" y="536" width="20" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
-        <text x="118" y="545" fill="rgba(45,49,66,0.8)" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">4</text>
-        <text x="140" y="545" fill="#2d3142" font-size="10" font-family="'Geist Mono', ui-monospace, monospace">brains/{auth,brain,sessions} · core/{settings,uilog,mcp} · repo/{browser,trust,history} · memory · mail/{graph,google}</text>
-        <text x="140" y="558" fill="#2d3142" font-size="10" font-family="'Geist Mono', ui-monospace, monospace">chat/{canvas,changes,approvals,steering,fleet,queue,rewind,seats,turns,turn_checks}</text>
+        <rect x="96" y="541" width="832" height="140" rx="8" fill="rgba(45,49,66,0.02)" stroke="rgba(45,49,66,0.10)" stroke-width="0.8"/>
+        <text x="108" y="559" fill="#5a6580" font-size="12" font-weight="500" font-family="'Geist', system-ui, sans-serif">Domain and state</text>
         <rect x="108" y="577" width="20" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
-        <text x="118" y="586" fill="rgba(45,49,66,0.8)" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">3</text>
-        <text x="140" y="586" fill="#2d3142" font-size="10" font-family="'Geist Mono', ui-monospace, monospace">core/{domain,home,users,git_config,mobile} · chat/change_slip · std/background</text>
-        <text x="140" y="599" fill="#2d3142" font-size="10" font-family="'Geist Mono', ui-monospace, monospace">repo/{checks,shadow,cochange,files,worktree} · brains/claude_cli</text>
+        <text x="118" y="586" fill="rgba(45,49,66,0.8)" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">5</text>
+        <text x="140" y="586" fill="#2d3142" font-size="10" font-family="'Geist Mono', ui-monospace, monospace">brains/{auth,brain,sessions}</text>
+        <text x="140" y="599" fill="#2d3142" font-size="10" font-family="'Geist Mono', ui-monospace, monospace">chat/{agent_picks,analyses,approvals,fleet,follow_up_queue,metrics,open_change,originals,rewinds}</text>
+        <text x="140" y="612" fill="#2d3142" font-size="10" font-family="'Geist Mono', ui-monospace, monospace">chat/{seats,shell_windows,show_figure,steering,turn_checks,turns} · core/{mcp,settings,uilog} · integrations/git_host</text>
+        <text x="140" y="625" fill="#2d3142" font-size="10" font-family="'Geist Mono', ui-monospace, monospace">mail/{google,microsoft_graph} · memory · repo/{browser,pdf,summary,trust}</text>
+        <rect x="108" y="644" width="20" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
+        <text x="118" y="653" fill="rgba(45,49,66,0.8)" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">4</text>
+        <text x="140" y="653" fill="#2d3142" font-size="10" font-family="'Geist Mono', ui-monospace, monospace">brains/claude_cli · chat/{change_slip,change_store} · core/{domain,home,mobile,users}</text>
+        <text x="140" y="666" fill="#2d3142" font-size="10" font-family="'Geist Mono', ui-monospace, monospace">integrations/{github_host,gitlab_host} · repo/{checks,cochange,erd,files,shadow,tables}</text>
 
-        <!-- Tier: primitives and tools (ranks 0-2) -->
-        <rect x="96" y="639" width="832" height="129" rx="8" fill="rgba(45,49,66,0.02)" stroke="rgba(45,49,66,0.10)" stroke-width="0.8"/>
-        <text x="108" y="657" fill="#5a6580" font-size="12" font-weight="500" font-family="'Geist', system-ui, sans-serif">Primitives and tools, with no knowledge of the domain</text>
-        <rect x="108" y="675" width="20" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
-        <text x="118" y="684" fill="rgba(45,49,66,0.8)" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">2</text>
-        <text x="140" y="684" fill="#2d3142" font-size="10" font-family="'Geist Mono', ui-monospace, monospace">repo/{repo,undo,git_guard,widgets} · std/toml · core/{flow,release,secrets_migration} · mail/{oauth,mime}</text>
-        <text x="140" y="697" fill="#2d3142" font-size="10" font-family="'Geist Mono', ui-monospace, monospace">integrations/* · core/notes_journal</text>
-        <rect x="108" y="716" width="20" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
-        <text x="118" y="725" fill="rgba(45,49,66,0.8)" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">1</text>
-        <text x="140" y="725" fill="#2d3142" font-size="10" font-family="'Geist Mono', ui-monospace, monospace">core/secrets · std/{e2e,web_call,proc}</text>
-        <rect x="108" y="744" width="20" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
-        <text x="118" y="753" fill="rgba(45,49,66,0.8)" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">0</text>
-        <text x="140" y="753" fill="#2d3142" font-size="10" font-family="'Geist Mono', ui-monospace, monospace">std/{aio,compat,difflib,qr,redact,seal} · core/wire</text>
+        <rect x="96" y="693" width="832" height="142" rx="8" fill="rgba(45,49,66,0.02)" stroke="rgba(45,49,66,0.10)" stroke-width="0.8"/>
+        <text x="108" y="711" fill="#5a6580" font-size="12" font-weight="500" font-family="'Geist', system-ui, sans-serif">Primitives, shared values and tools</text>
+        <rect x="108" y="729" width="20" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
+        <text x="118" y="738" fill="rgba(45,49,66,0.8)" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">3</text>
+        <text x="140" y="738" fill="#2d3142" font-size="10" font-family="'Geist Mono', ui-monospace, monospace">chat/figure_edits · core/{field_names_migration,flow,notes_journal,release,secrets_migration}</text>
+        <text x="140" y="751" fill="#2d3142" font-size="10" font-family="'Geist Mono', ui-monospace, monospace">integrations/{discord,fake_git_host,git_api,slack,slack_bot,telegram} · mail/{mime,oauth}</text>
+        <text x="140" y="764" fill="#2d3142" font-size="10" font-family="'Geist Mono', ui-monospace, monospace">repo/{git_guard,repo,sqlite,undo,widgets}</text>
+        <rect x="108" y="783" width="20" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
+        <text x="118" y="792" fill="rgba(45,49,66,0.8)" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">2</text>
+        <text x="140" y="792" fill="#2d3142" font-size="10" font-family="'Geist Mono', ui-monospace, monospace">agents/model_output · chat/figure_formats · core/{e2e,secrets} · integrations/{chat_transport,git_contract} · repo/cache</text>
+        <rect x="108" y="811" width="20" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
+        <text x="118" y="820" fill="rgba(45,49,66,0.8)" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">1</text>
+        <text x="140" y="820" fill="#2d3142" font-size="10" font-family="'Geist Mono', ui-monospace, monospace">core/{defaults,wire} · repo/file_kinds · std</text>
 
         <!-- Callout -->
-        <text x="96" y="804" fill="#4f5d75" font-size="14" font-style="italic" font-family="'Noto Serif', serif">A module imports only modules of a lower rank, not the same rank, not the same folder;</text>
-        <text x="96" y="824" fill="#4f5d75" font-size="14" font-style="italic" font-family="'Noto Serif', serif">a folder is an area, not a layer. tests/layers.test.ts checks this.</text>
+        <text x="96" y="871" fill="#4f5d75" font-size="14" font-style="italic" font-family="'Noto Serif', serif">A module imports only modules of a lower rank, not the same rank, not the same folder;</text>
+        <text x="96" y="891" fill="#4f5d75" font-size="14" font-style="italic" font-family="'Noto Serif', serif">a folder is an area, not a layer. tests/layers.test.ts checks this.</text>
 
         <!-- Legend -->
-        <line x1="32" y1="856" x2="928" y2="856" stroke="rgba(45,49,66,0.10)" stroke-width="0.8"/>
-        <text x="32" y="874" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.14em">LEGEND</text>
+        <line x1="32" y1="923" x2="928" y2="923" stroke="rgba(45,49,66,0.10)" stroke-width="0.8"/>
+        <text x="32" y="941" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.14em">LEGEND</text>
 
-        <rect x="32" y="888" width="20" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
-        <text x="62" y="898" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Rank number, from 0 (innermost) to 16</text>
+        <rect x="32" y="955" width="20" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
+        <text x="62" y="965" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Rank number, from 1 (innermost) to 18</text>
 
-        <rect x="320" y="888" width="14" height="10" rx="2" fill="rgba(45,49,66,0.02)" stroke="rgba(45,49,66,0.10)" stroke-width="0.8"/>
-        <text x="342" y="898" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">A layer groups adjacent ranks</text>
+        <rect x="320" y="955" width="14" height="10" rx="2" fill="rgba(45,49,66,0.02)" stroke="rgba(45,49,66,0.10)" stroke-width="0.8"/>
+        <text x="342" y="965" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">A layer groups adjacent ranks</text>
 
-        <line x1="620" y1="894" x2="648" y2="894" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
-        <text x="656" y="898" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Allowed import direction</text>
+        <line x1="620" y1="961" x2="648" y2="961" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <text x="656" y="965" fill="#4f5d75" font-size="11" font-family="'Geist', system-ui, sans-serif">Allowed import direction</text>
       </svg>
     </div>
   </div>

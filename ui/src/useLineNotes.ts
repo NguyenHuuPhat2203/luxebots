@@ -1,37 +1,60 @@
-import { useCallback, useState } from "react";
-import { type LineNote, type Row, spotOf } from "./changes.ts";
+import { useCallback, useMemo, useState } from "react";
+import { type LineNote, type Row, spotOf } from "./change_view.ts";
 
-const NONE: LineNote[] = [];
+const NO_NOTES: LineNote[] = [];
 
-/** The notes on lines written in `chat` and not sent, out of `store` (one pane's, by chat: it lives as long as the page, for
- *  the tab picked again). `add` opens one on a line, or goes to the one there; one left empty makes room for it. */
-export function useLineNotes(store: Map<string, LineNote[]>, chat: string) {
+type NotesUpdate = (notes: LineNote[]) => LineNote[];
+
+export type LineNotes = {
+  notes: LineNote[];
+  keep: (update: NotesUpdate) => void;
+  add: (file: string, row: Row, position: number) => void;
+  write: (id: string, text: string) => void;
+  drop: (id: string) => void;
+};
+
+export function useLineNotes(store: Map<string, LineNote[]>, chat: string): LineNotes {
   const [, redraw] = useState(0);
   const keep = useCallback(
-    (next: (now: LineNote[]) => LineNote[]) => {
-      store.set(chat, next(store.get(chat) ?? NONE));
-      redraw((n) => n + 1);
+    (update: NotesUpdate): void => {
+      store.set(chat, update(store.get(chat) ?? NO_NOTES));
+      redraw((previous) => previous + 1);
     },
     [store, chat],
   );
   const add = useCallback(
-    (file: string, row: Row, at: number) => {
-      const has = (store.get(chat) ?? NONE).find(
-        (n) => n.file === file && !n.gone && spotOf(n) === spotOf(row),
+    (file: string, row: Row, position: number): void => {
+      const existing = (store.get(chat) ?? NO_NOTES).find(
+        (note) => note.file === file && !note.gone && spotOf(note) === spotOf(row),
       );
-      if (has) return document.getElementById(`note-${has.id}`)?.focus();
-      const { side, n, t } = row;
-      const fresh = { id: crypto.randomUUID(), file, side, n, at, quote: t.slice(1), text: "" };
-      keep((now) => [...now.filter((x) => x.text.trim() !== ""), fresh]);
+      if (existing) {
+        document.getElementById(`note-${existing.id}`)?.focus();
+        return;
+      }
+      const { side, lineNumber, text: diffText } = row;
+      const fresh = {
+        id: crypto.randomUUID(),
+        file,
+        side,
+        lineNumber,
+        rowIndex: position,
+        quote: diffText.slice(1),
+        text: "",
+      };
+      keep((current) => [...current.filter((note) => note.text.trim() !== ""), fresh]);
     },
     [store, chat, keep],
   );
-  return {
-    notes: store.get(chat) ?? NONE,
-    keep,
-    add,
-    write: (id: string, text: string) =>
-      keep((now) => now.map((n) => (n.id === id ? { ...n, text } : n))),
-    drop: (id: string) => keep((now) => now.filter((n) => n.id !== id)),
-  };
+  const notes = store.get(chat) ?? NO_NOTES;
+  return useMemo(
+    () => ({
+      notes,
+      keep,
+      add,
+      write: (id: string, text: string): void =>
+        keep((current) => current.map((note) => (note.id === id ? { ...note, text } : note))),
+      drop: (id: string): void => keep((current) => current.filter((note) => note.id !== id)),
+    }),
+    [notes, keep, add],
+  );
 }

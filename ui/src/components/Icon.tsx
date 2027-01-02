@@ -1,9 +1,9 @@
-import type { CSSProperties } from "react";
+import type { CSSProperties, ReactNode } from "react";
 
-/** SVG asset from public/assets/icons (Lucide, ISC), painted in the text colour via CSS mask. */
 export type IconName =
   | "sun"
   | "moon"
+  | "chart-line"
   | "check"
   | "x"
   | "chevron-right"
@@ -55,9 +55,28 @@ export type IconName =
   | "maximize"
   | "download"
   | "file"
-  | "crosshair";
+  | "file-plus"
+  | "paperclip"
+  | "crosshair"
+  | "users-round"
+  | "files"
+  | "building-2"
+  | "git-graph"
+  | "type"
+  | "move-up-right"
+  | "square-plus"
+  | "spline"
+  | "square-dashed-mouse-pointer"
+  | "undo-2"
+  | "redo-2"
+  | "code-xml"
+  | "cpu"
+  | "table"
+  | "notebook"
+  | "whole-word"
+  | "pilcrow";
 
-export default function Icon({ name }: { name: IconName }) {
+export default function Icon({ name }: { name: IconName }): ReactNode {
   return (
     <i
       className="icon"

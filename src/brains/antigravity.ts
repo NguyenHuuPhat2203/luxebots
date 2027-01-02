@@ -1,94 +1,92 @@
-/**
- * Google as a model provider: the Antigravity CLI (`agy`) run headless, one process per request
- * (`--input-format stream-json --output-format stream-json`). It is the unmodified agy harness
- * driven through its own headless interface: luxebots never reads agy's OAuth token and never
- * proxies a model call. Read-only roles only (Google reviews, Claude writes): the run is given
- * deny rules for every write, command, URL and MCP tool, and for luxebots' own home, and a
- * request that needs to write files or run commands is refused.
- *
- * Two sign-ins, one at a time: `google.api_key` in the home's `Secrets` (a Gemini API key,
- * handed to agy in its environment for this run, priced by token), else agy's own login (the
- * plan; its token lives in the OS keyring, no price is reported).
- */
 import { writeFileSync } from "node:fs";
 import path from "node:path";
 import {
   type BrainRequest,
   type BrainResult,
   newTraceEvent,
-  type Trace,
+  type TraceListener,
   type Usage,
 } from "../core/domain.ts";
 import type { Secrets } from "../core/secrets.ts";
-import { which } from "../std/compat.ts";
-import { type Brain, BrainError, clipText, type Route, SNIPPET } from "./brain.ts";
+import { which } from "../std/files.ts";
+import {
+  type Brain,
+  BrainError,
+  type ClippedText,
+  clipText,
+  type ProviderRoute,
+  TRACE_SNIPPET_CHARS,
+  toolResultInput,
+} from "./brain.ts";
 import {
   CliBrain,
+  cliRoute,
   conclude,
   type Engine,
   type Fold,
+  isFamilyModel,
+  keyScrubber,
   type Launch,
   NO_USAGE,
   type Notes,
-  named,
-  type Plan,
+  namedModel,
+  noteIfSet,
+  type ProcessEnd,
+  type ProcessPlan,
   parseEvent,
   READ_ONLY_NOTES,
-  scrubbing,
 } from "./cli.ts";
 
-const PREFIX = "google:";
-/** The store's name for the key. */
-export const GOOGLE_KEY = "google.api_key";
+const SESSION_PREFIX = "google:";
+export const GOOGLE_KEY: string = "google.api_key";
 
-/** The models offered, USD per 1M tokens (input, output), from Google's model list of 2026-12. */
 export const GOOGLE_MODELS: Readonly<Record<string, readonly [number, number]>> = {
   "gemini-4-hydrogen": [1.5, 7.5],
   "gemini-4-neon": [3, 15],
   "gemini-4-carbon": [4, 20],
 };
 const DEFAULT_MODEL = "gemini-4-hydrogen";
+const TOKENS_PER_PRICE_UNIT = 1_000_000;
 
-/** `google` = Google's default model; `google/<name>` picks the model `<name>`. */
 export function isGoogle(model: string): boolean {
-  return model === "google" || model.startsWith("google/");
+  return isFamilyModel("google", model);
 }
 
-/** The model a `google[/<name>]` choice stands for. */
-const modelOf = (model: string): string =>
-  model.startsWith("google/") ? model.slice("google/".length) : DEFAULT_MODEL;
+export const googleRoute = (brain: Brain | null): ProviderRoute =>
+  cliRoute({ name: "Google", family: "google", brain });
 
-/** Google as `ByModel` routes to it: `google[/<model>]`, its sessions `google:<conversation>`; null: not on this server. */
-export const googleRoute = (brain: Brain | null): Route => ({
-  name: "Google",
-  owns: isGoogle,
-  prefix: PREFIX,
-  brain,
-});
-
-/**
- * What `usage` costs on `model`. ponytail: cached prompt tokens are priced as input, so a
- * cached run is overcounted; add the cache price per model if Google's caching starts to matter.
- */
-function priced(model: string, usage: Usage): number {
-  const [input, output] = GOOGLE_MODELS[model] ?? [0, 0];
-  return ((usage.input + usage.cache_read) * input + usage.output * output) / 1_000_000;
+function costUsdOf(model: string, usage: Usage): number {
+  const [inputRate, outputRate] = GOOGLE_MODELS[model] ?? [0, 0];
+  return (
+    ((usage.input + usage.cacheRead) * inputRate + usage.output * outputRate) /
+    TOKENS_PER_PRICE_UNIT
+  );
 }
 
-/** agy's notes: the read-only table, but it has a web tool to name (every URL tool is denied) and its stream input takes text only. */
-const NOTES = {
+const NOTES: Notes = {
   ...READ_ONLY_NOTES,
-  web: (r) => named("web", r.web !== null),
-  images: (r) => named("images", r.images.length > 0),
-} satisfies Notes;
+  web: (request: BrainRequest): string | null => noteIfSet("web", request.hooks.web !== null),
+  images: (request: BrainRequest): string | null => noteIfSet("images", request.images.length > 0),
+};
 
 const ENGINE: Engine = {
   name: "google",
-  prefix: PREFIX,
+  prefix: SESSION_PREFIX,
   notInstalled: "google: the Antigravity CLI (agy) is not installed (not on PATH)",
   untrusted: "google reads the repo's rules and files",
   notes: NOTES,
 };
+
+function agyEffort(effort: BrainRequest["effort"]): string {
+  return effort === "xhigh" || effort === "max" ? "high" : effort;
+}
+
+function envWithKey(key: string | null): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = { ...process.env };
+  for (const name of Object.keys(env)) if (/^GEMINI_API_KEY$/i.test(name)) delete env[name];
+  if (key !== null) env.GEMINI_API_KEY = key;
+  return env;
+}
 
 export class AntigravityBrain extends CliBrain {
   private readonly home: string;
@@ -100,32 +98,25 @@ export class AntigravityBrain extends CliBrain {
     this.secrets = secrets;
   }
 
-  protected override plan({ request, resume, prompt, tmp, trace }: Launch): Plan {
-    const key = this.secrets.get(GOOGLE_KEY);
-    const model = modelOf(request.model);
-    // The key reaches agy through its environment for this run only; the plan's login is agy's own.
-    const env: NodeJS.ProcessEnv = { ...process.env };
-    for (const name of Object.keys(env)) if (/^GEMINI_API_KEY$/i.test(name)) delete env[name];
-    if (key !== null) env.GEMINI_API_KEY = key;
-    const scrub = scrubbing(key);
+  protected override plan(launch: Launch): ProcessPlan {
+    const { request, prompt, trace } = launch;
+    const key: string | null = this.secrets.get(GOOGLE_KEY);
+    const model: string = namedModel("google", request.model) ?? DEFAULT_MODEL;
     return {
-      argv: this.argv(request, model, resume, key, tmp),
-      env,
+      argv: this.argv(launch, model, key !== null),
+      env: envWithKey(key),
       stdin: `${JSON.stringify({ event: "user", message: { content: prompt } })}\n`,
-      scrub,
-      run: new Run(request.output_schema !== null, trace, scrub, key === null ? null : model),
+      scrub: keyScrubber(key),
+      fold: new AgyFold({
+        isStructured: request.outputSchema !== null,
+        trace,
+        priceModel: key === null ? null : model,
+      }),
     };
   }
 
-  private argv(
-    request: BrainRequest,
-    model: string,
-    resume: string | null,
-    key: string | null,
-    tmp: string,
-  ): string[] {
-    // Per run, never saved to the user's settings.json: nothing may write, run, fetch or reach luxebots' home.
-    const settings = {
+  private settings(hasKey: boolean): Record<string, unknown> {
+    return {
       toolPermission: "request-review",
       agentMode: "",
       artifactReviewPolicy: "always-proceed",
@@ -140,9 +131,16 @@ export class AntigravityBrain extends CliBrain {
           `read_file(${this.home.replaceAll("\\", "/")})`,
         ],
       },
-      ...(key === null ? {} : { modelProvider: "gemini" }),
+      ...(hasKey ? { modelProvider: "gemini" } : {}),
     };
-    const argv = [
+  }
+
+  private argv(
+    { request, resumeId, scratchDirectory }: Launch,
+    model: string,
+    hasKey: boolean,
+  ): string[] {
+    const argv: string[] = [
       ...this.command,
       "--input-format",
       "stream-json",
@@ -150,23 +148,22 @@ export class AntigravityBrain extends CliBrain {
       "stream-json",
       "--disable-slash-commands",
       "--settings",
-      JSON.stringify(settings),
+      JSON.stringify(this.settings(hasKey)),
       "--model",
       model,
       "--effort",
-      request.effort,
+      agyEffort(request.effort),
     ];
-    if (resume !== null) argv.push("--conversation", resume);
-    if (request.output_schema !== null) {
-      const schema = path.join(tmp, "schema.json");
-      writeFileSync(schema, JSON.stringify(request.output_schema), "utf8");
+    if (resumeId !== null) argv.push("--conversation", resumeId);
+    if (request.outputSchema !== null) {
+      const schema: string = path.join(scratchDirectory, "schema.json");
+      writeFileSync(schema, JSON.stringify(request.outputSchema), "utf8");
       argv.push("--json-schema", schema);
     }
     return argv;
   }
 }
 
-/** The JSON lines of `agy --output-format stream-json`, as far as a run reads them. */
 interface AgyEvent {
   event?: string;
   conversation_id?: string;
@@ -202,127 +199,145 @@ interface AgyResult {
   structured_output?: unknown;
 }
 
-const asText = (v: unknown): string => (typeof v === "string" ? v : JSON.stringify(v));
+const jsonText = (value: unknown): string =>
+  typeof value === "string" ? value : JSON.stringify(value);
 
-/** Folds the events of one run into a result, tracing the visible ones. */
-class Run implements Fold {
+function usageOf(usage: AgyResult["usage"]): Usage {
+  if (!usage) return NO_USAGE;
+  return {
+    ...NO_USAGE,
+    input: usage.input_tokens || 0,
+    cacheRead: usage.cache_read_tokens || 0,
+    output: usage.output_tokens || 0,
+  };
+}
+
+interface AgyFoldOptions {
+  readonly isStructured: boolean;
+  readonly trace: TraceListener | undefined;
+  readonly priceModel: string | null;
+}
+
+interface Answer {
+  readonly structured: unknown;
+  readonly error: string | null;
+}
+
+class AgyFold implements Fold {
   private conversation: string | null = null;
   private result: AgyResult | null = null;
-  private readonly said = new Map<number, string>(); // step -> the answer so far
-  private readonly opened = new Set<number>(); // tool steps whose `tool_use` is traced
-  private readonly trace: Trace;
-  private readonly structured: boolean;
-  private readonly redact: (text: string) => string;
-  private readonly priceModel: string | null; // null: the plan reports no price
+  private readonly answers: Map<number, string> = new Map();
+  private readonly tracedToolSteps: Set<number> = new Set();
+  private readonly trace: TraceListener;
+  private readonly isStructured: boolean;
+  private readonly priceModel: string | null;
 
-  constructor(
-    structured: boolean,
-    trace: Trace | undefined,
-    redact: (text: string) => string,
-    priceModel: string | null,
-  ) {
-    this.structured = structured;
-    this.trace = trace ?? (() => undefined);
-    this.redact = redact;
+  constructor({ isStructured, trace, priceModel }: AgyFoldOptions) {
+    this.isStructured = isStructured;
+    this.trace = trace ?? ((): void => {});
     this.priceModel = priceModel;
   }
 
   feed(line: string): void {
-    const e = parseEvent<AgyEvent>(line);
-    if (e === null) return; // a log line among the events
-    this.conversation ??= e.conversation_id ?? e.step_update?.conversation_id ?? null;
-    if (e.event === "step_update" && e.step_update) this.step(e.step_update);
-    else if (e.event === "result" && e.result) {
-      this.result = e.result;
-      this.conversation ??= e.result.conversation_id ?? null;
+    const event: AgyEvent | null = parseEvent<AgyEvent>(line);
+    if (event === null) return;
+    this.conversation ??= event.conversation_id ?? event.step_update?.conversation_id ?? null;
+    if (event.event === "step_update" && event.step_update) this.step(event.step_update);
+    else if (event.event === "result" && event.result) {
+      this.result = event.result;
+      this.conversation ??= event.result.conversation_id ?? null;
     }
   }
 
-  private step(s: AgyStep): void {
-    const index = s.step_index ?? -1;
-    const call = String(index);
-    if (s.step_type === "tool") {
-      const info = s.tool_info ?? {};
-      if (s.state === "ACTIVE") {
-        if (this.opened.has(index)) return;
-        this.opened.add(index);
-        const input = info.parameters ?? {};
-        this.trace(
-          newTraceEvent({
-            kind: "tool_use",
-            text: JSON.stringify(input).slice(0, SNIPPET),
-            tool: s.tool_name ?? "",
-            input,
-            call,
-          }),
-        );
-      } else if (s.state === "DONE" || s.state === "ERROR") {
-        const failed = s.state === "ERROR";
-        const shown = failed ? info.error?.message : info.output;
-        const { text, ...clip } = clipText(shown == null ? "" : asText(shown), "head");
-        const input = {
-          ...(failed ? { is_error: true } : {}),
-          ...(s.duration_seconds === undefined
-            ? {}
-            : { duration_ms: Math.round(s.duration_seconds * 1000) }),
-          ...clip,
-        };
-        this.trace(
-          newTraceEvent({ kind: "tool_result", text, tool: s.tool_name ?? "", input, call }),
-        );
-      }
-    } else if (s.step_type === "agent_response") {
-      const said = (this.said.get(index) ?? "") + (s.text_delta ?? "");
-      this.said.set(index, said);
-      if (s.state === "DONE") {
-        this.said.delete(index);
-        if (!this.structured && said.trim() !== "") {
-          this.trace(newTraceEvent({ kind: "text", text: said }));
-        }
-      }
+  private step(step: AgyStep): void {
+    const index: number = step.step_index ?? -1;
+    if (step.step_type === "agent_response") this.answerStep(step, index);
+    if (step.step_type !== "tool") return;
+    if (step.state === "ACTIVE") this.toolStarted(step, index);
+    else if (step.state === "DONE" || step.state === "ERROR") this.toolEnded(step, index);
+  }
+
+  private toolStarted(step: AgyStep, index: number): void {
+    if (this.tracedToolSteps.has(index)) return;
+    this.tracedToolSteps.add(index);
+    const input: Record<string, unknown> = step.tool_info?.parameters ?? {};
+    this.trace(
+      newTraceEvent({
+        kind: "tool_use",
+        text: JSON.stringify(input).slice(0, TRACE_SNIPPET_CHARS),
+        tool: step.tool_name ?? "",
+        input,
+        call: String(index),
+      }),
+    );
+  }
+
+  private toolEnded(step: AgyStep, index: number): void {
+    const isFailed: boolean = step.state === "ERROR";
+    const shown: unknown = isFailed ? step.tool_info?.error?.message : step.tool_info?.output;
+    const { text, ...clipped }: ClippedText = clipText(
+      shown == null ? "" : jsonText(shown),
+      "head",
+    );
+    const durationMs: number | undefined =
+      step.duration_seconds === undefined ? undefined : Math.round(step.duration_seconds * 1000);
+    const input: Record<string, unknown> = toolResultInput({ isFailed, durationMs, clipped });
+    this.trace(
+      newTraceEvent({
+        kind: "tool_result",
+        text,
+        tool: step.tool_name ?? "",
+        input,
+        call: String(index),
+      }),
+    );
+  }
+
+  private answerStep(step: AgyStep, index: number): void {
+    const answer: string = (this.answers.get(index) ?? "") + (step.text_delta ?? "");
+    this.answers.set(index, answer);
+    if (step.state !== "DONE") return;
+    this.answers.delete(index);
+    if (!this.isStructured && answer.trim() !== "") {
+      this.trace(newTraceEvent({ kind: "text", text: answer }));
     }
   }
 
-  finish(code: number | null, tail: string, ms: number): BrainResult {
-    const r = this.result;
+  private errorOf({ exitCode, stderrTail }: ProcessEnd): string | null {
+    const result: AgyResult | null = this.result;
+    if (result === null) return stderrTail || `agy exited with code ${exitCode} without a result`;
+    if (result.status === "SUCCESS") return null;
+    return result.error ? jsonText(result.error) : String(result.status);
+  }
+
+  private answerOf(response: string, failure: string | null): Answer {
+    if (failure !== null || !this.isStructured) return { structured: null, error: failure };
+    const structured: unknown = this.result?.structured_output ?? null;
+    if (structured !== null) return { structured, error: null };
+    try {
+      return { structured: JSON.parse(response), error: null };
+    } catch {
+      const error: string = `google returned no JSON: ${response.slice(0, TRACE_SNIPPET_CHARS)}`;
+      return { structured: null, error };
+    }
+  }
+
+  finish(end: ProcessEnd): BrainResult {
     if (this.conversation === null) {
-      throw new BrainError(`google failed to start (exit ${code}): ${tail}`);
+      throw new BrainError(`google failed to start (exit ${end.exitCode}): ${end.stderrTail}`);
     }
-    let error: string | null = null;
-    if (r === null) error = tail || `agy exited with code ${code} without a result`;
-    else if (r.status !== "SUCCESS")
-      error = this.redact(r.error ? asText(r.error) : String(r.status));
-    const response = r?.response ?? "";
-    let structured: unknown = null;
-    if (error === null && this.structured) {
-      structured = r?.structured_output ?? null;
-      if (structured === null) {
-        try {
-          structured = JSON.parse(response);
-        } catch {
-          error = `google returned no JSON: ${response.slice(0, SNIPPET)}`;
-        }
-      }
-    }
-    const u = r?.usage ?? {};
-    const usage: Usage = r?.usage
-      ? {
-          ...NO_USAGE,
-          input: u.input_tokens || 0,
-          cache_read: u.cache_read_tokens || 0,
-          output: u.output_tokens || 0,
-        }
-      : NO_USAGE;
-    // the plan reports no price: only a key's run is priced
+    const response: string = this.result?.response ?? "";
+    const { structured, error } = this.answerOf(response, this.errorOf(end));
+    const usage: Usage = usageOf(this.result?.usage);
     return conclude({
       trace: this.trace,
-      session_id: PREFIX + this.conversation,
+      sessionId: SESSION_PREFIX + this.conversation,
       text: response,
       structured,
       error,
       usage,
-      cost_usd: this.priceModel === null ? 0.0 : priced(this.priceModel, usage),
-      ms,
+      costUsd: this.priceModel === null ? 0.0 : costUsdOf(this.priceModel, usage),
+      durationMs: end.durationMs,
     });
   }
 }

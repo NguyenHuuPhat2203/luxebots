@@ -18,22 +18,17 @@ import { sdkServer } from "../src/brains/claude_sdk.ts";
 import { Changes, changeKey } from "../src/chat/changes.ts";
 import { FakeChatHumans } from "../src/chat/humans.ts";
 import { newHarnessTool } from "../src/core/domain.ts";
-import { Shadow } from "../src/repo/shadow.ts";
-import { Undo } from "../src/repo/undo.ts";
+import { NEVER_REFUSED } from "../src/repo/checks.ts";
+import { ShellChangeWatcher } from "../src/repo/shadow.ts";
+import { TaskUndo } from "../src/repo/undo.ts";
+import { EditorCallRelay, toolkitFor } from "../src/server/editor/tools.ts";
 import { sleep } from "../src/std/aio.ts";
-import { Bridge, toolkit } from "../src/ui/editor/tools.ts";
-import { tmpDir, withEnv } from "./support/helpers.ts";
-import { freshHome } from "./support/lobby_kit.ts";
-import { CHAT, chatEnv } from "./support/writer.ts";
+import { eventually, freshHome, temporaryFolder, withEnv } from "./support/helpers.ts";
+import { CHAT, writerLobby } from "./support/writer.ts";
 
 const git = (cwd: string, ...args: string[]): string =>
   execFileSync("git", args, { cwd, encoding: "utf-8", stdio: ["ignore", "pipe", "pipe"] });
 
-/**
- * A git repo in `repo` with `files` committed, set up the way a Windows checkout is: the repo
- * says `* text=auto` and git converts line endings (`core.autocrlf`), so a file with CRLF in the
- * work tree is LF in git. Also ignores `ignored/`.
- */
 function initRepo(repo: string, files: Record<string, string>): void {
   mkdirSync(repo, { recursive: true });
   git(repo, "init", "-q");
@@ -54,12 +49,14 @@ function put(repo: string, rel: string, text: string): void {
 
 const read = (repo: string, rel: string): string => readFileSync(path.join(repo, rel), "latin1");
 
-/** A repo and a shadow of it, the way a project has them. */
-function shadowed(files: Record<string, string>, sub = "") {
-  const dir = realpathSync.native(tmpDir());
+function shadowed(
+  files: Record<string, string>,
+  sub = "",
+): { repo: string; shadow: ShellChangeWatcher } {
+  const dir = realpathSync.native(temporaryFolder());
   const repo = path.join(dir, "repo");
   initRepo(repo, files);
-  return { repo, shadow: new Shadow(path.join(dir, "shadow"), path.join(repo, sub)) };
+  return { repo, shadow: new ShellChangeWatcher(path.join(dir, "shadow"), path.join(repo, sub)) };
 }
 
 const FILES = {
@@ -68,13 +65,12 @@ const FILES = {
   "sub/keep.txt": "stays\n",
 };
 
-/** Everything git keeps in the repo, by name and content: a snapshot must not add, change or remove any of it. */
 function repoState(repo: string): Record<string, string> {
   const gitDir = path.join(repo, ".git");
   const state: Record<string, string> = {};
-  for (const e of readdirSync(gitDir, { recursive: true, withFileTypes: true })) {
-    if (!e.isFile()) continue;
-    const file = path.join(e.parentPath, e.name);
+  for (const entry of readdirSync(gitDir, { recursive: true, withFileTypes: true })) {
+    if (!entry.isFile()) continue;
+    const file = path.join(entry.parentPath, entry.name);
     state[path.relative(gitDir, file)] = createHash("sha256")
       .update(readFileSync(file))
       .digest("hex");
@@ -82,62 +78,71 @@ function repoState(repo: string): Record<string, string> {
   return state;
 }
 
-/** A lobby over a git repo holding `FILES`; `reject` sends back the chat's open change. */
-function chatRepo() {
-  const e = chatEnv();
-  initRepo(e.repo, FILES);
-  const reject = () => {
-    const [c] = e.changes.all();
-    return e.lobby.answerSlip(CHAT, changeKey(c.id), {
+function chatRepo(): ReturnType<typeof writerLobby> & { reject: () => string | null } {
+  const lobby = writerLobby();
+  initRepo(lobby.repo, FILES);
+  const reject = (): string | null => {
+    const [change] = lobby.changes.all();
+    return lobby.lobby.answerSlip(CHAT, changeKey(change.id), {
       approved: false,
       reason: "no",
       scope: "once",
     });
   };
-  return { ...e, reject };
+  return { ...lobby, reject };
 }
 
-/** The editor's terminal, lent to the developer through the in-process server, over a chat's `Changes`. */
-async function terminal(background: boolean) {
-  const dir = realpathSync.native(tmpDir());
+async function terminal(background: boolean): Promise<{ repo: string; changes: Changes }> {
+  const dir = realpathSync.native(temporaryFolder());
   const repo = path.join(dir, "repo");
   initRepo(repo, FILES);
-  const changes = new Changes(
-    path.join(dir, "events.db"),
-    path.join(dir, "state"),
-    repo,
-    new FakeChatHumans(),
-  );
-  const bridge = new Bridge();
-  const kit = toolkit(bridge, [{ function: { name: "run_in_terminal", parameters: {} } }], "mcp");
-  const server = sdkServer(kit?.functions ?? [], null, changes.shellWatch("vscode:1"));
-  const [a, b] = InMemoryTransport.createLinkedPair();
+  const changes = new Changes({
+    databaseFile: path.join(dir, "events.db"),
+    stateDir: path.join(dir, "state"),
+    repoDir: repo,
+    host: new FakeChatHumans(),
+    refusal: NEVER_REFUSED,
+  });
+  const bridge = new EditorCallRelay();
+  const kit = toolkitFor({
+    relay: bridge,
+    tools: [{ function: { name: "run_in_terminal", parameters: {} } }],
+    mode: "mcp",
+  });
+  const server = sdkServer(kit?.functions ?? [], { watch: changes.shellWatch("vscode:1") });
+  const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
   const client = new Client({ name: "t", version: "1" });
-  await Promise.all([server.instance.connect(b), client.connect(a)]);
-  changes.begin("vscode:1");
+  await Promise.all([server.instance.connect(serverSide), client.connect(clientSide)]);
+  changes.turnBegan("vscode:1");
   const call = client.callTool({
     name: "run_in_terminal",
     arguments: { command: "make", isBackground: background },
   });
-  let sent = bridge.take(0);
-  for (let i = 0; sent.length === 0 && i < 1000; i++) {
-    await sleep(5);
-    sent = bridge.take(0);
-  }
+  let sent = bridge.takeSettled(0);
+  await eventually("the editor tool call is sent", () => {
+    sent = bridge.takeSettled(0);
+    return sent.length > 0;
+  });
   assert.equal(sent.length, 1);
-  put(repo, "a.txt", "by the terminal\r\n"); // VS Code runs the command it was sent
+  put(repo, "a.txt", "by the terminal\r\n");
   put(repo, "made/new.txt", "new\n");
   bridge.resolve({ [sent[0].id]: "ran" });
   await call;
   put(repo, "late.txt", "after the call returned\n");
-  await changes.end("vscode:1", "done");
+  await changes.turnEnded("vscode:1", "done");
   await client.close();
   return { repo, changes };
 }
 
-/** A `Changes` over a git repo of `FILES`, with `state` as its state folder. */
-function changesIn(state = "state") {
-  const dir = realpathSync.native(tmpDir());
+interface ChangesSetup {
+  dir: string;
+  repo: string;
+  human: FakeChatHumans;
+  changes: Changes;
+}
+
+function changesIn(state = "state"): ChangesSetup {
+  const dir = realpathSync.native(temporaryFolder());
   const repo = path.join(dir, "repo");
   initRepo(repo, FILES);
   const human = new FakeChatHumans();
@@ -145,11 +150,16 @@ function changesIn(state = "state") {
     dir,
     repo,
     human,
-    changes: new Changes(path.join(dir, "events.db"), path.join(dir, state), repo, human),
+    changes: new Changes({
+      databaseFile: path.join(dir, "events.db"),
+      stateDir: path.join(dir, state),
+      repoDir: repo,
+      host: human,
+      refusal: NEVER_REFUSED,
+    }),
   };
 }
 
-/** A window over a repo with a file another process holds open: the file is left out, the rest is kept. */
 async function leavesOutALockedFile(): Promise<void> {
   const { repo, shadow } = shadowed(FILES);
   put(repo, "locked.txt", "held open by another process\n");
@@ -159,13 +169,13 @@ async function leavesOutALockedFile(): Promise<void> {
     ` New-Item '${flag}' | Out-Null; Start-Sleep 60`;
   const holder = spawn("powershell", ["-NoProfile", "-Command", script], { stdio: "ignore" });
   try {
-    for (let i = 0; !existsSync(flag) && i < 400; i++) await sleep(25);
+    await eventually("the file is locked", () => existsSync(flag), 10_000);
     assert.ok(existsSync(flag));
     const win = await shadow.open("c");
     assert.ok(win);
     put(repo, "made.txt", "new\n");
     assert.deepEqual(
-      (await win.close()).map((c) => c.file),
+      (await win.close()).map((changed) => changed.file),
       ["made.txt"],
     );
   } finally {
@@ -175,56 +185,68 @@ async function leavesOutALockedFile(): Promise<void> {
 
 test("test_a_shadow_window_lists_what_a_command_changed_and_leaves_the_repos_git_alone", async () => {
   {
-    // a window lists the files a command changed with their bytes from before
     freshHome();
     const { repo, shadow } = shadowed(FILES);
     const win = await shadow.open("c");
-    assert.ok(win);
+    assert.ok(win, "a window lists the files a command changed with their bytes from before");
     put(repo, "a.txt", "a\r\nB\r\n");
     put(repo, "made/new.txt", "new\n");
     put(repo, "ignored/out.log", "noise\n");
     rmSync(path.join(repo, "sub/del.txt"));
     const changes = (await win.close()).sort((x, y) => (x.file < y.file ? -1 : 1));
     assert.deepEqual(
-      changes.map((c) => c.file),
-      ["a.txt", "made/new.txt", "sub/del.txt"], // the ignored file is not seen, the untouched one neither
+      changes.map((changed) => changed.file),
+      ["a.txt", "made/new.txt", "sub/del.txt"],
     );
-    assert.equal(changes[0].before?.toString("latin1"), "a\r\nb\r\n"); // CRLF as it was, not as git stores it
-    assert.equal(changes[1].before, null); // it did not exist
+    assert.equal(
+      changes[0].before?.toString("latin1"),
+      "a\r\nb\r\n",
+      "the ignored file is not seen, the untouched one neither; CRLF as it was, not as git stores it",
+    );
+    assert.equal(changes[1].before, null, "it did not exist");
     assert.equal(changes[2].before?.toString("latin1"), "gone\n");
   }
   {
-    // a snapshot leaves the repos index head status and objects alone
     freshHome();
     const { repo, shadow } = shadowed(FILES);
-    put(repo, "a.txt", "edited by hand\n"); // the user's own work, unstaged
+    put(repo, "a.txt", "edited by hand\n");
     put(repo, "untracked.txt", "x\n");
     git(repo, "add", "sub/keep.txt");
     const status = git(repo, "status", "--porcelain=v2");
     const before = repoState(repo);
     const win = await shadow.open("c");
-    assert.ok(win);
-    put(repo, "made/new.txt", "new\n"); // a new file for the shadow to hash: no object of the repo's
-    assert.equal((await win.close()).length, 1);
+    assert.ok(win, "the user's own work, unstaged");
+    put(repo, "made/new.txt", "new\n");
+    assert.equal(
+      (await win.close()).length,
+      1,
+      "a new file for the shadow to hash: no object of the repo's",
+    );
     assert.deepEqual(repoState(repo), before);
-    rmSync(path.join(repo, "made"), { recursive: true }); // the command's own file is the user's to see
-    assert.equal(git(repo, "status", "--porcelain=v2"), status);
+    rmSync(path.join(repo, "made"), { recursive: true });
+    assert.equal(
+      git(repo, "status", "--porcelain=v2"),
+      status,
+      "the command's own file is the user's to see",
+    );
   }
   {
-    // a folder outside git is not watched and asking again is fine
     freshHome();
-    const dir = tmpDir();
-    const shadow = new Shadow(path.join(dir, "shadow"), path.join(dir, "plain"));
+    const dir = temporaryFolder();
+    const shadow = new ShellChangeWatcher(path.join(dir, "shadow"), path.join(dir, "plain"));
     mkdirSync(path.join(dir, "plain"));
-    assert.equal(await shadow.open("c"), null);
+    assert.equal(
+      await shadow.open("c"),
+      null,
+      "a folder outside git is not watched and asking again is fine",
+    );
     assert.equal(await shadow.open("c"), null);
   }
   {
-    // files are named relative to a folder inside the repo
     freshHome();
     const { repo, shadow } = shadowed(FILES, "sub");
     const win = await shadow.open("c");
-    assert.ok(win);
+    assert.ok(win, "files are named relative to a folder inside the repo");
     put(repo, "a.txt", "outside the folder\n");
     put(repo, "sub/keep.txt", "changed\n");
     put(repo, "sub/deep/new.txt", "new\n");
@@ -238,388 +260,428 @@ test("test_a_shadow_window_lists_what_a_command_changed_and_leaves_the_repos_git
     );
   }
   {
-    // a window keeps the content from before the oldest window still open
     freshHome();
     const { repo, shadow } = shadowed(FILES);
     const background = await shadow.open("c");
     put(repo, "x.txt", "written while the first command ran\n");
     const second = await shadow.open("c");
     put(repo, "x.txt", "and again\n");
-    assert.ok(background && second);
-    const first = await second.close(); // the command that began first has not ended: x.txt did not exist for it
+    assert.ok(
+      background && second,
+      "a window keeps the content from before the oldest window still open",
+    );
+    const first = await second.close();
     assert.deepEqual(
       first.map((c) => [c.file, c.before]),
       [["x.txt", null]],
+      "the command that began first has not ended: x.txt did not exist for it",
     );
     assert.deepEqual(
       (await background.close()).map((c) => [c.file, c.before]),
       [["x.txt", null]],
     );
-    assert.deepEqual(await background.close(), []); // closed already
+    assert.deepEqual(await background.close(), [], "closed already");
   }
   {
-    // undo keeps the content it is given and puts a removed folder back
     freshHome();
-    const dir = tmpDir();
+    const dir = temporaryFolder();
     const repo = path.join(dir, "repo");
     mkdirSync(repo);
-    put(repo, "sub/was.txt", "now\n"); // what a command left
-    const undo = new Undo(path.join(dir, "undo"), repo);
-    undo.keep("sub/was.txt", Buffer.from("before\r\n"));
-    undo.keep("made.txt", null);
+    put(repo, "sub/was.txt", "now\n");
+    const undo = new TaskUndo(path.join(dir, "undo"), repo);
+    undo.keepContent("sub/was.txt", Buffer.from("before\r\n"));
+    undo.keepContent("made.txt", null);
     put(repo, "made.txt", "made by the command\n");
-    undo.seal();
-    rmSync(path.join(repo, "sub"), { recursive: true }); // the command's last act, after the seal
-    undo.seal();
+    undo.recordAfterRun();
+    rmSync(path.join(repo, "sub"), { recursive: true });
+    undo.recordAfterRun();
     const { put: back } = undo.restore();
-    assert.deepEqual(back.sort(), ["made.txt", "sub/was.txt"]);
+    assert.deepEqual(
+      back.sort(),
+      ["made.txt", "sub/was.txt"],
+      "the command's last act, after the seal",
+    );
     assert.equal(read(repo, "sub/was.txt"), "before\r\n");
     assert.ok(!existsSync(path.join(repo, "made.txt")));
   }
   {
-    // the repos own git config and attributes are not read or written
     freshHome();
     const { repo, shadow } = shadowed(FILES);
     git(repo, "config", "core.splitIndex", "true");
-    put(repo, ".git/info/attributes", "* text\n"); // would turn CRLF into LF when a file is added
-    put(repo, ".git/info/exclude", "excluded.txt\n"); // the user's own ignores still apply
+    put(repo, ".git/info/attributes", "* text\n");
+    put(repo, ".git/info/exclude", "excluded.txt\n");
     put(repo, "a.txt", "a\r\nb\r\n");
-    git(repo, "status"); // splitIndex may write its shared index here; it is the baseline
+    git(repo, "status");
     const state = repoState(repo);
     const win = await shadow.open("c");
-    assert.ok(win);
+    assert.ok(
+      win,
+      "would turn CRLF into LF when a file is added; the user's own ignores still apply; splitIndex may write its shared index here; it is the baseline",
+    );
     put(repo, "a.txt", "a\r\nB\r\n");
     put(repo, "excluded.txt", "x\n");
     put(repo, "made.txt", "new\n");
     const changes = (await win.close()).sort((x, y) => (x.file < y.file ? -1 : 1));
     assert.deepEqual(
-      changes.map((c) => c.file),
+      changes.map((changed) => changed.file),
       ["a.txt", "made.txt"],
     );
-    assert.equal(changes[0].before?.toString("latin1"), "a\r\nb\r\n"); // not what the attributes make of it
-    assert.deepEqual(repoState(repo), state); // not a file added, changed or removed
+    assert.equal(
+      changes[0].before?.toString("latin1"),
+      "a\r\nb\r\n",
+      "not what the attributes make of it",
+    );
+    assert.deepEqual(repoState(repo), state, "not a file added, changed or removed");
   }
   {
-    // the objects are deleted when over the limit once no window is open
     freshHome();
-    const dir = realpathSync.native(tmpDir());
+    const dir = realpathSync.native(temporaryFolder());
     const repo = path.join(dir, "repo");
     initRepo(repo, FILES);
     const objects = path.join(dir, "shadow", "objects");
-    const shadow = new Shadow(path.join(dir, "shadow"), repo, 1);
+    const shadow = new ShellChangeWatcher(path.join(dir, "shadow"), repo, 1);
     const background = await shadow.open("c");
-    assert.ok(background);
+    assert.ok(background, "the objects are deleted when over the limit once no window is open");
     put(repo, "made.txt", "new\n");
     const other = await shadow.open("c");
     await other?.close();
     await shadow.settle();
-    assert.ok(existsSync(objects)); // a window is open: nothing is deleted under it
+    assert.ok(existsSync(objects), "a window is open: nothing is deleted under it");
     assert.deepEqual(
-      (await background.close()).map((c) => c.file),
+      (await background.close()).map((changed) => changed.file),
       ["made.txt"],
     );
     await shadow.settle();
-    assert.ok(!existsSync(objects)); // over the limit, and no window left
-    const again = await shadow.open("c"); // it starts over
+    assert.ok(!existsSync(objects), "over the limit, and no window left");
+    const again = await shadow.open("c");
     put(repo, "more.txt", "x\n");
     assert.deepEqual(
-      (await again?.close())?.map((c) => c.file),
+      (await again?.close())?.map((changed) => changed.file),
       ["more.txt"],
+      "it starts over",
     );
   }
 });
 
 test("test_a_chats_shell_commands_are_one_change_and_a_reject_puts_them_back_byte_for_byte", async () => {
   {
-    // a bash commands changes are one change and a reject puts them back byte for byte
     freshHome();
-    const e = chatRepo();
-    e.brain.shells = [
+    const lobby = chatRepo();
+    lobby.brain.shells = [
       {
         run: () => {
-          put(e.repo, "a.txt", "changed\r\nby\r\nbash\r\n"); // tracked, CRLF
-          put(e.repo, "made/new.txt", "new\n"); // created in a folder of its own
-          rmSync(path.join(e.repo, "sub"), { recursive: true }); // deleted, with its folder
+          put(lobby.repo, "a.txt", "changed\r\nby\r\nbash\r\n");
+          put(lobby.repo, "made/new.txt", "new\n");
+          rmSync(path.join(lobby.repo, "sub"), { recursive: true });
         },
       },
     ];
-    await e.turn({});
-    const [c, ...more] = e.changes.all();
-    assert.equal(more.length, 0);
-    assert.equal(c.state, "open");
-    assert.deepEqual(c.files.map((f) => f.file).sort(), [
+    await lobby.turn({});
+    const [change, ...more] = lobby.changes.all();
+    assert.equal(
+      more.length,
+      0,
+      "tracked, CRLF; created in a folder of its own; deleted, with its folder",
+    );
+    assert.equal(change.state, "open");
+    assert.deepEqual(change.files.map((f) => f.file).sort(), [
       "a.txt",
       "made/new.txt",
       "sub/del.txt",
       "sub/keep.txt",
     ]);
-    assert.equal(c.turns, 1);
-    assert.match(e.reject() ?? "", /^change #\d+ rejected: no; put back: /);
-    assert.equal(read(e.repo, "a.txt"), "a\r\nb\r\n");
-    assert.equal(read(e.repo, "sub/del.txt"), "gone\n"); // its folder is back too
-    assert.equal(read(e.repo, "sub/keep.txt"), "stays\n");
-    assert.ok(!existsSync(path.join(e.repo, "made/new.txt")));
-    await e.orch.waitIdle(); // the turn the Reject asked for
+    assert.equal(change.turns, 1);
+    assert.match(lobby.reject() ?? "", /^change #\d+ rejected: no; put back: /);
+    assert.equal(read(lobby.repo, "a.txt"), "a\r\nb\r\n");
+    assert.equal(read(lobby.repo, "sub/del.txt"), "gone\n", "its folder is back too");
+    assert.equal(read(lobby.repo, "sub/keep.txt"), "stays\n");
+    assert.ok(!existsSync(path.join(lobby.repo, "made/new.txt")));
+    await lobby.orchestrator.waitIdle();
   }
   {
-    // a command run in the background has its changes kept until the turn ends
     freshHome();
-    const e = chatRepo();
-    e.brain.shells = [
+    const lobby = chatRepo();
+    lobby.brain.shells = [
       {
         background: true,
-        run: () => put(e.repo, "early.txt", "while the call was running\n"),
-        later: () => put(e.repo, "a.txt", "written long after the call returned\r\n"),
+        run: () => put(lobby.repo, "early.txt", "while the call was running\n"),
+        later: () => put(lobby.repo, "a.txt", "written long after the call returned\r\n"),
       },
     ];
-    await e.turn({});
-    const [c] = e.changes.all();
-    assert.deepEqual(c.files.map((f) => f.file).sort(), ["a.txt", "early.txt"]);
-    e.reject();
-    assert.equal(read(e.repo, "a.txt"), "a\r\nb\r\n");
-    assert.ok(!existsSync(path.join(e.repo, "early.txt")));
-    await e.orch.waitIdle();
+    await lobby.turn({});
+    const [change] = lobby.changes.all();
+    assert.deepEqual(change.files.map((f) => f.file).sort(), ["a.txt", "early.txt"]);
+    lobby.reject();
+    assert.equal(read(lobby.repo, "a.txt"), "a\r\nb\r\n");
+    assert.ok(!existsSync(path.join(lobby.repo, "early.txt")));
+    await lobby.orchestrator.waitIdle();
   }
   {
-    // a command that did not run keeps nothing and is not watched after
     freshHome();
-    const e = chatRepo();
-    e.brain.shells = [
+    const lobby = chatRepo();
+    lobby.brain.shells = [
       {
         denied: true,
-        run: () => put(e.repo, "never.txt", "x\n"),
-        later: () => put(e.repo, "a.txt", "the user's own edit, after the denial\r\n"), // outside any command
+        run: () => put(lobby.repo, "never.txt", "x\n"),
+        later: () => put(lobby.repo, "a.txt", "the user's own edit, after the denial\r\n"),
       },
     ];
-    await e.turn({});
-    assert.deepEqual(e.changes.all(), []);
-    assert.equal(read(e.repo, "a.txt"), "the user's own edit, after the denial\r\n");
-    assert.ok(!existsSync(path.join(e.repo, "never.txt")));
+    await lobby.turn({});
+    assert.deepEqual(lobby.changes.all(), [], "outside any command");
+    assert.equal(read(lobby.repo, "a.txt"), "the user's own edit, after the denial\r\n");
+    assert.ok(!existsSync(path.join(lobby.repo, "never.txt")));
   }
   {
-    // a chat outside git keeps no shell changes and says nothing
     freshHome();
-    const e = chatEnv(); // no git repo here
-    put(e.repo, "a.txt", "before\n");
-    e.brain.shells = [{ run: () => put(e.repo, "a.txt", "after\n") }];
-    await e.turn({});
-    assert.deepEqual(e.changes.all(), []);
-    assert.deepEqual(e.human.notices, []);
-    assert.equal(read(e.repo, "a.txt"), "after\n");
-  }
-  {
-    // a file a file tool kept is not given a new before by a later shell command
-    freshHome();
-    const e = chatRepo();
-    e.brain.shells = [{ run: () => put(e.repo, "a.txt", "by bash\r\n") }];
-    await e.turn({ "a.txt": "by the tool\r\n" }); // the tool writes first, then bash
-    const [c] = e.changes.all();
+    const lobby = writerLobby();
+    put(lobby.repo, "a.txt", "before\n");
+    lobby.brain.shells = [{ run: () => put(lobby.repo, "a.txt", "after\n") }];
+    await lobby.turn({});
     assert.deepEqual(
-      c.files.map((f) => f.file),
-      ["a.txt"],
+      lobby.changes.all(),
+      [],
+      "a chat outside git keeps no shell changes and says nothing; no git repo here",
     );
-    e.reject();
-    assert.equal(read(e.repo, "a.txt"), "a\r\nb\r\n"); // the content from before the tool, not before bash
-    await e.orch.waitIdle();
+    assert.deepEqual(lobby.human.notices, []);
+    assert.equal(read(lobby.repo, "a.txt"), "after\n");
   }
   {
-    // a turn whose only write is a shell command on a file already in the change counts
     freshHome();
-    const e = chatRepo();
-    await e.turn({ "a.txt": "by the tool\r\n" });
-    e.brain.shells = [{ run: () => put(e.repo, "a.txt", "by bash\r\n") }];
-    await e.turn({});
-    const [c] = e.changes.all();
-    assert.equal(c.turns, 2);
+    const lobby = chatRepo();
+    lobby.brain.shells = [{ run: () => put(lobby.repo, "a.txt", "by bash\r\n") }];
+    await lobby.turn({ "a.txt": "by the tool\r\n" });
+    const [change] = lobby.changes.all();
+    assert.deepEqual(
+      change.files.map((f) => f.file),
+      ["a.txt"],
+      "a file a file tool kept is not given a new before by a later shell command; the tool writes first, then bash",
+    );
+    lobby.reject();
+    assert.equal(
+      read(lobby.repo, "a.txt"),
+      "a\r\nb\r\n",
+      "the content from before the tool, not before bash",
+    );
+    await lobby.orchestrator.waitIdle();
   }
   {
-    // a snapshot that cannot be made is said once and the turn goes on
     freshHome();
-    const e = chatRepo();
-    writeFileSync(path.join(e.state), ""); // the shadow's folder cannot be made under a file
-    e.brain.shells = [
-      { run: () => put(e.repo, "a.txt", "one\r\n") },
-      { run: () => put(e.repo, "a.txt", "two\r\n") },
+    const lobby = chatRepo();
+    await lobby.turn({ "a.txt": "by the tool\r\n" });
+    lobby.brain.shells = [{ run: () => put(lobby.repo, "a.txt", "by bash\r\n") }];
+    await lobby.turn({});
+    const [change] = lobby.changes.all();
+    assert.equal(
+      change.turns,
+      2,
+      "a turn whose only write is a shell command on a file already in the change counts",
+    );
+  }
+  {
+    freshHome();
+    const lobby = chatRepo();
+    writeFileSync(path.join(lobby.state), "");
+    lobby.brain.shells = [
+      { run: () => put(lobby.repo, "a.txt", "one\r\n") },
+      { run: () => put(lobby.repo, "a.txt", "two\r\n") },
     ];
-    await e.turn({});
-    assert.deepEqual(e.changes.all(), []);
-    const said = e.human.notices.filter(([, text]) => text.startsWith("shell changes not kept: "));
+    await lobby.turn({});
+    assert.deepEqual(lobby.changes.all(), [], "the shadow's folder cannot be made under a file");
+    const said = lobby.human.notices.filter(({ text }) =>
+      text.startsWith("shell changes not kept: "),
+    );
     assert.equal(said.length, 1);
-    assert.equal(read(e.repo, "a.txt"), "two\r\n");
+    assert.equal(read(lobby.repo, "a.txt"), "two\r\n");
   }
 });
 
 test("test_a_command_of_the_editors_terminal_is_in_the_change_like_bash", async () => {
   {
-    // a command the editors terminal runs is in the developers change like bash
     freshHome();
     const { repo, changes } = await terminal(false);
-    const [c] = changes.all();
-    assert.deepEqual(c.files.map((f) => f.file).sort(), ["a.txt", "made/new.txt"]); // not late.txt: the call was over
-    assert.ok(changes.answer("vscode:1", changeKey(c.id), false, "no")?.note.includes("put back"));
+    const [change] = changes.all();
+    assert.deepEqual(
+      change.files.map((f) => f.file).sort(),
+      ["a.txt", "made/new.txt"],
+      "a command the editors terminal runs is in the developers change like bash; not late.txt: the call was over",
+    );
+    assert.ok(
+      changes.answer("vscode:1", changeKey(change.id), false, "no")?.note.includes("put back"),
+    );
     assert.equal(read(repo, "a.txt"), "a\r\nb\r\n");
     assert.ok(!existsSync(path.join(repo, "made/new.txt")));
   }
   {
-    // a command the editors terminal runs in the background is watched until the turn ends
     freshHome();
     const { changes } = await terminal(true);
-    const [c] = changes.all();
-    assert.deepEqual(c.files.map((f) => f.file).sort(), ["a.txt", "late.txt", "made/new.txt"]);
+    const [change] = changes.all();
+    assert.deepEqual(
+      change.files.map((f) => f.file).sort(),
+      ["a.txt", "late.txt", "made/new.txt"],
+      "a command the editors terminal runs in the background is watched until the turn ends",
+    );
   }
   {
-    // a background terminal call that throws stops watching at once
     freshHome();
-    const dir = realpathSync.native(tmpDir());
+    const dir = realpathSync.native(temporaryFolder());
     const repo = path.join(dir, "repo");
     initRepo(repo, FILES);
-    const changes = new Changes(
-      path.join(dir, "events.db"),
-      path.join(dir, "state"),
-      repo,
-      new FakeChatHumans(),
-    );
+    const changes = new Changes({
+      databaseFile: path.join(dir, "events.db"),
+      stateDir: path.join(dir, "state"),
+      repoDir: repo,
+      host: new FakeChatHumans(),
+      refusal: NEVER_REFUSED,
+    });
     const term = newHarnessTool({
       name: "run_in_terminal",
       description: "d",
       schema: { type: "object", properties: {} },
-      shell: () => true, // in the background
+      shell: () => true,
       handler: async () => {
-        throw new Error("the editor is gone"); // no command ran
+        throw new Error("the editor is gone");
       },
     });
-    const server = sdkServer([term], null, changes.shellWatch("vscode:1"));
-    const [a, b] = InMemoryTransport.createLinkedPair();
+    const server = sdkServer([term], { watch: changes.shellWatch("vscode:1") });
+    const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
     const client = new Client({ name: "t", version: "1" });
-    await Promise.all([server.instance.connect(b), client.connect(a)]);
-    changes.begin("vscode:1");
+    await Promise.all([server.instance.connect(serverSide), client.connect(clientSide)]);
+    changes.turnBegan("vscode:1");
     const res = await client.callTool({ name: "run_in_terminal", arguments: {} });
     assert.equal(res.isError, true);
-    put(repo, "a.txt", "a hand edit after the failed call\r\n"); // nothing of the developer's
-    await changes.end("vscode:1", "done");
+    put(repo, "a.txt", "a hand edit after the failed call\r\n");
+    await changes.turnEnded("vscode:1", "done");
     await client.close();
-    assert.deepEqual(changes.all(), []); // the window closed with the call: no change
+    assert.deepEqual(
+      changes.all(),
+      [],
+      "nothing of the developer's; the window closed with the call: no change",
+    );
   }
 });
 
 test("test_shell_windows_of_several_chats_stay_apart_and_close_with_their_turn", async () => {
   {
-    // a command of one chat does not put its files into another chats change
     freshHome();
     const { repo, changes } = changesIn();
-    changes.begin("a");
-    changes.begin("b");
-    const a = changes.shellWatch("a");
-    const b = changes.shellWatch("b");
-    await a.before("a1", true); // a command of chat a that goes on in the background
+    changes.turnBegan("a");
+    changes.turnBegan("b");
+    const chatA = changes.shellWatch("a");
+    const chatB = changes.shellWatch("b");
+    await chatA.before("a1", { isBackground: true });
     put(repo, "a.txt", "by a\n");
-    await b.before("b1", false);
+    await chatB.before("b1", { isBackground: false });
     put(repo, "b.txt", "by b\n");
-    await b.after("b1");
-    await changes.end("b", "done");
-    await changes.end("a", "done");
-    const files = (chat: string) =>
+    await chatB.after("b1");
+    await changes.turnEnded("b", "done");
+    await changes.turnEnded("a", "done");
+    const files = (chat: string): string[] =>
       changes
         .all()
-        .filter((c) => c.chat === chat)
-        .flatMap((c) => c.files.map((f) => f.file));
-    assert.deepEqual(files("b"), ["b.txt"]); // not a.txt, which chat a's command wrote before b's began
+        .filter((change) => change.chat === chat)
+        .flatMap((change) => change.files.map((changed) => changed.file));
+    assert.deepEqual(
+      files("b"),
+      ["b.txt"],
+      "not a.txt, which chat a's command wrote before b's began",
+    );
     assert.ok(files("a").includes("a.txt"));
   }
   {
-    // a shell command that cannot be watched is said in each chat once
     freshHome();
     const { dir, human, changes } = changesIn();
-    writeFileSync(path.join(dir, "state"), ""); // the shadow's folder cannot be made under a file
-    for (const chat of ["a", "b"]) changes.begin(chat);
-    for (const chat of ["a", "b", "a", "b"]) await changes.shellWatch(chat).before("x", false);
-    const said = human.notices.filter(([, text]) => text.startsWith("shell changes not kept: "));
-    assert.deepEqual(said.map(([chat]) => chat).sort(), ["a", "b"]);
+    writeFileSync(path.join(dir, "state"), "");
+    for (const chat of ["a", "b"]) changes.turnBegan(chat);
+    for (const chat of ["a", "b", "a", "b"])
+      await changes.shellWatch(chat).before("x", { isBackground: false });
+    const said = human.notices.filter(({ text }) => text.startsWith("shell changes not kept: "));
+    assert.deepEqual(
+      said.map(({ channel }) => channel).sort(),
+      ["a", "b"],
+      "a shell command that cannot be watched is said in each chat once; the shadow's folder cannot be made under a file",
+    );
   }
   {
-    // a window still opening when the turn ends is closed with it and cannot take a hand edit later
     freshHome();
     const { repo, changes } = changesIn();
-    changes.begin("a");
+    changes.turnBegan("a");
     const watch = changes.shellWatch("a");
-    await watch.before("bg", true);
-    const opening = watch.before("x", false); // a call that never comes back; its snapshot holds the lock
+    await watch.before("bg", { isBackground: true });
+    const opening = watch.before("x", { isBackground: false });
     await sleep(20);
-    await changes.end("a", "stopped"); // its release is queued behind the opening one
+    await changes.turnEnded("a", "stopped");
     await opening;
-    put(repo, "a.txt", "mine\n"); // the human's own edit between the turns
-    changes.begin("a");
-    await watch.before("y", false);
+    put(repo, "a.txt", "mine\n");
+    changes.turnBegan("a");
+    await watch.before("y", { isBackground: false });
     put(repo, "d.txt", "by the next turn\n");
     await watch.after("y");
-    await changes.end("a", "done");
-    const [c] = changes.all();
+    await changes.turnEnded("a", "done");
+    const [change] = changes.all();
     assert.deepEqual(
-      c.files.map((f) => f.file),
+      change.files.map((f) => f.file),
       ["d.txt"],
+      "the human's own edit between the turns",
     );
-    changes.answer("a", changeKey(c.id), false, "no");
+    changes.answer("a", changeKey(change.id), false, "no");
     assert.equal(read(repo, "a.txt"), "mine\n");
     assert.ok(!existsSync(path.join(repo, "d.txt")));
   }
   {
-    // a command that failed or was denied in the background stops being watched
     freshHome();
     const { repo, changes } = changesIn();
-    changes.begin("a");
+    changes.turnBegan("a");
     const watch = changes.shellWatch("a");
-    await watch.before("bg", true);
+    await watch.before("bg", { isBackground: true });
     put(repo, "early.txt", "while it was being refused\n");
-    await watch.after("bg", true); // denied or failed: nothing runs on in the background
+    await watch.after("bg", { ended: true });
     put(repo, "late.txt", "written by someone else afterwards\n");
-    await changes.end("a", "done");
-    const [c] = changes.all();
+    await changes.turnEnded("a", "done");
+    const [change] = changes.all();
     assert.deepEqual(
-      c.files.map((f) => f.file),
+      change.files.map((f) => f.file),
       ["early.txt"],
+      "denied or failed: nothing runs on in the background",
     );
   }
   {
-    // a file a tool writes after a background command changed it is put back as it was before both
     freshHome();
     const { repo, changes } = changesIn();
-    changes.begin("a");
+    changes.turnBegan("a");
     const watch = changes.shellWatch("a");
-    await watch.before("bg", true);
+    await watch.before("bg", { isBackground: true });
     put(repo, "a.txt", "by the command\r\n");
-    changes.keep("a", path.join(repo, "a.txt")); // the file tool's write is about to happen
+    changes.beforeWrite("a", path.join(repo, "a.txt"));
     put(repo, "a.txt", "by the tool\r\n");
-    await changes.end("a", "done");
-    const [c] = changes.all();
-    changes.answer("a", changeKey(c.id), false, "no");
-    assert.equal(read(repo, "a.txt"), "a\r\nb\r\n");
+    await changes.turnEnded("a", "done");
+    const [change] = changes.all();
+    changes.answer("a", changeKey(change.id), false, "no");
+    assert.equal(read(repo, "a.txt"), "a\r\nb\r\n", "the file tool's write is about to happen");
   }
   {
-    // a file kept before a window opened keeps its first before
     freshHome();
     const { repo, changes } = changesIn();
-    changes.begin("a");
-    changes.keep("a", path.join(repo, "a.txt")); // the tool is first
+    changes.turnBegan("a");
+    changes.beforeWrite("a", path.join(repo, "a.txt"));
     put(repo, "a.txt", "by the tool\r\n");
     const watch = changes.shellWatch("a");
-    await watch.before("c", false);
+    await watch.before("c", { isBackground: false });
     put(repo, "a.txt", "by the command\r\n");
     await watch.after("c");
-    await changes.end("a", "done");
-    const [c] = changes.all();
-    changes.answer("a", changeKey(c.id), false, "no");
+    await changes.turnEnded("a", "done");
+    const [change] = changes.all();
+    changes.answer("a", changeKey(change.id), false, "no");
     assert.equal(read(repo, "a.txt"), "a\r\nb\r\n");
   }
 });
 
-test("test_a_file_git_cannot_read_is_left_out_and_the_rest_of_the_snapshot_is_kept", async (t) => {
-  if (process.platform !== "win32") return t.skip("locks a file the Windows way");
+test("test_a_file_git_cannot_read_is_left_out_and_the_rest_of_the_snapshot_is_kept", async (context) => {
+  if (process.platform !== "win32") return context.skip("locks a file the Windows way");
   await leavesOutALockedFile();
 });
 
-test("test_a_file_git_cannot_read_is_left_out_whatever_language_git_speaks", async (t) => {
-  if (process.platform !== "win32") return t.skip("locks a file the Windows way");
-  // a git that has translations (this machine's has none, so here it only guards) speaks German by these
+test("test_a_file_git_cannot_read_is_left_out_whatever_language_git_speaks", async (context) => {
+  if (process.platform !== "win32") return context.skip("locks a file the Windows way");
   await withEnv(
     { LC_ALL: "de_DE.UTF-8", LANG: "de_DE.UTF-8", LANGUAGE: "de" },
     leavesOutALockedFile,

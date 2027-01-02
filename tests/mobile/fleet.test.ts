@@ -32,22 +32,22 @@ function makeMachine(
   };
 }
 
-function makeStatus(host: string, repo = "/repo"): StatusBody {
+function makeStatus(host: string, project = "/repo"): StatusBody {
   return {
-    logged_in: true,
-    rate_limit: null,
-    repo,
-    repos: [repo],
+    loggedIn: true,
+    rateLimit: null,
+    project,
+    projects: [project],
     user: "",
-    app: true,
     admin: true,
-    routines: true,
+    hasRoutines: true,
     preview: null,
     setup: null,
-    updates: false,
+    hasUpdates: false,
     email: "",
-    flows: true,
-    copies: true,
+    isTeamEnabled: true,
+    approval: "exec",
+    canUseCopies: true,
     host,
   };
 }
@@ -58,10 +58,12 @@ test("test_pollFleet_isolates_offline_or_slow_machine_and_sorts_urgent_projects"
   const machineC = makeMachine("m3", "Home Desktop", "https://home.tailnet.ts.net");
 
   const projectsA: ProjectRow[] = [
-    { repo: "C:\\Users\\Nguyễn\\api", waiting: 2, running: 1 },
-    { repo: "C:\\Users\\Nguyễn\\web", waiting: 0, running: 1 },
+    { project: "C:\\Users\\Nguyễn\\api", waiting: 2, running: 1, removable: true },
+    { project: "C:\\Users\\Nguyễn\\web", waiting: 0, running: 1, removable: true },
   ];
-  const projectsC: ProjectRow[] = [{ repo: "/home/user/mobile", waiting: 3, running: 0 }];
+  const projectsC: ProjectRow[] = [
+    { project: "/home/user/mobile", waiting: 3, running: 0, removable: true },
+  ];
 
   const transportA = new FakeMachineTransport(machineA)
     .onRequest("GET", "/api/status", () => ({
@@ -111,7 +113,7 @@ test("test_pollFleet_isolates_offline_or_slow_machine_and_sorts_urgent_projects"
   assert.equal(snapB?.updated_at, 1_700_000_100);
   assert.equal(slowSignals.length, 2);
   assert.equal(
-    slowSignals.every((s) => s.aborted),
+    slowSignals.every((signal) => signal.aborted),
     true,
   );
 
@@ -195,7 +197,7 @@ test("test_probeMachine_reports_http_errors_and_buildFleetSnapshot_ignores_offli
       health: "online",
       error: null,
       status: makeStatus("Beta"),
-      projects: [{ repo: "/b", waiting: 2, running: 1 }],
+      projects: [{ project: "/b", waiting: 2, running: 1, removable: true }],
       updated_at: 10,
     },
     {
@@ -204,8 +206,8 @@ test("test_probeMachine_reports_http_errors_and_buildFleetSnapshot_ignores_offli
       error: null,
       status: makeStatus("Alpha"),
       projects: [
-        { repo: "/z", waiting: 2, running: 0 },
-        { repo: "/a", waiting: 2, running: 3 },
+        { project: "/z", waiting: 2, running: 0, removable: true },
+        { project: "/a", waiting: 2, running: 3, removable: true },
       ],
       updated_at: 10,
     },
@@ -214,7 +216,7 @@ test("test_probeMachine_reports_http_errors_and_buildFleetSnapshot_ignores_offli
       health: "offline",
       error: "offline",
       status: null,
-      projects: [{ repo: "/ignored", waiting: 99, running: 99 }],
+      projects: [{ project: "/ignored", waiting: 99, running: 99, removable: true }],
       updated_at: 10,
     },
   ];
@@ -223,7 +225,7 @@ test("test_probeMachine_reports_http_errors_and_buildFleetSnapshot_ignores_offli
   assert.equal(aggregated.total_waiting, 6);
   assert.equal(aggregated.total_running, 4);
   assert.deepEqual(
-    aggregated.urgent.map((u) => [u.machine_name, u.repo, u.waiting]),
+    aggregated.urgent.map((item) => [item.machine_name, item.repo, item.waiting]),
     [
       ["Alpha", "/a", 2],
       ["Alpha", "/z", 2],
@@ -241,7 +243,7 @@ test("test_probeMachine_and_pollFleet_short_circuit_unpaired_and_surface_revoked
     .onRequest("GET", "/api/status", () => ({ ok: true, body: makeStatus("Phase 1 PC") }))
     .onRequest("GET", "/api/projects", () => ({
       ok: true,
-      body: [{ repo: "/secret", waiting: 5, running: 2 }],
+      body: [{ project: "/secret", waiting: 5, running: 2, removable: true }],
     }));
 
   const revoked = makeMachine("m-rev", "Revoked PC", "https://rev.tailnet.ts.net");
@@ -262,7 +264,7 @@ test("test_probeMachine_and_pollFleet_short_circuit_unpaired_and_surface_revoked
   const missingKeyTransport = new E2eTransport({
     machine: missingKeyMachine,
     vault: new MemoryKeyVault(),
-    fetchFn: async () => {
+    fetchFn: async (): Promise<Response> => {
       fetchCount += 1;
       throw new Error("should not call fetch when key is absent");
     },

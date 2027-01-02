@@ -1,17 +1,18 @@
 import {
   type ChangeEvent,
   type FormEvent,
+  type ReactNode,
   useEffect,
   useId,
   useMemo,
   useRef,
   useState,
 } from "react";
-import type { SettingsStatus, StatusBody } from "../../../src/core/wire.ts";
+import type { Mode, SettingsStatus, StatusBody } from "../../../src/core/wire.ts";
 import type { lobbyBody } from "../../../ui/src/api.ts";
-import { checkImage, IMAGE_TYPES, imageFiles, type Pic } from "../../../ui/src/compose.ts";
+import { checkFile, type Pic } from "../../../ui/src/composer.ts";
 import { repoName } from "../../../ui/src/dock.ts";
-import { EFFORTS, MODELS, type Mode, type Place } from "../../../ui/src/types.ts";
+import { ALIASES, EFFORT_PICKS, type TaskLocation } from "../../../ui/src/types.ts";
 import {
   buildDispatchPayload,
   DEFAULT_DISPATCH_PICK,
@@ -21,6 +22,9 @@ import {
 } from "../dispatch.ts";
 import type { FleetSnapshot } from "../fleet.ts";
 import Icon from "./Icon.tsx";
+
+const IMAGE_TYPES: readonly string[] = ["image/png", "image/jpeg", "image/gif", "image/webp"];
+const MAX_ATTACHMENTS = 4;
 
 export type DispatchBody = ReturnType<typeof lobbyBody>;
 
@@ -33,7 +37,6 @@ export interface DispatchSubmission {
 
 export type DispatchResult = { readonly ok: true } | { readonly ok: false; readonly error: string };
 
-/** Machine-scoped live status so two computers sharing a repo path never collide. */
 export interface ScopedStatus {
   readonly machineId: string;
   readonly status: StatusBody;
@@ -43,13 +46,9 @@ export interface QuickDispatchProps {
   readonly fleet: FleetSnapshot;
   readonly initialMachineId?: string | null;
   readonly initialRepo?: string | null;
-  /** Optional machine-scoped live status for the selected target. */
   readonly status?: ScopedStatus | null;
-  /** Available models and efforts from `GET /api/settings` on the selected machine. */
   readonly settings?: SettingsStatus | null;
-  /** Persistent per-(machine, repo) defaults store. */
   readonly defaults?: DispatchDefaults;
-  /** Notifies the shell when the selected `(machineId, repo)` changes so it can load settings/status. */
   readonly onTargetChange?: (machineId: string, repo: string) => void;
   readonly onDispatch: (submission: DispatchSubmission) => Promise<DispatchResult>;
   readonly onClose: () => void;
@@ -77,36 +76,56 @@ interface AttachedPic {
   readonly pic: Pic;
 }
 
-const MAX_ATTACHMENTS = 4;
-
 function targetKey(machineId: string, repo: string): string {
   return JSON.stringify([machineId, repo]);
 }
 
-function modelLabel(id: string): string {
-  if (id === "auto") return "Auto";
-  const known = MODELS.find((m) => m.id === id);
-  if (known) return known.label[0].toUpperCase() + known.label.slice(1);
-  return id;
+function capitalize(word: string): string {
+  if (!word) return "Auto";
+  return word[0].toUpperCase() + word.slice(1);
 }
 
-function effortLabel(id: string): string {
-  if (!id) return "Auto";
-  return id[0].toUpperCase() + id.slice(1);
+function modelLabel(id: string): string {
+  if (id === "auto") return "Auto";
+  return ALIASES.includes(id) ? capitalize(id) : id;
+}
+
+function imageFilesOf(files: FileList | null): File[] {
+  return Array.from(files ?? []).filter((file) => file.type.startsWith("image/"));
 }
 
 function readPicFile(file: File): Promise<Pic> {
-  return new Promise((resolve, reject) => {
+  return new Promise((resolve, reject): void => {
     const reader = new FileReader();
-    reader.onload = () =>
+    reader.onload = (): void =>
       resolve({
-        media_type: file.type,
+        mediaType: file.type,
         data: String(reader.result).replace(/^data:[^,]*,/, ""),
         name: file.name,
       });
-    reader.onerror = () => reject(reader.error ?? new Error("Could not read image."));
+    reader.onerror = (): void => reject(reader.error ?? new Error("Could not read image."));
     reader.readAsDataURL(file);
   });
+}
+
+function initialFallbackTarget(
+  fleet: FleetSnapshot,
+  initialMachineId: string,
+  initialRepo: string,
+  scopedStatus?: ScopedStatus | null,
+): DispatchTarget | null {
+  const match = fleet.machines.find((snap) => snap.machine.id === initialMachineId);
+  if (!match) return null;
+  const liveForInitial =
+    scopedStatus && scopedStatus.machineId === initialMachineId ? scopedStatus.status : null;
+  return {
+    key: targetKey(initialMachineId, initialRepo),
+    machineId: match.machine.id,
+    machineName: match.machine.name,
+    repo: initialRepo,
+    status: liveForInitial ?? match.status,
+    online: match.health !== "offline" || liveForInitial !== null,
+  };
 }
 
 function buildOnlineTargets(
@@ -121,74 +140,281 @@ function buildOnlineTargets(
   for (const snap of fleet.machines) {
     if (snap.health !== "online") continue;
     for (const row of snap.projects) {
-      const key = targetKey(snap.machine.id, row.repo);
+      const key = targetKey(snap.machine.id, row.project);
       if (seen.has(key)) continue;
       seen.add(key);
       out.push({
         key,
         machineId: snap.machine.id,
         machineName: snap.machine.name,
-        repo: row.repo,
+        repo: row.project,
         status: snap.status,
         online: true,
       });
     }
   }
 
-  if (initialMachineId && initialRepo) {
-    const key = targetKey(initialMachineId, initialRepo);
-    if (!seen.has(key)) {
-      const match = fleet.machines.find((snap) => snap.machine.id === initialMachineId);
-      const liveForInitial =
-        scopedStatus && scopedStatus.machineId === initialMachineId ? scopedStatus.status : null;
-      if (match) {
-        out.unshift({
-          key,
-          machineId: match.machine.id,
-          machineName: match.machine.name,
-          repo: initialRepo,
-          status: liveForInitial ?? match.status,
-          online: match.health !== "offline" || liveForInitial !== null,
-        });
-      }
-    }
+  if (initialMachineId && initialRepo && !seen.has(targetKey(initialMachineId, initialRepo))) {
+    const fallback = initialFallbackTarget(fleet, initialMachineId, initialRepo, scopedStatus);
+    if (fallback) out.unshift(fallback);
   }
-
   return out;
 }
 
-/** Screen 3: Low-typing phone composer with 1-tap target, mode/place chips, model/effort selects, and image attach. */
-export default function QuickDispatch(p: QuickDispatchProps) {
-  const targetId = useId();
-  const modelId = useId();
-  const effortId = useId();
-  const promptId = useId();
-  const modeGroupName = useId();
-  const placeGroupName = useId();
+function modeHintText(
+  flowsDisabled: boolean,
+  effectiveMode: Mode,
+  effectivePlace: TaskLocation,
+): string {
+  if (flowsDisabled) {
+    return "Whole team is turned off on this computer. Turn on Flows in desktop Settings to use it.";
+  }
+  if (effectiveMode === "team") {
+    return "The team plans, codes, and tests. You approve the requirements, the plan, and the result.";
+  }
+  return effectivePlace === "copy"
+    ? "One agent works in its own git copy. Your folder changes only when you approve."
+    : "One agent works directly in the project folder.";
+}
 
-  const fileInputRef = useRef<HTMLInputElement>(null);
-  const textareaRef = useRef<HTMLTextAreaElement>(null);
-  const picCounterRef = useRef(0);
-  const heldAttachmentsRef = useRef(0);
-  const removedPicIdsRef = useRef(new Set<number>());
-  const onTargetChangeRef = useRef(p.onTargetChange);
-  onTargetChangeRef.current = p.onTargetChange;
+function resolveRepoStatus(
+  selected: DispatchTarget | null,
+  scopedMachineStatus: StatusBody | null,
+): StatusBody | null {
+  if (!selected) return null;
+  if (scopedMachineStatus && scopedMachineStatus.project === selected.repo)
+    return scopedMachineStatus;
+  if (selected.status && selected.status.project === selected.repo) return selected.status;
+  return null;
+}
 
+function TargetSelector(props: {
+  readonly targetId: string;
+  readonly targets: readonly DispatchTarget[];
+  readonly effectiveKey: string;
+  readonly selected: DispatchTarget | null;
+  readonly sending: boolean;
+  readonly onSelect: (chosen: DispatchTarget) => void;
+}): ReactNode {
+  const { selected } = props;
+  const selectedOffline = selected !== null && !selected.online;
+  return (
+    <div className="m-field">
+      <label className="m-field-label" htmlFor={props.targetId}>
+        Target
+      </label>
+      {props.targets.length === 0 ? (
+        <div className="m-banner warn" role="status">
+          <Icon name="triangle-alert" />
+          <span>
+            No online computers with projects are available. Return to Computers and refresh.
+          </span>
+        </div>
+      ) : (
+        <div className="m-select-wrap">
+          <select
+            id={props.targetId}
+            value={props.effectiveKey}
+            disabled={props.sending}
+            onChange={(event: ChangeEvent<HTMLSelectElement>): void => {
+              const chosen = props.targets.find((item) => item.key === event.target.value);
+              if (chosen) props.onSelect(chosen);
+            }}
+          >
+            {props.targets.map(
+              (target): ReactNode => (
+                <option key={target.key} value={target.key}>
+                  {target.machineName} / {repoName(target.repo)}
+                  {target.online ? "" : " (Offline)"}
+                </option>
+              ),
+            )}
+          </select>
+          <Icon name="chevron-down" />
+        </div>
+      )}
+      {selectedOffline && selected && (
+        <div className="m-banner err" role="alert">
+          <Icon name="triangle-alert" />
+          <span>
+            {selected.removed
+              ? `${selected.machineName} was removed. Choose another computer to send this task.`
+              : `${selected.machineName} is currently offline. Wait for it to reconnect or choose another target.`}
+          </span>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function ModeAndPlaceFields(props: {
+  readonly modeGroupName: string;
+  readonly placeGroupName: string;
+  readonly effectiveMode: Mode;
+  readonly effectivePlace: TaskLocation;
+  readonly flowsDisabled: boolean;
+  readonly copiesDisabled: boolean;
+  readonly sending: boolean;
+  readonly onUpdatePick: (patch: Partial<DispatchPick>) => void;
+}): ReactNode {
+  const hint = modeHintText(props.flowsDisabled, props.effectiveMode, props.effectivePlace);
+  return (
+    <>
+      <div className="m-field">
+        <span className="m-field-label">Who</span>
+        <fieldset className="m-seg">
+          <legend className="sr-only">Who works on this task</legend>
+          <label>
+            <input
+              type="radio"
+              name={props.modeGroupName}
+              value="one"
+              checked={props.effectiveMode === "one"}
+              disabled={props.sending}
+              onChange={(): void => props.onUpdatePick({ mode: "one" })}
+            />
+            <span>One agent</span>
+          </label>
+          <label>
+            <input
+              type="radio"
+              name={props.modeGroupName}
+              value="team"
+              checked={props.effectiveMode === "team"}
+              disabled={props.sending || props.flowsDisabled}
+              onChange={(): void => props.onUpdatePick({ mode: "team" })}
+            />
+            <span>Whole team</span>
+          </label>
+        </fieldset>
+        <p className="m-field-hint">{hint}</p>
+      </div>
+
+      {props.effectiveMode === "one" && (
+        <div className="m-field">
+          <span className="m-field-label">Where</span>
+          <fieldset className="m-seg">
+            <legend className="sr-only">Where the agent works</legend>
+            <label>
+              <input
+                type="radio"
+                name={props.placeGroupName}
+                value="copy"
+                checked={props.effectivePlace === "copy"}
+                disabled={props.sending || props.copiesDisabled}
+                onChange={(): void => props.onUpdatePick({ place: "copy" })}
+              />
+              <span>Own copy</span>
+            </label>
+            <label>
+              <input
+                type="radio"
+                name={props.placeGroupName}
+                value="folder"
+                checked={props.effectivePlace === "folder"}
+                disabled={props.sending}
+                onChange={(): void => props.onUpdatePick({ place: "folder" })}
+              />
+              <span>In folder</span>
+            </label>
+          </fieldset>
+          {props.copiesDisabled && (
+            <p className="m-field-hint">
+              This folder is not a git repository, so the agent works directly in the folder.
+            </p>
+          )}
+        </div>
+      )}
+    </>
+  );
+}
+
+function ModelAndEffortFields(props: {
+  readonly modelId: string;
+  readonly effortId: string;
+  readonly model: string;
+  readonly effort: string;
+  readonly modelOptions: readonly string[];
+  readonly effortOptions: readonly string[];
+  readonly sending: boolean;
+  readonly onUpdatePick: (patch: Partial<DispatchPick>) => void;
+}): ReactNode {
+  return (
+    <div className="m-select-row">
+      <div className="m-field">
+        <label className="m-field-label" htmlFor={props.modelId}>
+          Model
+        </label>
+        <div className="m-select-wrap">
+          <select
+            id={props.modelId}
+            value={props.model}
+            disabled={props.sending}
+            onChange={(event: ChangeEvent<HTMLSelectElement>): void =>
+              props.onUpdatePick({ model: event.target.value })
+            }
+          >
+            {props.modelOptions.map(
+              (id): ReactNode => (
+                <option key={id} value={id}>
+                  {modelLabel(id)}
+                </option>
+              ),
+            )}
+          </select>
+          <Icon name="chevron-down" />
+        </div>
+      </div>
+
+      <div className="m-field">
+        <label className="m-field-label" htmlFor={props.effortId}>
+          Effort
+        </label>
+        <div className="m-select-wrap">
+          <select
+            id={props.effortId}
+            value={props.effort}
+            disabled={props.sending}
+            onChange={(event: ChangeEvent<HTMLSelectElement>): void =>
+              props.onUpdatePick({ effort: event.target.value })
+            }
+          >
+            {props.effortOptions.map(
+              (id): ReactNode => (
+                <option key={id} value={id}>
+                  {capitalize(id)}
+                </option>
+              ),
+            )}
+          </select>
+          <Icon name="chevron-down" />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function useDispatchTargets(props: QuickDispatchProps): {
+  readonly targets: readonly DispatchTarget[];
+  readonly selected: DispatchTarget | null;
+  readonly pinTarget: (chosen: DispatchTarget) => void;
+} {
   const onlineTargets = useMemo(
-    () => buildOnlineTargets(p.fleet, p.initialMachineId, p.initialRepo, p.status),
-    [p.fleet, p.initialMachineId, p.initialRepo, p.status],
+    (): readonly DispatchTarget[] =>
+      buildOnlineTargets(props.fleet, props.initialMachineId, props.initialRepo, props.status),
+    [props.fleet, props.initialMachineId, props.initialRepo, props.status],
   );
 
-  const initialTarget = useMemo(() => {
-    if (p.initialMachineId && p.initialRepo) {
-      const preferred = targetKey(p.initialMachineId, p.initialRepo);
-      const match = onlineTargets.find((t) => t.key === preferred);
+  const initialTarget = useMemo((): DispatchTarget | null => {
+    if (props.initialMachineId && props.initialRepo) {
+      const preferred = targetKey(props.initialMachineId, props.initialRepo);
+      const match = onlineTargets.find((item) => item.key === preferred);
       if (match) return match;
     }
     return onlineTargets[0] ?? null;
-  }, [p.initialMachineId, p.initialRepo, onlineTargets]);
+  }, [props.initialMachineId, props.initialRepo, onlineTargets]);
 
-  const [pinnedTarget, setPinnedTarget] = useState<PinnedTarget | null>(() =>
+  const [pinnedTarget, setPinnedTarget] = useState<PinnedTarget | null>((): PinnedTarget | null =>
     initialTarget
       ? {
           key: initialTarget.key,
@@ -199,7 +425,6 @@ export default function QuickDispatch(p: QuickDispatchProps) {
       : null,
   );
 
-  // Pin the initial target once available so background fleet polls never silently re-route drafts.
   useEffect(() => {
     if (pinnedTarget !== null || !initialTarget) return;
     setPinnedTarget({
@@ -212,9 +437,11 @@ export default function QuickDispatch(p: QuickDispatchProps) {
 
   const targets = useMemo((): readonly DispatchTarget[] => {
     if (!pinnedTarget) return onlineTargets;
-    if (onlineTargets.some((t) => t.key === pinnedTarget.key)) return onlineTargets;
+    if (onlineTargets.some((item) => item.key === pinnedTarget.key)) return onlineTargets;
 
-    const machineSnap = p.fleet.machines.find((snap) => snap.machine.id === pinnedTarget.machineId);
+    const machineSnap = props.fleet.machines.find(
+      (snap) => snap.machine.id === pinnedTarget.machineId,
+    );
     const preserved: DispatchTarget = {
       key: pinnedTarget.key,
       machineId: pinnedTarget.machineId,
@@ -225,97 +452,51 @@ export default function QuickDispatch(p: QuickDispatchProps) {
       removed: machineSnap === undefined,
     };
     return [preserved, ...onlineTargets];
-  }, [onlineTargets, pinnedTarget, p.fleet.machines]);
+  }, [onlineTargets, pinnedTarget, props.fleet.machines]);
 
-  const selected = useMemo(() => {
+  const selected = useMemo((): DispatchTarget | null => {
     if (pinnedTarget) {
-      const match = targets.find((t) => t.key === pinnedTarget.key);
+      const match = targets.find((item) => item.key === pinnedTarget.key);
       if (match) return match;
     }
     return initialTarget ?? targets[0] ?? null;
   }, [pinnedTarget, targets, initialTarget]);
 
-  const effectiveKey = selected?.key ?? "";
-  const selectedMachineId = selected?.machineId ?? null;
-  const selectedRepo = selected?.repo ?? null;
+  const pinTarget = (chosen: DispatchTarget): void => {
+    setPinnedTarget({
+      key: chosen.key,
+      machineId: chosen.machineId,
+      machineName: chosen.machineName,
+      repo: chosen.repo,
+    });
+  };
 
-  const [pick, setPick] = useState<DispatchPick>(() =>
-    selectedMachineId && selectedRepo && p.defaults
-      ? p.defaults.get(selectedMachineId, selectedRepo)
-      : DEFAULT_DISPATCH_PICK,
-  );
-  const [text, setText] = useState("");
+  return { targets, selected, pinTarget };
+}
+
+function useDispatchAttachments(setError: (value: string | null) => void): {
+  readonly attached: readonly AttachedPic[];
+  readonly handleAttach: (event: ChangeEvent<HTMLInputElement>) => Promise<void>;
+  readonly removeAttached: (id: number) => void;
+} {
   const [attached, setAttached] = useState<AttachedPic[]>([]);
-  const [sending, setSending] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const picCounterRef = useRef(0);
+  const heldAttachmentsRef = useRef(0);
+  const removedPicIdsRef = useRef(new Set<number>());
 
-  useEffect(() => {
-    if (!selectedMachineId || !selectedRepo) return;
-    const saved = p.defaults
-      ? p.defaults.get(selectedMachineId, selectedRepo)
-      : DEFAULT_DISPATCH_PICK;
-    setPick(saved);
-    onTargetChangeRef.current?.(selectedMachineId, selectedRepo);
-  }, [selectedMachineId, selectedRepo, p.defaults]);
-
-  const scopedMachineStatus: StatusBody | null =
-    selected && p.status && p.status.machineId === selected.machineId ? p.status.status : null;
-  const repoStatus: StatusBody | null =
-    selected && scopedMachineStatus && scopedMachineStatus.repo === selected.repo
-      ? scopedMachineStatus
-      : selected?.status && selected.status.repo === selected.repo
-        ? selected.status
-        : null;
-  const targetStatus: StatusBody | null =
-    repoStatus ?? scopedMachineStatus ?? selected?.status ?? null;
-
-  const flowsDisabled = targetStatus?.flows === false;
-  const copiesDisabled = repoStatus?.copies === false;
-  const effectiveMode: Mode = flowsDisabled ? "one" : pick.mode;
-  const effectivePlace: Place = copiesDisabled ? "folder" : pick.place;
-
-  const modelOptions = useMemo(() => {
-    const fromSettings = p.settings?.models ?? [];
-    const base = fromSettings.length > 0 ? fromSettings : MODELS.map((m) => m.id);
-    const list = ["auto", ...base.filter((id) => id !== "auto")];
-    if (pick.model && !list.includes(pick.model)) list.push(pick.model);
-    return list;
-  }, [p.settings, pick.model]);
-
-  const effortOptions = useMemo(() => {
-    const fromSettings = p.settings?.efforts ?? [];
-    const base = fromSettings.length > 0 ? fromSettings : EFFORTS.filter((e) => e !== "auto");
-    const list = ["auto", ...base.filter((id) => id !== "auto")];
-    if (pick.effort && !list.includes(pick.effort)) list.push(pick.effort);
-    return list;
-  }, [p.settings, pick.effort]);
-
-  const updatePick = (patch: Partial<DispatchPick>) => {
-    const next: DispatchPick = { ...pick, ...patch };
-    setPick(next);
-    if (selected && p.defaults) {
-      p.defaults.set(selected.machineId, selected.repo, next);
-    }
-  };
-
-  const resizeTextarea = (el: HTMLTextAreaElement) => {
-    el.style.height = "auto";
-    el.style.height = `${Math.min(el.scrollHeight, 260)}px`;
-  };
-
-  const handleAttach = async (e: ChangeEvent<HTMLInputElement>) => {
-    const files = imageFiles(e.target.files);
-    e.target.value = "";
+  const handleAttach = async (event: ChangeEvent<HTMLInputElement>): Promise<void> => {
+    const files = imageFilesOf(event.target.files);
+    event.target.value = "";
     if (files.length === 0) return;
 
-    let err: string | null = null;
+    let problemText: string | null = null;
     const valid: File[] = [];
     for (const file of files) {
-      const problem = checkImage(file, heldAttachmentsRef.current + valid.length);
-      if (problem) err = problem;
+      const problem = checkFile(file, heldAttachmentsRef.current + valid.length);
+      if (problem) problemText = problem;
       else valid.push(file);
     }
-    setError(err);
+    setError(problemText);
     if (valid.length === 0) return;
 
     heldAttachmentsRef.current += valid.length;
@@ -324,8 +505,7 @@ export default function QuickDispatch(p: QuickDispatchProps) {
       const incoming = pics.map((pic) => ({ id: ++picCounterRef.current, pic }));
       setAttached((cur) => {
         const room = Math.max(0, MAX_ATTACHMENTS - cur.length);
-        if (room === 0) return cur;
-        return [...cur, ...incoming.slice(0, room)];
+        return room === 0 ? cur : [...cur, ...incoming.slice(0, room)];
       });
     } catch {
       heldAttachmentsRef.current = Math.max(0, heldAttachmentsRef.current - valid.length);
@@ -333,7 +513,7 @@ export default function QuickDispatch(p: QuickDispatchProps) {
     }
   };
 
-  const removeAttached = (id: number) => {
+  const removeAttached = (id: number): void => {
     if (removedPicIdsRef.current.has(id)) return;
     removedPicIdsRef.current.add(id);
     heldAttachmentsRef.current = Math.max(0, heldAttachmentsRef.current - 1);
@@ -341,66 +521,235 @@ export default function QuickDispatch(p: QuickDispatchProps) {
     setError(null);
   };
 
-  const selectedOffline = selected !== null && !selected.online;
-  const canSubmit =
-    !sending && selected !== null && selected.online && (text.trim() !== "" || attached.length > 0);
+  return { attached, handleAttach, removeAttached };
+}
 
-  const handleSubmit = async (e: FormEvent<HTMLFormElement>) => {
-    e.preventDefault();
+function StatusBanners(props: {
+  readonly selectedOffline: boolean;
+  readonly targetStatus: StatusBody | null;
+  readonly machineName: string;
+}): ReactNode {
+  if (props.selectedOffline || !props.targetStatus) return null;
+  if (props.targetStatus.setup) {
+    return (
+      <div className="m-banner warn" role="status">
+        <Icon name="triangle-alert" />
+        <span>{props.targetStatus.setup}</span>
+      </div>
+    );
+  }
+  if (!props.targetStatus.loggedIn) {
+    return (
+      <div className="m-banner warn" role="status">
+        <Icon name="triangle-alert" />
+        <span>Sign in on {props.machineName} so agents can run.</span>
+      </div>
+    );
+  }
+  return null;
+}
+
+async function runDispatchCall(
+  onDispatch: QuickDispatchProps["onDispatch"],
+  submission: DispatchSubmission,
+): Promise<DispatchResult> {
+  try {
+    return await onDispatch(submission);
+  } catch (caught) {
+    return {
+      ok: false,
+      error: caught instanceof Error && caught.message ? caught.message : "Could not send task.",
+    };
+  }
+}
+
+function buildOptionsList(base: readonly string[], current: string): readonly string[] {
+  const list = ["auto", ...base.filter((id) => id !== "auto")];
+  if (current && !list.includes(current)) list.push(current);
+  return list;
+}
+
+function resolveTargetCapabilities(
+  selected: DispatchTarget | null,
+  scopedStatus: ScopedStatus | null | undefined,
+  pick: DispatchPick,
+): {
+  readonly targetStatus: StatusBody | null;
+  readonly flowsDisabled: boolean;
+  readonly copiesDisabled: boolean;
+  readonly effectiveMode: Mode;
+  readonly effectivePlace: TaskLocation;
+} {
+  const scopedMachineStatus: StatusBody | null =
+    selected && scopedStatus && scopedStatus.machineId === selected.machineId
+      ? scopedStatus.status
+      : null;
+  const repoStatus = resolveRepoStatus(selected, scopedMachineStatus);
+  const targetStatus: StatusBody | null =
+    repoStatus ?? scopedMachineStatus ?? selected?.status ?? null;
+  const flowsDisabled = targetStatus?.isTeamEnabled === false;
+  const copiesDisabled = repoStatus?.canUseCopies === false;
+  return {
+    targetStatus,
+    flowsDisabled,
+    copiesDisabled,
+    effectiveMode: flowsDisabled ? "one" : pick.mode,
+    effectivePlace: copiesDisabled ? "folder" : pick.place,
+  };
+}
+
+function useQuickDispatchController(props: QuickDispatchProps): {
+  readonly targets: readonly DispatchTarget[];
+  readonly selected: DispatchTarget | null;
+  readonly pick: DispatchPick;
+  readonly effectiveMode: Mode;
+  readonly effectivePlace: TaskLocation;
+  readonly flowsDisabled: boolean;
+  readonly copiesDisabled: boolean;
+  readonly modelOptions: readonly string[];
+  readonly effortOptions: readonly string[];
+  readonly targetStatus: StatusBody | null;
+  readonly selectedOffline: boolean;
+  readonly text: string;
+  readonly attached: readonly AttachedPic[];
+  readonly sending: boolean;
+  readonly error: string | null;
+  readonly canSubmit: boolean;
+  readonly setText: (value: string) => void;
+  readonly setError: (value: string | null) => void;
+  readonly selectTarget: (chosen: DispatchTarget) => void;
+  readonly updatePick: (patch: Partial<DispatchPick>) => void;
+  readonly handleAttach: (event: ChangeEvent<HTMLInputElement>) => Promise<void>;
+  readonly removeAttached: (id: number) => void;
+  readonly handleSubmit: (event: FormEvent<HTMLFormElement>) => Promise<void>;
+} {
+  const onTargetChangeRef = useRef(props.onTargetChange);
+  onTargetChangeRef.current = props.onTargetChange;
+
+  const { targets, selected, pinTarget } = useDispatchTargets(props);
+  const selectedMachineId = selected?.machineId ?? null;
+  const selectedRepo = selected?.repo ?? null;
+
+  const [pick, setPick] = useState<DispatchPick>(
+    (): DispatchPick =>
+      selectedMachineId && selectedRepo && props.defaults
+        ? props.defaults.get(selectedMachineId, selectedRepo)
+        : DEFAULT_DISPATCH_PICK,
+  );
+  const [text, setText] = useState("");
+  const [sending, setSending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const { attached, handleAttach, removeAttached } = useDispatchAttachments(setError);
+
+  useEffect(() => {
+    if (!selectedMachineId || !selectedRepo) return;
+    setPick(
+      props.defaults ? props.defaults.get(selectedMachineId, selectedRepo) : DEFAULT_DISPATCH_PICK,
+    );
+    onTargetChangeRef.current?.(selectedMachineId, selectedRepo);
+  }, [selectedMachineId, selectedRepo, props.defaults]);
+
+  const caps = resolveTargetCapabilities(selected, props.status, pick);
+  const modelOptions = useMemo(
+    (): readonly string[] => buildOptionsList(ALIASES, pick.model),
+    [pick.model],
+  );
+  const effortOptions = useMemo((): readonly string[] => {
+    const fromSettings = props.settings?.efforts ?? [];
+    return buildOptionsList(fromSettings.length > 0 ? fromSettings : EFFORT_PICKS, pick.effort);
+  }, [props.settings, pick.effort]);
+
+  const updatePick = (patch: Partial<DispatchPick>): void => {
+    const next: DispatchPick = { ...pick, ...patch };
+    setPick(next);
+    if (selected && props.defaults) props.defaults.set(selected.machineId, selected.repo, next);
+  };
+
+  const handleSubmit = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
+    event.preventDefault();
     if (!selected?.online || sending) return;
-
     const effectivePick: DispatchPick = {
-      mode: effectiveMode,
-      place: effectivePlace,
+      mode: caps.effectiveMode,
+      place: caps.effectivePlace,
       model: pick.model,
       effort: pick.effort,
     };
-
     const chat = newMobileChatId();
     const built = buildDispatchPayload({
       text,
       chat,
       pick: effectivePick,
-      status: targetStatus ? { flows: !flowsDisabled, copies: !copiesDisabled } : null,
+      status: caps.targetStatus
+        ? { isTeamEnabled: !caps.flowsDisabled, canUseCopies: !caps.copiesDisabled }
+        : null,
       images: attached.map((item) => item.pic),
     });
-
     if (!built.ok) {
       setError(built.error);
       return;
     }
-
-    p.defaults?.set(selected.machineId, selected.repo, effectivePick);
+    props.defaults?.set(selected.machineId, selected.repo, effectivePick);
     setSending(true);
     setError(null);
-
-    try {
-      const result = await p.onDispatch({
-        machineId: selected.machineId,
-        repo: selected.repo,
-        chat,
-        body: built.body,
-      });
-      if (!result.ok) {
-        setError(result.error);
-        setSending(false);
-      }
-    } catch (err) {
-      setError(err instanceof Error && err.message ? err.message : "Could not send task.");
+    const result = await runDispatchCall(props.onDispatch, {
+      machineId: selected.machineId,
+      repo: selected.repo,
+      chat,
+      body: built.body,
+    });
+    if (!result.ok) {
+      setError(result.error);
       setSending(false);
     }
   };
 
-  const modeHint = flowsDisabled
-    ? "Whole team is turned off on this computer. Turn on Flows in desktop Settings to use it."
-    : effectiveMode === "team"
-      ? "The team plans, codes, and tests. You approve the requirements, the plan, and the result."
-      : effectivePlace === "copy"
-        ? "One agent works in its own git copy. Your folder changes only when you approve."
-        : "One agent works directly in the project folder.";
+  return {
+    targets,
+    selected,
+    pick,
+    ...caps,
+    modelOptions,
+    effortOptions,
+    selectedOffline: selected !== null && !selected.online,
+    text,
+    attached,
+    sending,
+    error,
+    canSubmit:
+      !sending &&
+      selected !== null &&
+      selected.online &&
+      (text.trim() !== "" || attached.length > 0),
+    setText,
+    setError,
+    selectTarget: (chosen: DispatchTarget): void => {
+      pinTarget(chosen);
+      setError(null);
+    },
+    updatePick,
+    handleAttach,
+    removeAttached,
+    handleSubmit,
+  };
+}
+
+export default function QuickDispatch(props: QuickDispatchProps): ReactNode {
+  const targetId = useId();
+  const modelId = useId();
+  const effortId = useId();
+  const promptId = useId();
+  const modeGroupName = useId();
+  const placeGroupName = useId();
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const ctrl = useQuickDispatchController(props);
 
   return (
-    <form className="m-screen" onSubmit={(e) => void handleSubmit(e)} noValidate>
+    <form
+      className="m-screen"
+      onSubmit={(event: FormEvent<HTMLFormElement>): void => void ctrl.handleSubmit(event)}
+      noValidate
+    >
       <header className="m-head">
         <div className="m-head-title">
           <h1>New task</h1>
@@ -410,8 +759,8 @@ export default function QuickDispatch(p: QuickDispatchProps) {
             type="button"
             className="btn-icon"
             aria-label="Close"
-            disabled={sending}
-            onClick={p.onClose}
+            disabled={ctrl.sending}
+            onClick={props.onClose}
           >
             <Icon name="x" />
           </button>
@@ -419,181 +768,39 @@ export default function QuickDispatch(p: QuickDispatchProps) {
       </header>
 
       <main className="m-body">
-        <div className="m-field">
-          <label className="m-field-label" htmlFor={targetId}>
-            Target
-          </label>
-          {targets.length === 0 ? (
-            <div className="m-banner warn" role="status">
-              <Icon name="triangle-alert" />
-              <span>
-                No online computers with projects are available. Return to Computers and refresh.
-              </span>
-            </div>
-          ) : (
-            <div className="m-select-wrap">
-              <select
-                id={targetId}
-                value={effectiveKey}
-                disabled={sending}
-                onChange={(e) => {
-                  const chosen = targets.find((t) => t.key === e.target.value);
-                  if (chosen) {
-                    setPinnedTarget({
-                      key: chosen.key,
-                      machineId: chosen.machineId,
-                      machineName: chosen.machineName,
-                      repo: chosen.repo,
-                    });
-                  }
-                  setError(null);
-                }}
-              >
-                {targets.map((target) => (
-                  <option key={target.key} value={target.key}>
-                    {target.machineName} / {repoName(target.repo)}
-                    {target.online ? "" : " (Offline)"}
-                  </option>
-                ))}
-              </select>
-              <Icon name="chevron-down" />
-            </div>
-          )}
-          {selectedOffline && selected && (
-            <div className="m-banner err" role="alert">
-              <Icon name="triangle-alert" />
-              <span>
-                {selected.removed
-                  ? `${selected.machineName} was removed. Choose another computer to send this task.`
-                  : `${selected.machineName} is currently offline. Wait for it to reconnect or choose another target.`}
-              </span>
-            </div>
-          )}
-        </div>
-
-        <div className="m-field">
-          <span className="m-field-label">Who</span>
-          <fieldset className="m-seg">
-            <legend className="sr-only">Who works on this task</legend>
-            <label>
-              <input
-                type="radio"
-                name={modeGroupName}
-                value="one"
-                checked={effectiveMode === "one"}
-                disabled={sending}
-                onChange={() => updatePick({ mode: "one" })}
-              />
-              <span>One agent</span>
-            </label>
-            <label>
-              <input
-                type="radio"
-                name={modeGroupName}
-                value="team"
-                checked={effectiveMode === "team"}
-                disabled={sending || flowsDisabled}
-                onChange={() => updatePick({ mode: "team" })}
-              />
-              <span>Whole team</span>
-            </label>
-          </fieldset>
-          <p className="m-field-hint">{modeHint}</p>
-        </div>
-
-        {effectiveMode === "one" && (
-          <div className="m-field">
-            <span className="m-field-label">Where</span>
-            <fieldset className="m-seg">
-              <legend className="sr-only">Where the agent works</legend>
-              <label>
-                <input
-                  type="radio"
-                  name={placeGroupName}
-                  value="copy"
-                  checked={effectivePlace === "copy"}
-                  disabled={sending || copiesDisabled}
-                  onChange={() => updatePick({ place: "copy" })}
-                />
-                <span>Own copy</span>
-              </label>
-              <label>
-                <input
-                  type="radio"
-                  name={placeGroupName}
-                  value="folder"
-                  checked={effectivePlace === "folder"}
-                  disabled={sending}
-                  onChange={() => updatePick({ place: "folder" })}
-                />
-                <span>In folder</span>
-              </label>
-            </fieldset>
-            {copiesDisabled && (
-              <p className="m-field-hint">
-                This folder is not a git repository, so the agent works directly in the folder.
-              </p>
-            )}
-          </div>
-        )}
-
-        <div className="m-select-row">
-          <div className="m-field">
-            <label className="m-field-label" htmlFor={modelId}>
-              Model
-            </label>
-            <div className="m-select-wrap">
-              <select
-                id={modelId}
-                value={pick.model}
-                disabled={sending}
-                onChange={(e) => updatePick({ model: e.target.value })}
-              >
-                {modelOptions.map((id) => (
-                  <option key={id} value={id}>
-                    {modelLabel(id)}
-                  </option>
-                ))}
-              </select>
-              <Icon name="chevron-down" />
-            </div>
-          </div>
-
-          <div className="m-field">
-            <label className="m-field-label" htmlFor={effortId}>
-              Effort
-            </label>
-            <div className="m-select-wrap">
-              <select
-                id={effortId}
-                value={pick.effort}
-                disabled={sending}
-                onChange={(e) => updatePick({ effort: e.target.value })}
-              >
-                {effortOptions.map((id) => (
-                  <option key={id} value={id}>
-                    {effortLabel(id)}
-                  </option>
-                ))}
-              </select>
-              <Icon name="chevron-down" />
-            </div>
-          </div>
-        </div>
-
-        {!selectedOffline && targetStatus?.setup && (
-          <div className="m-banner warn" role="status">
-            <Icon name="triangle-alert" />
-            <span>{targetStatus.setup}</span>
-          </div>
-        )}
-
-        {!selectedOffline && targetStatus && !targetStatus.setup && !targetStatus.logged_in && (
-          <div className="m-banner warn" role="status">
-            <Icon name="triangle-alert" />
-            <span>Sign in on {selected?.machineName ?? "this computer"} so agents can run.</span>
-          </div>
-        )}
+        <TargetSelector
+          targetId={targetId}
+          targets={ctrl.targets}
+          effectiveKey={ctrl.selected?.key ?? ""}
+          selected={ctrl.selected}
+          sending={ctrl.sending}
+          onSelect={ctrl.selectTarget}
+        />
+        <ModeAndPlaceFields
+          modeGroupName={modeGroupName}
+          placeGroupName={placeGroupName}
+          effectiveMode={ctrl.effectiveMode}
+          effectivePlace={ctrl.effectivePlace}
+          flowsDisabled={ctrl.flowsDisabled}
+          copiesDisabled={ctrl.copiesDisabled}
+          sending={ctrl.sending}
+          onUpdatePick={ctrl.updatePick}
+        />
+        <ModelAndEffortFields
+          modelId={modelId}
+          effortId={effortId}
+          model={ctrl.pick.model}
+          effort={ctrl.pick.effort}
+          modelOptions={ctrl.modelOptions}
+          effortOptions={ctrl.effortOptions}
+          sending={ctrl.sending}
+          onUpdatePick={ctrl.updatePick}
+        />
+        <StatusBanners
+          selectedOffline={ctrl.selectedOffline}
+          targetStatus={ctrl.targetStatus}
+          machineName={ctrl.selected?.machineName ?? "this computer"}
+        />
 
         <div className="m-field">
           <label className="m-field-label" htmlFor={promptId}>
@@ -605,42 +812,45 @@ export default function QuickDispatch(p: QuickDispatchProps) {
             className="m-prompt"
             rows={4}
             placeholder="Describe the task…"
-            value={text}
-            disabled={sending}
-            onChange={(e) => {
-              setText(e.target.value);
-              setError(null);
-              resizeTextarea(e.target);
+            value={ctrl.text}
+            disabled={ctrl.sending}
+            onChange={(event: ChangeEvent<HTMLTextAreaElement>): void => {
+              ctrl.setText(event.target.value);
+              ctrl.setError(null);
+              event.target.style.height = "auto";
+              event.target.style.height = `${Math.min(event.target.scrollHeight, 260)}px`;
             }}
           />
         </div>
 
-        {attached.length > 0 && (
+        {ctrl.attached.length > 0 && (
           <ul className="m-thumbs" aria-label="Attached images">
-            {attached.map((item) => (
-              <li key={item.id}>
-                <img
-                  src={`data:${item.pic.media_type};base64,${item.pic.data}`}
-                  alt={item.pic.name}
-                />
-                <button
-                  type="button"
-                  className="m-thumb-rm"
-                  aria-label={`Remove ${item.pic.name}`}
-                  disabled={sending}
-                  onClick={() => removeAttached(item.id)}
-                >
-                  <Icon name="x" />
-                </button>
-              </li>
-            ))}
+            {ctrl.attached.map(
+              (item): ReactNode => (
+                <li key={item.id}>
+                  <img
+                    src={`data:${item.pic.mediaType};base64,${item.pic.data}`}
+                    alt={item.pic.name}
+                  />
+                  <button
+                    type="button"
+                    className="m-thumb-rm"
+                    aria-label={`Remove ${item.pic.name}`}
+                    disabled={ctrl.sending}
+                    onClick={(): void => ctrl.removeAttached(item.id)}
+                  >
+                    <Icon name="x" />
+                  </button>
+                </li>
+              ),
+            )}
           </ul>
         )}
 
-        {error && (
+        {ctrl.error && (
           <div className="m-banner err" role="alert">
             <Icon name="triangle-alert" />
-            <span>{error}</span>
+            <span>{ctrl.error}</span>
           </div>
         )}
       </main>
@@ -652,22 +862,23 @@ export default function QuickDispatch(p: QuickDispatchProps) {
           hidden
           multiple
           accept={IMAGE_TYPES.join(",")}
-          onChange={(e) => void handleAttach(e)}
+          onChange={(event: ChangeEvent<HTMLInputElement>): void => void ctrl.handleAttach(event)}
         />
         <button
           type="button"
           className="m-attach-btn"
           aria-label="Attach images"
-          disabled={sending || attached.length >= MAX_ATTACHMENTS}
-          onClick={() => fileInputRef.current?.click()}
+          disabled={ctrl.sending || ctrl.attached.length >= MAX_ATTACHMENTS}
+          onClick={(): void => fileInputRef.current?.click()}
         >
           <Icon name="image" />
-          <span>{attached.length > 0 ? `${attached.length}/${MAX_ATTACHMENTS}` : "Image"}</span>
+          <span>
+            {ctrl.attached.length > 0 ? `${ctrl.attached.length}/${MAX_ATTACHMENTS}` : "Image"}
+          </span>
         </button>
-
-        <button type="submit" className="btn-accent m-dispatch-send" disabled={!canSubmit}>
+        <button type="submit" className="btn-accent m-dispatch-send" disabled={!ctrl.canSubmit}>
           <Icon name="arrow-up" />
-          <span>{sending ? "Sending…" : "Send"}</span>
+          <span>{ctrl.sending ? "Sending…" : "Send"}</span>
         </button>
       </footer>
     </form>

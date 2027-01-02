@@ -1,45 +1,44 @@
-/**
- * What an agent does with the memory: recall facts, remember one, forget one, and the brief it
- * is handed before it starts. Never the run's own feature in a brief, and never what waits for
- * a gate.
- */
-import { ValueError } from "../std/compat.ts";
-import type { Entities } from "./entities.ts";
+import { InvalidValueError } from "../std/errors.ts";
+import type { Entities, ResolvedEntity } from "./entities.ts";
 import type { Facts } from "./facts.ts";
+import type { MemoryStore } from "./memory_store.ts";
 import {
   ABOUT_ERROR,
   BRIEF_HEAD,
+  type Caller,
   casefold,
   type EntityKind,
-  eid,
-  type FactRec,
+  entityId,
+  type FactKind,
+  type FactSource,
   featureOf,
-  isKind,
-  isSource,
-  type Kind,
+  isFactKind,
+  isFactSource,
   MAX_ABOUT,
   MAX_TEXT,
-  NOTHING,
-  type Outcome,
+  NOTHING_RECALLED,
   oneLine,
-  parts,
-  type Source,
+  splitId,
   unique,
-  type Who,
+  type WriteOutcome,
 } from "./model.ts";
 import type { Notes } from "./notes.ts";
-import { scrubError } from "./scrub.ts";
-import type { Store } from "./store.ts";
+import { type FactRecord, factRecordOf, numberAt, textAt } from "./rows.ts";
+import { isEveryOrderQuoted, scrubError } from "./scrub.ts";
+import { ftsQueryOf } from "./search_index.ts";
 
-const RECALL_LINES = 20;
-const BRIEF_LINES = 30;
-const BRIEF_FACTS = 8; // facts a request's brief adds after its features
-const MAX_NOTES = 5; // note lines a search adds after the facts
-// Keeps the facts of other features: a brief never shows the reader's own feature (bound once: who.feature). A lobby chat has no feature ("", see `Who.inLobby`), so NULLIF makes it `IS NOT NULL`, which every row meets: for a chat nothing is left out.
-const NOT_OWN_FEATURE = "f.feature IS NOT NULLIF(?, '')";
+const RECALL_MAX_FACTS: number = 20;
+const RECALL_MAX_HITS: number = RECALL_MAX_FACTS * 2;
+const RECALL_MAX_NOTE_LINES: number = 5;
+const BRIEF_MAX_LINES: number = 30;
+const BRIEF_MAX_HITS: number = 100;
+const BRIEF_MAX_FEATURES: number = 5;
+const BRIEF_MAX_SEARCHED_FACTS: number = 8;
+const SIMILAR_MAX_HITS: number = 50;
+const SIMILAR_MAX_FACTS: number = 3;
+const OTHER_FEATURES_ONLY_SQL: string = "f.feature IS NOT NULLIF(?, '')";
 
-/** A fact an agent states: `kind` and `source` are its claim, checked before anything is written. */
-export interface Memo {
+export interface FactClaim {
   text: string;
   kind: string;
   about: readonly string[];
@@ -48,44 +47,115 @@ export interface Memo {
   replaces?: readonly number[];
 }
 
-/** A checked `Memo`: its kind and source, and the entities it is about, by entity and line. */
-interface Checked {
-  kind: Kind;
-  source: Source;
-  targets: Map<string, number | null>;
+interface CheckedClaim {
+  readonly kind: FactKind;
+  readonly source: FactSource;
+  readonly targets: Map<string, number | null>;
 }
 
-/** A line of a brief and the facts it counts as read. */
-interface Entry {
-  line: string;
-  facts: number[];
+interface BriefLine {
+  readonly line: string;
+  readonly facts: readonly number[];
 }
 
-/** How far a source is trusted in a brief (lower first): a human's word, then what was read in the code, then a guess. */
-const TRUST: Record<Source, number> = { said: 0, decided: 0, read: 1, inferred: 2 };
-
-/** Who a brief is for, as the entity the answer to its work is counted on (`Facts.briefed`): its task, else its feature, else its chat; null when it has none. */
-function briefedTo(who: Who): string | null {
-  if (who.feature && who.task) return eid("task", `${who.feature}/${who.task}`);
-  if (who.feature) return eid("feature", who.feature);
-  return who.chat ? eid("chat", who.chat) : null;
+interface SearchFindings {
+  readonly facts: number[];
+  readonly noteLines: string[];
 }
 
-/** What a failed write says, as an outcome: a ValueError is the caller's mistake, anything else is a bug. */
-function failed(e: unknown, id: number | null): Outcome {
-  if (e instanceof ValueError) return { id, done: false, text: `error: ${e.message}` };
-  throw e;
+interface NewClaim {
+  readonly id: number;
+  readonly text: string;
+  readonly targets: ReadonlyMap<string, number | null>;
+  readonly replaced: ReadonlySet<number>;
+}
+
+const SOURCE_TRUST_RANK: Record<FactSource, number> = {
+  said: 0,
+  decided: 0,
+  read: 1,
+  inferred: 2,
+};
+
+function briefedTo(who: Caller): string | null {
+  if (who.feature && who.task) return entityId("task", `${who.feature}/${who.task}`);
+  if (who.feature) return entityId("feature", who.feature);
+  return who.chat ? entityId("chat", who.chat) : null;
+}
+
+function outcomeOfError(error: unknown, id: number | null): WriteOutcome {
+  if (error instanceof InvalidValueError) {
+    return { id, done: false, text: `error: ${error.message}` };
+  }
+  throw error;
+}
+
+function byTrust(left: FactRecord, right: FactRecord): number {
+  return (
+    Number(right.confirmed) - Number(left.confirmed) ||
+    SOURCE_TRUST_RANK[left.source] - SOURCE_TRUST_RANK[right.source] ||
+    right.used - left.used
+  );
+}
+
+function assertEvidenceFor(source: FactSource, targets: ReadonlyMap<string, number | null>): void {
+  const isAbout = (kind: EntityKind): boolean =>
+    [...targets.keys()].some((target) => splitId(target).kind === kind);
+  if (source === "read" && !isAbout("file")) {
+    throw new InvalidValueError("read needs a file in about");
+  }
+  if (source === "decided" && !isAbout("feature")) {
+    throw new InvalidValueError("decided needs a feature id in about");
+  }
+}
+
+const MIN_QUOTED_WORDS: number = 3;
+const MIN_LINE_WORDS: number = 2;
+
+const wordsOf = (text: string): string[] => casefold(text).match(/[\p{L}\p{M}\p{N}]+/gu) ?? [];
+
+function assertQuoted(who: Caller, quote: string): void {
+  if (quote.trim() === "") {
+    throw new InvalidValueError("said needs quote: the human's exact words");
+  }
+  const quoted: string = wordsOf(quote).join(" ");
+  if (quoted === "") {
+    throw new InvalidValueError("said needs a quote with words in it: the human's exact words");
+  }
+  const written: string = who.humanWords ? who.humanWords() : "";
+  if (!` ${wordsOf(written).join(" ")} `.includes(` ${quoted} `)) {
+    throw new InvalidValueError(
+      "that quote is not in what the human wrote here; " +
+        "use source inferred, or quote them exactly",
+    );
+  }
+  const words: number = quoted.split(" ").length;
+  const isWholeLine: boolean = written
+    .split("\n")
+    .some((line) => wordsOf(line).join(" ") === quoted);
+  if (words < MIN_QUOTED_WORDS && !(isWholeLine && words >= MIN_LINE_WORDS)) {
+    throw new InvalidValueError(
+      `said needs a quote of at least ${MIN_QUOTED_WORDS} words the human wrote, or a whole line of theirs with ${MIN_LINE_WORDS}; ` +
+        "use source inferred for less",
+    );
+  }
+}
+
+export interface Recollection {
+  readonly query?: string;
+  readonly about?: readonly string[];
+  readonly retired?: boolean;
 }
 
 export class AgentMemory {
-  private readonly store: Store;
+  private readonly store: MemoryStore;
   private readonly entities: Entities;
   private readonly notes: Notes;
   private readonly facts: Facts;
   private readonly secrets: () => Readonly<Record<string, string>>;
 
   constructor(
-    store: Store,
+    store: MemoryStore,
     entities: Entities,
     notes: Notes,
     facts: Facts,
@@ -98,215 +168,220 @@ export class AgentMemory {
     this.secrets = secrets;
   }
 
-  /** Facts about things (and the neighbours one link away) and what a search finds, as lines; notes of the auto memory come last; `retired` also shows the closed ones. It writes too: it brings the notes up to date (`notes.sync`) and counts the facts it shows as read (`markUsed`). */
-  recall(
-    who: Who,
-    query = "",
-    about: readonly string[] = [],
-    { retired = false }: { retired?: boolean } = {},
-  ): string {
-    this.notes.sync();
+  recall(who: Caller, { query = "", about = [], retired = false }: Recollection = {}): string {
     if (about.length === 0 && query.trim() === "") return "error: give about or query";
-    const roots: string[] = [];
-    for (const name of about) {
-      const found = this.entities.find(name);
-      if (found) roots.push(found[0]);
-    }
-    const ids = this.entities.about(roots);
-    for (const root of roots) ids.push(...this.entities.about(this.entities.neighbours(root)));
-    const notes: string[] = [];
-    const expr = this.entities.match(query);
-    if (expr) {
-      for (const { ref } of this.store.all<{ ref: string }>(
-        "SELECT ref FROM search WHERE search MATCH ? ORDER BY bm25(search) LIMIT ?",
-        expr,
-        RECALL_LINES * 2,
-      )) {
-        const { kind, rest } = parts(ref);
-        if (kind === "fact") {
-          ids.push(Number(rest));
-        } else if (kind === "note") {
-          const title = this.entities.title(ref);
-          if (title !== null && notes.length < MAX_NOTES) notes.push(`note ${rest}: ${title}`);
-        } else {
-          ids.push(...this.entities.about([ref]));
+    this.notes.sync();
+    const linked: number[] = this.factsLinkedTo(about);
+    const found: SearchFindings = this.searchFor(query);
+    const ids: number[] = unique([...linked, ...found.facts]);
+    const records: Map<number, FactRecord> = this.facts.records(ids);
+    const shown: FactRecord[] = ids
+      .map((id) => records.get(id))
+      .filter((record) => record !== undefined)
+      .filter((record) => this.facts.isVisible(who, record, { withRetired: retired }))
+      .slice(0, RECALL_MAX_FACTS);
+    this.facts.countRead(shown.map((record) => record.id));
+    const lines: string[] = [
+      ...shown.map((record) => this.facts.describe(record.id)),
+      ...found.noteLines,
+    ];
+    return lines.join("\n") || NOTHING_RECALLED;
+  }
+
+  private factsLinkedTo(about: readonly string[]): number[] {
+    const roots: string[] = about
+      .map((name) => this.entities.find(name))
+      .filter((found) => found !== null)
+      .map((found) => found.entity);
+    const neighbours: string[] = roots.flatMap((root) => this.entities.neighbours(root));
+    return this.entities.factIdsAbout([...roots, ...neighbours]);
+  }
+
+  private searchFor(query: string): SearchFindings {
+    const facts: number[] = [];
+    const noteLines: string[] = [];
+    const ftsQuery: string | null = ftsQueryOf(query);
+    const refs: string[] = ftsQuery ? this.entities.search.refs(ftsQuery, RECALL_MAX_HITS) : [];
+    for (const ref of refs) {
+      const { kind, rest } = splitId(ref);
+      if (kind === "fact") {
+        facts.push(Number(rest));
+      } else if (kind === "note") {
+        const title: string | null = this.entities.title(ref);
+        if (title !== null && noteLines.length < RECALL_MAX_NOTE_LINES) {
+          noteLines.push(`note ${rest}: ${title}`);
         }
+      } else {
+        facts.push(...this.entities.factIdsAbout([ref]));
       }
     }
-    const shown = unique(ids)
-      .filter((fact) => this.facts.visible(who, fact, retired))
-      .slice(0, RECALL_LINES);
-    this.facts.markUsed(shown);
-    const lines = [...shown.map((f) => this.facts.line(f)), ...notes];
-    return lines.join("\n") || NOTHING;
+    return { facts, noteLines };
   }
 
-  /** Record one fact; what is wrong with it comes back as `error: ...` and nothing is written, not even the entities its `about` would have created. */
-  remember(who: Who, memo: Memo): Outcome {
+  remember(who: Caller, claim: FactClaim): WriteOutcome {
     try {
-      return this.store.tx(() => this.write(who, memo));
-    } catch (e) {
-      return failed(e, null);
+      return this.store.transaction(() => this.write(who, claim));
+    } catch (error) {
+      return outcomeOfError(error, null);
     }
   }
 
-  private write(who: Who, memo: Memo): Outcome {
-    const text = memo.text.trim();
-    const { kind, source, targets } = this.checked(who, text, memo);
-    const replaces = memo.replaces ?? [];
-    const old = unique(replaces);
-    for (const fact of old) this.facts.open(who, fact);
-    const at = this.store.now();
-    const created = this.facts.add(
+  private write(who: Caller, claim: FactClaim): WriteOutcome {
+    const text: string = claim.text.trim();
+    const { kind, source, targets } = this.checkClaim(who, text, claim);
+    const replaced: Set<number> = new Set(claim.replaces ?? []);
+    for (const fact of replaced) this.facts.assertClosable(who, fact);
+    const writtenAt: number = this.store.now();
+    const id: number = this.facts.add(
       {
         text,
         kind,
         source,
-        quote: memo.quote ?? null,
+        quote: claim.quote ?? null,
         role: who.role,
         feature: who.feature,
         task: who.task,
         chat: who.chat,
-        at,
-        state: who.gated ? "pending" : "kept",
+        writtenAt,
+        state: who.writesWaitForGate ? "pending" : "kept",
         confirmed: source === "said",
       },
       targets,
     );
-    for (const fact of old) this.facts.close(who, fact, `replaced by #${created}`, created, at);
-    let out = `remembered #${created}`;
-    if (who.gated) out += " (waiting for the human at the next gate)";
-    const similar = this.similar(who, created, text, targets, new Set(replaces));
-    if (similar.length > 0) {
-      out +=
-        "\nSimilar facts already recorded " +
-        "(if one is now wrong, forget it, or pass replaces next time):\n" +
-        similar.join("\n");
+    for (const fact of replaced) {
+      this.facts.close(who, {
+        fact,
+        why: `replaced by #${id}`,
+        replacedBy: id,
+        retiredAt: writtenAt,
+      });
     }
-    return { id: created, done: true, text: out };
+    const waiting: string = who.writesWaitForGate
+      ? " (waiting for the human at the next gate)"
+      : "";
+    const similar: string[] = this.similar(who, { id, text, targets, replaced });
+    const hint: string =
+      similar.length > 0
+        ? "\nSimilar facts already recorded " +
+          "(if one is now wrong, forget it, or pass replaces next time):\n" +
+          similar.join("\n")
+        : "";
+    return { id, done: true, text: `remembered #${id}${waiting}${hint}` };
   }
 
-  /**
-   * What a new fact says and is about must hold before anything is written: the entities it is
-   * about (made as they are named, undone with the transaction if this throws), by entity and line.
-   */
-  private checked(who: Who, text: string, memo: Memo): Checked {
-    const { kind, source, about } = memo;
-    const quote = memo.quote ?? "";
+  private checkClaim(who: Caller, text: string, claim: FactClaim): CheckedClaim {
+    const { kind, source, about } = claim;
     if (!(text.length >= 1 && text.length <= MAX_TEXT)) {
-      throw new ValueError(`text is 1 to ${MAX_TEXT} characters`);
+      throw new InvalidValueError(`text is 1 to ${MAX_TEXT} characters`);
     }
-    if (!isKind(kind)) {
-      throw new ValueError(
+    if (!isFactKind(kind)) {
+      throw new InvalidValueError(
         "kind is project, reference or decision; " +
           "the human and how they like to work go in your auto memory",
       );
     }
-    if (!isSource(source)) throw new ValueError("source is said, read, decided or inferred");
-    const secrets = this.secrets();
-    // the human's own words (`said`, its quote checked below) may well read like an order: "from now on we use pnpm"
-    const orders = source !== "said";
-    for (const [field, value] of [
-      ["text", text],
-      ["quote", quote],
-      ...about.map((a) => ["about", a]),
-    ]) {
-      const wrong = scrubError(field, value, secrets, orders && field === "text");
-      if (wrong !== null) throw new ValueError(wrong);
+    if (!isFactSource(source)) {
+      throw new InvalidValueError("source is said, read, decided or inferred");
     }
-    if (!(about.length >= 1 && about.length <= MAX_ABOUT)) throw new ValueError(ABOUT_ERROR);
-    const targets = new Map<string, number | null>();
-    for (const name of about) {
-      const [entity, line] = this.entities.resolve(name);
-      if (!targets.has(entity)) targets.set(entity, line);
-    }
-    const aboutKind = (k: EntityKind) => [...targets.keys()].some((t) => parts(t).kind === k);
-    if (source === "read" && !aboutKind("file")) throw new ValueError("read needs a file in about");
-    if (source === "decided" && !aboutKind("feature")) {
-      throw new ValueError("decided needs a feature id in about");
-    }
-    if (source === "said") {
-      if (quote.trim() === "") throw new ValueError("said needs quote: the human's exact words");
-      const heard = casefold(oneLine(who.heard ? who.heard() : ""));
-      if (!heard.includes(casefold(oneLine(quote)))) {
-        throw new ValueError(
-          "that quote is not in what the human wrote here; " +
-            "use source inferred, or quote them exactly",
-        );
-      }
-    }
+    this.assertScrubbed(text, claim);
+    if (!(about.length >= 1 && about.length <= MAX_ABOUT)) throw new InvalidValueError(ABOUT_ERROR);
+    const targets: Map<string, number | null> = this.resolveTargets(about);
+    assertEvidenceFor(source, targets);
+    if (source === "said") assertQuoted(who, claim.quote ?? "");
     return { kind, source, targets };
   }
 
-  /** The facts `who` sees that share a thing with the new one and read like it (at most 3). */
-  private similar(
-    who: Who,
-    created: number,
-    text: string,
-    targets: Map<string, number | null>,
-    skip: Set<number>,
-  ): string[] {
-    const expr = this.entities.match(text);
-    if (!expr) return [];
-    const out: number[] = [];
-    for (const { ref } of this.store.all<{ ref: string }>(
-      "SELECT ref FROM search WHERE search MATCH ? AND ref LIKE 'fact:%' " +
-        "ORDER BY bm25(search) LIMIT 50",
-      expr,
-    )) {
-      const fact = Number(parts(ref).rest);
-      if (fact === created || skip.has(fact) || out.length === 3) continue;
-      if (!this.facts.visible(who, fact, false)) continue;
-      if (this.entities.aboutOf(fact).some((a) => targets.has(a.entity))) out.push(fact);
+  private assertScrubbed(text: string, claim: FactClaim): void {
+    const secrets: Readonly<Record<string, string>> = this.secrets();
+    const allowOrderPhrases: boolean =
+      claim.source === "said" && isEveryOrderQuoted(text, claim.quote ?? "");
+    const fields: { field: string; value: string }[] = [
+      { field: "text", value: text },
+      { field: "quote", value: claim.quote ?? "" },
+      ...claim.about.map((name) => ({ field: "about", value: name })),
+    ];
+    for (const { field, value } of fields) {
+      const refuseOrders: boolean = !allowOrderPhrases && field === "text";
+      const wrong: string | null = scrubError(field, value, secrets, refuseOrders);
+      if (wrong !== null) throw new InvalidValueError(wrong);
     }
-    return out.map((f) => this.facts.line(f));
   }
 
-  /** Retire a fact with why (and what replaces it); the row stays as history. A feature's own unapproved fact is dropped instead (it was never kept), and a human's gate decides a retirement requested inside a feature. */
-  forget(who: Who, fact: number, why: string, replacedBy: number | null = null): Outcome {
+  private resolveTargets(about: readonly string[]): Map<string, number | null> {
+    const targets: Map<string, number | null> = new Map();
+    for (const name of about) {
+      const { entity, line }: ResolvedEntity = this.entities.resolve(name);
+      if (!targets.has(entity)) targets.set(entity, line);
+    }
+    return targets;
+  }
+
+  private similar(who: Caller, claim: NewClaim): string[] {
+    const ftsQuery: string | null = ftsQueryOf(claim.text);
+    if (!ftsQuery) return [];
+    const hits: number[] = this.entities.search
+      .factIds(ftsQuery, SIMILAR_MAX_HITS)
+      .filter((fact) => fact !== claim.id && !claim.replaced.has(fact));
+    const records: Map<number, FactRecord> = this.facts.records(hits);
+    const sharing: Set<number> = new Set(
+      this.store
+        .all(
+          "SELECT fact FROM about WHERE fact IN (SELECT value FROM json_each(?)) " +
+            "AND entity IN (SELECT value FROM json_each(?))",
+          JSON.stringify(hits),
+          JSON.stringify([...claim.targets.keys()]),
+        )
+        .map((row) => numberAt(row, "fact")),
+    );
+    return hits
+      .map((fact) => records.get(fact))
+      .filter((record) => record !== undefined)
+      .filter((record) => sharing.has(record.id) && this.facts.isVisible(who, record))
+      .slice(0, SIMILAR_MAX_FACTS)
+      .map((record) => this.facts.describeRecord(record));
+  }
+
+  forget(who: Caller, fact: number, why: string, replacedBy: number | null = null): WriteOutcome {
     try {
-      return this.store.tx(() => {
-        this.facts.open(who, fact);
+      return this.store.transaction(() => {
+        this.facts.assertClosable(who, fact);
         if (replacedBy !== null && !this.facts.has(replacedBy)) {
-          throw new ValueError(`no fact #${replacedBy}`);
+          throw new InvalidValueError(`no fact #${replacedBy}`);
         }
-        return this.facts.close(who, fact, why.trim(), replacedBy, this.store.now());
+        return this.facts.close(who, { fact, why: why.trim(), replacedBy });
       });
-    } catch (e) {
-      return failed(e, fact);
+    } catch (error) {
+      return outcomeOfError(error, fact);
     }
   }
 
-  /**
-   * What the team recorded that bears on a coder's files, as lines it is handed up front: per
-   * file, the decisions on it (rejections first), the facts about it, and the features that
-   * changed it.
-   */
-  briefFiles(who: Who, files: readonly string[]): string {
-    const seen = new Set<number>();
-    const entries: Entry[] = [];
+  briefFiles(who: Caller, files: readonly string[]): string {
+    const seen: Set<number> = new Set();
+    const entries: BriefLine[] = [];
     for (const name of files) {
-      const found = this.entities.find(name);
+      const found: ResolvedEntity | null = this.entities.find(name);
       if (!found) continue;
-      const target = found[0];
-      const { kind, rest: file } = parts(target);
+      const { kind, rest: file } = splitId(found.entity);
       if (kind !== "file") continue;
-      for (const id of [...this.decisionsOn(who, target), ...this.factsOn(who, target)]) {
+      const ids: number[] = [
+        ...this.decisionsOn(who, found.entity),
+        ...this.factsOn(who, found.entity),
+      ];
+      for (const id of ids) {
         if (seen.has(id)) continue;
         seen.add(id);
-        entries.push({ line: `- ${file} · ${this.facts.line(id)}`, facts: [id] });
+        entries.push({ line: `- ${file} · ${this.facts.describe(id)}`, facts: [id] });
       }
-      entries.push(...this.changedBy(who, target, file));
+      entries.push(...this.changedBy(who, found.entity, file));
     }
-    return this.handOverMarkingRead(who, entries);
+    return this.handOverAndCount(who, entries);
   }
 
-  /** The kept decisions about a file, or about a task that touched or changed it: rejections first, then newest. */
-  private decisionsOn(who: Who, target: string): number[] {
+  private decisionsOn(who: Caller, target: string): number[] {
     return this.store
-      .all<Pick<FactRec, "id">>(
+      .all(
         "SELECT f.id FROM fact f WHERE f.kind = 'decision' AND f.state = 'kept' " +
-          `AND ${NOT_OWN_FEATURE} ` +
+          `AND ${OTHER_FEATURES_ONLY_SQL} ` +
           "AND (EXISTS (SELECT 1 FROM about a WHERE a.fact = f.id AND a.entity = ?) " +
           "OR (f.task IS NOT NULL AND EXISTS (SELECT 1 FROM edge e " +
           "WHERE e.src = 'task:' || f.feature || '/' || f.task " +
@@ -316,115 +391,108 @@ export class AgentMemory {
         target,
         target,
       )
-      .map((f) => f.id);
+      .map((row) => numberAt(row, "id"));
   }
 
-  /** The kept facts about a file: confirmed first, then most read, then newest. */
-  private factsOn(who: Who, target: string): number[] {
+  private factsOn(who: Caller, target: string): number[] {
     return this.store
-      .all<Pick<FactRec, "id">>(
+      .all(
         "SELECT f.id FROM fact f JOIN about a ON a.fact = f.id WHERE a.entity = ? " +
-          `AND f.state = 'kept' AND ${NOT_OWN_FEATURE} ` +
+          `AND f.state = 'kept' AND ${OTHER_FEATURES_ONLY_SQL} ` +
           "ORDER BY f.confirmed DESC, f.used DESC, f.at DESC",
         target,
         who.feature,
       )
-      .map((f) => f.id);
+      .map((row) => numberAt(row, "id"));
   }
 
-  /** A line for each other feature that changed the file. */
-  private changedBy(who: Who, target: string, file: string): Entry[] {
-    const features = unique(
+  private changedBy(who: Caller, target: string, file: string): BriefLine[] {
+    const features: string[] = unique(
       this.store
-        .all<{ src: string }>(
+        .all(
           "SELECT src FROM edge WHERE dst = ? AND rel = 'changed' AND src LIKE 'task:%' " +
             "ORDER BY rowid",
           target,
         )
-        .map((e) => featureOf(e.src)),
+        .map((row) => featureOf(textAt(row, "src"))),
     );
     return features
-      .filter((fid) => fid !== who.feature)
-      .map((fid) => ({
-        line: `- ${file} · feature ${fid} "${this.entities.title(eid("feature", fid)) ?? fid}" changed it`,
+      .filter((featureId) => featureId !== who.feature)
+      .map((featureId) => ({
+        line: `- ${file} · feature ${featureId} "${this.featureTitle(featureId)}" changed it`,
         facts: [],
       }));
   }
 
-  /**
-   * What the team recorded that bears on a request, as lines the agent is handed up front: the
-   * close features with their decisions (at most 5), then the facts a human stands behind before
-   * the rest (at most 8): confirmed first, then said and decided over read over inferred, then
-   * most read, then the search's own order.
-   */
-  briefRequest(who: Who, text: string): string {
-    const expr = this.entities.match(text);
-    if (!expr) return "";
-    const seen = new Set<number>();
-    const entries: Entry[] = [];
-    const refs = this.store
-      .all<{ ref: string }>(
-        "SELECT ref FROM search WHERE search MATCH ? ORDER BY bm25(search) LIMIT 100",
-        expr,
-      )
-      .map((r) => r.ref);
-    const features = refs
-      .map(parts)
-      .filter((r) => r.kind === "feature" && r.rest !== who.feature)
-      .map((r) => r.rest);
-    for (const fid of features.slice(0, 5)) {
-      const name = this.entities.title(eid("feature", fid)) ?? fid;
-      const decisions = this.store.all<Pick<FactRec, "id" | "text">>(
-        "SELECT f.id, f.text FROM fact f JOIN about a ON a.fact = f.id " +
-          `WHERE a.entity = ? AND f.kind = 'decision' AND f.state = 'kept' AND ${NOT_OWN_FEATURE} ` +
-          "ORDER BY f.at DESC, f.id DESC LIMIT 2",
-        eid("feature", fid),
-        who.feature,
-      );
-      for (const d of decisions) seen.add(d.id);
-      const tail = decisions.length > 0 ? `: ${decisions.map((d) => d.text).join("; ")}` : "";
-      entries.push({
-        line: `- feature ${fid} "${name}"${tail}`,
-        facts: decisions.map((d) => d.id),
-      });
-    }
-    const candidates: Pick<FactRec, "id" | "confirmed" | "source" | "used">[] = [];
-    for (const ref of refs) {
-      const { kind, rest } = parts(ref);
-      if (kind !== "fact" || seen.has(Number(rest))) continue;
-      const row = this.store.get<Pick<FactRec, "confirmed" | "source" | "used">>(
-        "SELECT f.confirmed, f.source, f.used FROM fact f " +
-          `WHERE f.id = ? AND f.state = 'kept' AND ${NOT_OWN_FEATURE}`,
-        Number(rest),
-        who.feature,
-      );
-      if (row) candidates.push({ id: Number(rest), ...row });
-    }
-    // the sort is stable: facts equal on all three stay in BM25 order
-    candidates.sort(
-      (a, b) => b.confirmed - a.confirmed || TRUST[a.source] - TRUST[b.source] || b.used - a.used,
-    );
-    for (const { id } of candidates.slice(0, BRIEF_FACTS)) {
-      entries.push({ line: `- ${this.facts.line(id)}`, facts: [id] });
-    }
-    return this.handOverMarkingRead(who, entries);
+  private featureTitle(featureId: string): string {
+    return this.entities.title(entityId("feature", featureId)) ?? featureId;
   }
 
-  /** The brief as text: nothing when there are no lines; past the cap the rest is one line that says how many. It writes: only what is shown counts as read (`markUsed`) and as briefed to `who` (`Facts.briefed`: the answer to its work counts for those facts). */
-  private handOverMarkingRead(who: Who, lines: readonly Entry[]): string {
+  briefRequest(who: Caller, text: string): string {
+    const ftsQuery: string | null = ftsQueryOf(text);
+    if (!ftsQuery) return "";
+    const hits = this.entities.search.refs(ftsQuery, BRIEF_MAX_HITS).map(splitId);
+    const features: BriefLine[] = hits
+      .filter((hit) => hit.kind === "feature" && hit.rest !== who.feature)
+      .slice(0, BRIEF_MAX_FEATURES)
+      .map((hit) => this.featureBriefLine(who, hit.rest));
+    const seen: Set<number> = new Set(features.flatMap((entry) => entry.facts));
+    const facts: number[] = hits
+      .filter((hit) => hit.kind === "fact")
+      .map((hit) => Number(hit.rest))
+      .filter((fact) => !seen.has(fact));
+    return this.handOverAndCount(who, [...features, ...this.mostTrusted(who, facts)]);
+  }
+
+  private featureBriefLine(who: Caller, featureId: string): BriefLine {
+    const decisions: FactRecord[] = this.store
+      .all(
+        "SELECT f.* FROM fact f JOIN about a ON a.fact = f.id " +
+          "WHERE a.entity = ? AND f.kind = 'decision' AND f.state = 'kept' " +
+          `AND ${OTHER_FEATURES_ONLY_SQL} ORDER BY f.at DESC, f.id DESC LIMIT 2`,
+        entityId("feature", featureId),
+        who.feature,
+      )
+      .map(factRecordOf);
+    const tail: string =
+      decisions.length > 0 ? `: ${decisions.map((decision) => decision.text).join("; ")}` : "";
+    return {
+      line: `- feature ${featureId} "${this.featureTitle(featureId)}"${tail}`,
+      facts: decisions.map((decision) => decision.id),
+    };
+  }
+
+  private mostTrusted(who: Caller, hits: readonly number[]): BriefLine[] {
+    const kept: Map<number, FactRecord> = new Map(
+      this.store
+        .all(
+          "SELECT f.* FROM fact f WHERE f.id IN (SELECT value FROM json_each(?)) " +
+            `AND f.state = 'kept' AND ${OTHER_FEATURES_ONLY_SQL}`,
+          JSON.stringify(hits),
+          who.feature,
+        )
+        .map(factRecordOf)
+        .map((record) => [record.id, record]),
+    );
+    return hits
+      .map((fact) => kept.get(fact))
+      .filter((record) => record !== undefined)
+      .sort(byTrust)
+      .slice(0, BRIEF_MAX_SEARCHED_FACTS)
+      .map((record) => ({ line: `- ${this.facts.describeRecord(record)}`, facts: [record.id] }));
+  }
+
+  private handOverAndCount(who: Caller, lines: readonly BriefLine[]): string {
     if (lines.length === 0) return "";
-    let entries = lines;
-    if (entries.length > BRIEF_LINES) {
-      const hidden = entries.length - (BRIEF_LINES - 1);
+    let entries: readonly BriefLine[] = lines;
+    if (entries.length > BRIEF_MAX_LINES) {
+      const hidden: number = entries.length - (BRIEF_MAX_LINES - 1);
       entries = [
-        ...entries.slice(0, BRIEF_LINES - 1),
+        ...entries.slice(0, BRIEF_MAX_LINES - 1),
         { line: `...${hidden} more: recall(about=[...])`, facts: [] },
       ];
     }
-    const shown = entries.flatMap((e) => e.facts);
-    this.facts.markUsed(shown);
-    const to = briefedTo(who);
-    if (to !== null) this.facts.briefed(to, unique(shown));
-    return `${BRIEF_HEAD}\n${entries.map((e) => oneLine(e.line)).join("\n")}`;
+    this.facts.countShownInBrief(briefedTo(who), unique(entries.flatMap((entry) => entry.facts)));
+    return `${BRIEF_HEAD}\n${entries.map((entry) => oneLine(entry.line)).join("\n")}`;
   }
 }

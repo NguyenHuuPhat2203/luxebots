@@ -1,45 +1,40 @@
-/**
- * What the human sees of the memory and may change: the overview and one thing in detail, the
- * list the web UI shows, the retirement requests only a human can settle, forgetting and
- * deleting a fact, and what the Obsidian vault is written from. A fact is `kept` (approved),
- * `pending` (waits for a gate) or retired; "current" is both of the first two.
- */
-
 import type { FactRow } from "../core/wire.ts";
-import type { Entities } from "./entities.ts";
+import type { Entities, ResolvedEntity } from "./entities.ts";
 import { Facts } from "./facts.ts";
-import {
-  type AboutRec,
-  type EntityRec,
-  type FactRec,
-  type FactState,
-  type Outcome,
-  parts,
-  STALE,
-} from "./model.ts";
+import type { HashOf } from "./file_hashes.ts";
+import type { MemoryStore } from "./memory_store.ts";
+import { type FactState, HASHED_SOURCES, splitId, type WriteOutcome } from "./model.ts";
 import type { Notes } from "./notes.ts";
-import type { Store } from "./store.ts";
+import {
+  type AboutName,
+  aboutLabel,
+  aboutNameOf,
+  type FactRecord,
+  factRecordOf,
+  numberAt,
+  type SqlRow,
+  textAt,
+} from "./rows.ts";
 
-/** A fact as a page of the vault shows it. */
+const OVERVIEW_TOP_THINGS: number = 5;
+
 interface VaultFact {
   id: number;
   text: string;
   kind: string;
   source: string;
-  at: number;
+  writtenAt: number;
   state: FactState;
   until: number | null;
   why: string | null;
 }
 
-/** A link from an entity to another, with the other's shown name. */
 interface VaultLink {
   rel: string;
-  to: string;
+  target: string;
   label: string;
 }
 
-/** An entity with its facts and links, for the vault. */
 export interface VaultEntity {
   id: string;
   kind: string;
@@ -48,157 +43,185 @@ export interface VaultEntity {
   links: VaultLink[];
 }
 
-/** What the vault is written from: every entity, and the folder of the notes it copies. */
 interface Vault {
   entities: VaultEntity[];
   notes: string | null;
 }
 
-/** A link of an entity: how it is called and the entity at its other end. */
-interface Edge {
-  rel: string;
-  other: string;
+interface EntityLink {
+  readonly rel: string;
+  readonly other: string;
+}
+
+function grouped<T>(
+  rows: readonly SqlRow[],
+  keyOf: (row: SqlRow) => string | number,
+  itemOf: (row: SqlRow) => T,
+): Map<string | number, T[]> {
+  const groups: Map<string | number, T[]> = new Map();
+  for (const row of rows) {
+    const key: string | number = keyOf(row);
+    const group: T[] = groups.get(key) ?? [];
+    group.push(itemOf(row));
+    groups.set(key, group);
+  }
+  return groups;
+}
+
+function vaultFactOf(record: FactRecord): VaultFact {
+  const { id, text, kind, source, state, until, why } = record;
+  return { id, text, kind, source, writtenAt: record.writtenAt, state, until, why };
 }
 
 export class HumanMemory {
-  private readonly store: Store;
+  private readonly store: MemoryStore;
   private readonly entities: Entities;
   private readonly notes: Notes;
   private readonly facts: Facts;
 
-  constructor(store: Store, entities: Entities, notes: Notes, facts: Facts) {
+  constructor(store: MemoryStore, entities: Entities, notes: Notes, facts: Facts) {
     this.store = store;
     this.entities = entities;
     this.notes = notes;
     this.facts = facts;
   }
 
-  /** The memory in a few lines: how many current facts, which things have most, how to look. */
   overview(): string {
-    const current = this.store.all<Pick<FactRec, "id" | "kind" | "source" | "state" | "retiring">>(
-      "SELECT id, kind, source, state, retiring FROM fact WHERE state != 'retired'",
-    );
-    let head: string;
-    if (current.length === 0) {
-      head = "memory: nothing recorded yet";
-    } else {
-      const byKind = (k: string) => current.filter((r) => r.kind === k).length;
-      const stale = current.filter(
-        (r) => STALE.includes(r.source) && this.entities.stale(r.id).length > 0,
-      ).length;
-      const waiting = current.filter((r) => r.state === "pending" || r.retiring !== null).length;
-      head =
-        `memory: ${current.length} current facts (project ${byKind("project")}, ` +
-        `reference ${byKind("reference")}, decision ${byKind("decision")}), ` +
-        `${stale} changed since written, ${waiting} waiting for a human`;
-    }
-    const lines = [head];
-    const top = this.store.all<{ entity: string; k: number }>(
-      "SELECT a.entity, COUNT(DISTINCT a.fact) AS k FROM about a " +
-        "JOIN fact f ON f.id = a.fact WHERE f.state != 'retired' " +
-        "GROUP BY a.entity ORDER BY k DESC, a.entity LIMIT 5",
-    );
-    if (top.length > 0) {
-      lines.push(
-        `most current facts: ${top.map((t) => `${this.entities.shown(t.entity)} (${t.k})`).join(", ")}`,
-      );
-    }
-    const held = this.unownedRequests();
+    const lines: string[] = [this.overviewHead()];
+    const top: string[] = this.store
+      .all(
+        "SELECT a.entity, COUNT(DISTINCT a.fact) AS facts FROM about a " +
+          "JOIN fact f ON f.id = a.fact WHERE f.state != 'retired' " +
+          "GROUP BY a.entity ORDER BY facts DESC, a.entity LIMIT ?",
+        OVERVIEW_TOP_THINGS,
+      )
+      .map((row) => `${this.entities.labelOf(textAt(row, "entity"))} (${numberAt(row, "facts")})`);
+    if (top.length > 0) lines.push(`most current facts: ${top.join(", ")}`);
+    const held: string[] = this.unownedRequests();
     if (held.length > 0) lines.push(`waiting: ${held.join("; ")}`);
-    lines.push(
-      "/memory <file|feature id|topic|#id> shows one · /memory forget <id> [why] · " +
-        "/memory keep <id> · /memory apply <n> (a clean-up the memory routine proposed) · " +
-        "/memory export (an Obsidian vault)",
-    );
     return lines.join("\n");
   }
 
-  /** One fact with everything it is about, or one thing with its current facts (the retired ones apart, as history) and its links. */
+  private currentFacts(): FactRecord[] {
+    return this.store
+      .all("SELECT * FROM fact WHERE state != 'retired' ORDER BY at DESC, id DESC")
+      .map(factRecordOf);
+  }
+
+  private aboutOfCurrentFacts(): Map<string | number, AboutName[]> {
+    const rows: SqlRow[] = this.store.all(
+      "SELECT a.fact, a.entity, a.line, a.sha, e.name FROM about a " +
+        "JOIN fact f ON f.id = a.fact LEFT JOIN entity e ON e.id = a.entity " +
+        "WHERE f.state != 'retired' ORDER BY a.rowid",
+    );
+    return grouped(rows, (row) => numberAt(row, "fact"), aboutNameOf);
+  }
+
+  private staleOf(record: FactRecord, about: readonly AboutName[], hashOf: HashOf): string[] {
+    return HASHED_SOURCES.includes(record.source)
+      ? this.entities.hashes.staleOf(about, hashOf)
+      : [];
+  }
+
+  private overviewHead(): string {
+    const current: FactRecord[] = this.currentFacts();
+    if (current.length === 0) return "memory: nothing recorded yet";
+    const about = this.aboutOfCurrentFacts();
+    const hashOf: HashOf = this.entities.hashes.oncePerFile();
+    const countOf = (kind: string): number =>
+      current.filter((record) => record.kind === kind).length;
+    const stale: number = current.filter(
+      (record) => this.staleOf(record, about.get(record.id) ?? [], hashOf).length > 0,
+    ).length;
+    const waiting: number = current.filter(
+      (record) => record.state === "pending" || record.retiring !== null,
+    ).length;
+    return (
+      `memory: ${current.length} current facts (project ${countOf("project")}, ` +
+      `reference ${countOf("reference")}, decision ${countOf("decision")}), ` +
+      `${stale} changed since written, ${waiting} waiting for a human`
+    );
+  }
+
   show(name: string): string {
-    const text = name.trim();
-    const found = this.entities.find(text); // a path outside the repo: no such entity
-    const m = /^#?(\d+)$/.exec(text);
-    if (m && (text.startsWith("#") || found === null)) {
-      const fact = Number(m[1]);
-      if (!this.facts.has(fact)) return `no fact #${fact}`;
-      const about = this.entities
-        .aboutOf(fact)
-        .map((a) => `- ${parts(a.entity).kind} ${this.entities.label(a.entity, a.line, a.name)}`);
-      return [this.line(fact), "about:", ...about].join("\n");
+    const text: string = name.trim();
+    const found: ResolvedEntity | null = this.entities.find(text);
+    const numbered: RegExpExecArray | null = /^#?(\d+)$/.exec(text);
+    if (numbered && (text.startsWith("#") || found === null)) {
+      return this.showFact(Number(numbered[1]));
     }
     if (found === null) return `nothing called ${text} in the memory`;
-    const target = found[0];
-    const entity = this.store.one<Pick<EntityRec, "name" | "kind">>(
+    return this.showEntity(found.entity);
+  }
+
+  private showFact(fact: number): string {
+    if (!this.facts.has(fact)) return `no fact #${fact}`;
+    const about: string[] = this.entities
+      .aboutOf(fact)
+      .map((named) => `- ${splitId(named.entity).kind} ${aboutLabel(named)}`);
+    return [this.factLine(fact), "about:", ...about].join("\n");
+  }
+
+  private showEntity(entity: string): string {
+    const row: SqlRow = this.store.getRequired(
       "SELECT name, kind FROM entity WHERE id = ?",
-      target,
+      entity,
     );
     const current: string[] = [];
-    const gone: string[] = [];
-    for (const fact of this.entities.about([target])) {
-      (this.facts.state(fact) !== "retired" ? current : gone).push(this.line(fact));
+    const retired: string[] = [];
+    for (const fact of this.entities.factIdsAbout([entity])) {
+      const isRetired: boolean = this.facts.requiredRecord(fact).state === "retired";
+      (isRetired ? retired : current).push(`- ${this.factLine(fact)}`);
     }
-    const out = [`${entity.name} (${entity.kind})`, ...current.map((ln) => `- ${ln}`)];
-    if (gone.length > 0) out.push("retired:", ...gone.map((ln) => `- ${ln}`));
-    const outLinks = this.outEdges(target).map(
-      (e) => `${e.rel} -> ${this.entities.shown(e.other)}`,
-    );
-    const inLinks = this.inEdges(target).map((e) => `${e.rel} <- ${this.entities.shown(e.other)}`);
-    if (outLinks.length > 0 || inLinks.length > 0) {
-      const groups = [outLinks, inLinks].filter((g) => g.length > 0).map((g) => g.join("; "));
-      out.push(`links: ${groups.join(" · ")}`);
-    }
-    return out.join("\n");
+    const lines: string[] = [`${textAt(row, "name")} (${textAt(row, "kind")})`, ...current];
+    if (retired.length > 0) lines.push("retired:", ...retired);
+    const links: string = this.linksText(entity);
+    if (links) lines.push(`links: ${links}`);
+    return lines.join("\n");
   }
 
-  /** The current facts (kept and waiting for a gate; not the retired ones), newest first, as the web UI lists it. */
+  private linksText(entity: string): string {
+    const outgoing: string[] = this.store
+      .all("SELECT rel, dst FROM edge WHERE src = ? AND rel != 'briefed'", entity)
+      .map((row) => `${textAt(row, "rel")} -> ${this.entities.labelOf(textAt(row, "dst"))}`);
+    const incoming: string[] = this.store
+      .all("SELECT rel, src FROM edge WHERE dst = ? AND rel != 'briefed' ORDER BY rowid", entity)
+      .map((row) => `${textAt(row, "rel")} <- ${this.entities.labelOf(textAt(row, "src"))}`);
+    return [outgoing, incoming]
+      .filter((group) => group.length > 0)
+      .map((group) => group.join("; "))
+      .join(" · ");
+  }
+
   list(): FactRow[] {
-    return this.store
-      .all<
-        Pick<
-          FactRec,
-          | "id"
-          | "text"
-          | "kind"
-          | "source"
-          | "role"
-          | "feature"
-          | "at"
-          | "state"
-          | "retiring"
-          | "confirmed"
-          | "briefed"
-          | "passed"
-          | "rejected"
-        >
-      >(
-        "SELECT id, text, kind, source, role, feature, at, state, retiring, confirmed, " +
-          "briefed, passed, rejected " +
-          "FROM fact WHERE state != 'retired' ORDER BY at DESC, id DESC",
-      )
-      .map((f) => ({
-        id: f.id,
-        text: f.text,
-        kind: f.kind,
-        source: f.source,
-        about: this.entities.names(f.id),
-        by: Facts.by(f.role, f.feature),
-        at: f.at,
-        confirmed: Boolean(f.confirmed),
-        stale: STALE.includes(f.source) ? this.entities.stale(f.id) : [],
-        waiting: f.state === "pending" || f.retiring !== null,
-        briefed: f.briefed,
-        passed: f.passed,
-        rejected: f.rejected,
-      }));
+    const about = this.aboutOfCurrentFacts();
+    const hashOf: HashOf = this.entities.hashes.oncePerFile();
+    return this.currentFacts().map((record) => {
+      const named: AboutName[] = about.get(record.id) ?? [];
+      return {
+        id: record.id,
+        text: record.text,
+        kind: record.kind,
+        source: record.source,
+        about: named.map(aboutLabel),
+        by: Facts.authorLabel(record.role, record.feature),
+        at: record.writtenAt,
+        confirmed: record.confirmed,
+        stale: this.staleOf(record, named, hashOf),
+        waiting: record.state === "pending" || record.retiring !== null,
+        briefed: record.timesBriefed,
+        passed: record.passedAfterBrief,
+        rejected: record.rejectedAfterBrief,
+      };
+    });
   }
 
-  /** A fact as `/memory` shows it: its line, and once a brief carried it what the answers after the briefs say (`Facts.tally`). */
-  private line(fact: number): string {
-    const tally = this.facts.tally(fact);
-    return tally ? `${this.facts.line(fact)} · ${tally}` : this.facts.line(fact);
+  private factLine(fact: number): string {
+    const tally: string = this.facts.tally(fact);
+    const line: string = this.facts.describe(fact);
+    return tally ? `${line} · ${tally}` : line;
   }
 
-  /** The retirement requests no feature owns any more, which only a human can settle. */
   unownedRequests(): string[] {
     return this.facts
       .unowned()
@@ -208,78 +231,75 @@ export class HumanMemory {
       );
   }
 
-  /** Close a fact now, whatever its state: the human's word needs no gate. A feature's request to retire it is carried out, and the fact that replaces it is confirmed. */
-  forget(fact: number, why: string): Outcome {
-    return this.store.tx(() => this.facts.humanClose(fact, why));
+  forget(fact: number, why: string): WriteOutcome {
+    return this.store.transaction(() => this.facts.humanClose(fact, why));
   }
 
-  /** The human declines a retirement request: the fact stays. */
-  keep(fact: number): string {
-    const kept = this.store.tx(() => this.facts.keep(fact));
+  declineRetirement(fact: number): string {
+    const kept: boolean = this.store.transaction(() => this.facts.declineRetirement(fact));
     return kept ? `#${fact} stays` : `#${fact} is not waiting to be retired`;
   }
 
-  /** Delete a fact for good, with what it is about and its search entry. */
-  rm(fact: number): Outcome {
-    return this.store.tx(() => {
+  deleteFact(fact: number): WriteOutcome {
+    return this.store.transaction(() => {
       if (!this.facts.has(fact)) return { id: null, done: false, text: `no fact #${fact}` };
       this.facts.erase(fact);
       return { id: fact, done: true, text: `deleted #${fact}` };
     });
   }
 
-  /** Everything the Obsidian vault is written from: each entity with its facts and links. It writes too: the notes of the auto memory are brought up to date first (`notes.sync`). */
   vault(): Vault {
     this.notes.sync();
-    const entities = this.store
-      .all<Pick<EntityRec, "id" | "kind" | "name">>("SELECT id, kind, name FROM entity")
-      .map((e) => ({
-        id: e.id,
-        kind: e.kind,
-        name: e.name,
-        facts: this.entities.about([e.id]).map((f) => this.vaultFact(f)),
-        links: this.links(e.id),
-      }));
+    const rows: SqlRow[] = this.store.all("SELECT id, kind, name FROM entity");
+    const names: Map<string, string> = new Map(
+      rows.map((row) => [textAt(row, "id"), textAt(row, "name")]),
+    );
+    const facts = grouped(
+      this.store.all(
+        "SELECT a.entity, f.* FROM about a JOIN fact f ON f.id = a.fact ORDER BY f.id",
+      ),
+      (row) => textAt(row, "entity"),
+      (row) => vaultFactOf(factRecordOf(row)),
+    );
+    const links = this.allLinks();
+    const entities: VaultEntity[] = rows.map((row) => {
+      const id: string = textAt(row, "id");
+      return {
+        id,
+        kind: textAt(row, "kind"),
+        name: textAt(row, "name"),
+        facts: facts.get(id) ?? [],
+        links: links
+          .flatMap((group) => group.get(id) ?? [])
+          .map(({ rel, other }) => ({
+            rel,
+            target: other,
+            label: aboutLabel({ entity: other, line: null, name: names.get(other) ?? null }),
+          })),
+      };
+    });
     return { entities, notes: this.notes.folder };
   }
 
-  private vaultFact(fact: number): VaultFact {
-    return this.store.one<VaultFact>(
-      "SELECT id, text, kind, source, at, state, until, why FROM fact WHERE id = ?",
-      fact,
+  private allLinks(): Map<string | number, EntityLink[]>[] {
+    const outgoing = grouped(
+      this.store.all("SELECT src, rel, dst FROM edge WHERE rel != 'briefed' ORDER BY rel, dst"),
+      (row) => textAt(row, "src"),
+      (row) => ({ rel: textAt(row, "rel"), other: textAt(row, "dst") }),
     );
-  }
-
-  /** What an entity links to, what links to it, and what shares a fact with it. */
-  private links(entity: string): VaultLink[] {
-    const links = [
-      ...this.outEdges(entity).map((e) => ({ rel: e.rel, to: e.other })),
-      ...this.inEdges(entity).map((e) => ({ rel: `<- ${e.rel}`, to: e.other })),
-      ...this.store
-        .all<Pick<AboutRec, "entity">>(
-          "SELECT DISTINCT b.entity FROM about a JOIN about b ON a.fact = b.fact " +
-            "WHERE a.entity = ? AND b.entity != ? ORDER BY b.entity",
-          entity,
-          entity,
-        )
-        .map((e) => ({ rel: "shares a fact with", to: e.entity })),
-    ];
-    return links.map((l) => ({ ...l, label: this.entities.shown(l.to) }));
-  }
-
-  /** The links from an entity, with the entity each leads to. */
-  private outEdges(entity: string): Edge[] {
-    return this.store.all<Edge>(
-      "SELECT rel, dst AS other FROM edge WHERE src = ? AND rel != 'briefed'",
-      entity,
+    const incoming = grouped(
+      this.store.all("SELECT src, rel, dst FROM edge WHERE rel != 'briefed' ORDER BY rowid"),
+      (row) => textAt(row, "dst"),
+      (row) => ({ rel: `<- ${textAt(row, "rel")}`, other: textAt(row, "src") }),
     );
-  }
-
-  /** The links to an entity, with the entity each comes from. */
-  private inEdges(entity: string): Edge[] {
-    return this.store.all<Edge>(
-      "SELECT rel, src AS other FROM edge WHERE dst = ? AND rel != 'briefed'",
-      entity,
+    const shared = grouped(
+      this.store.all(
+        "SELECT DISTINCT a.entity, b.entity AS other FROM about a JOIN about b " +
+          "ON a.fact = b.fact WHERE a.entity != b.entity ORDER BY b.entity",
+      ),
+      (row) => textAt(row, "entity"),
+      (row) => ({ rel: "shares a fact with", other: textAt(row, "other") }),
     );
+    return [outgoing, incoming, shared];
   }
 }

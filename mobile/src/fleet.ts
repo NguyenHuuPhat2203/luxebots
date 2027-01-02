@@ -1,10 +1,5 @@
-/**
- * Multi-machine polling and fleet aggregation for the mobile PWA: probes paired machines
- * concurrently with per-machine timeouts while short-circuiting unpaired Phase 1 entries and
- * surfacing revoked devices cleanly without unencrypted remote calls.
- */
-
 import type { ProjectRow, StatusBody } from "../../src/core/wire.ts";
+import type { CallResult } from "../../ui/src/api.ts";
 import type { Machine } from "./machines.ts";
 import type { MachineTransport } from "./transport.ts";
 
@@ -65,7 +60,6 @@ function offlineSnapshot(
   };
 }
 
-/** Build an offline snapshot for an unpaired computer (no network calls attempted). */
 export function pairRequiredSnapshot(
   machine: Machine,
   updatedAt: number = defaultNow(),
@@ -73,7 +67,6 @@ export function pairRequiredSnapshot(
   return offlineSnapshot(machine, PAIR_REQUIRED_ERROR, updatedAt, "pair_required");
 }
 
-/** Build an offline snapshot for a computer that revoked this phone's device key. */
 export function revokedSnapshot(
   machine: Machine,
   updatedAt: number = defaultNow(),
@@ -81,16 +74,33 @@ export function revokedSnapshot(
   return offlineSnapshot(machine, DEVICE_REVOKED_ERROR, updatedAt, "revoked");
 }
 
-/**
- * Probe one machine's `/api/status` and `/api/projects` in parallel under a per-machine timeout.
- * Short-circuits unpaired machines (`device_id === null`) without issuing any requests, maps HTTP
- * `401` responses cleanly to `revoked` (or `pair_required` when the local key is absent), and
- * never throws.
- */
+type FailedCall = Extract<CallResult<unknown>, { ok: false }>;
+
+function pickFailure(
+  statusRes: CallResult<StatusBody>,
+  projectsRes: CallResult<ProjectRow[]>,
+): FailedCall | null {
+  if (!statusRes.ok && statusRes.status === 401) return statusRes;
+  if (!projectsRes.ok && projectsRes.status === 401) return projectsRes;
+  if (!statusRes.ok) return statusRes;
+  if (!projectsRes.ok) return projectsRes;
+  return null;
+}
+
+function snapshotFromFailure(machine: Machine, failed: FailedCall, at: number): MachineSnapshot {
+  if (failed.status === 401) {
+    return failed.error === VAULT_PAIRING_REQUIRED
+      ? pairRequiredSnapshot(machine, at)
+      : revokedSnapshot(machine, at);
+  }
+  const error = failed.status !== 0 ? failed.error : UNREACHABLE_ERROR;
+  return offlineSnapshot(machine, error, at, "unreachable");
+}
+
 export async function probeMachine(
   transport: MachineTransport,
   now: () => number = defaultNow,
-  timeoutMs = DEFAULT_TIMEOUT_MS,
+  timeoutMs: number = DEFAULT_TIMEOUT_MS,
 ): Promise<MachineSnapshot> {
   if (transport.machine.device_id === null) {
     return pairRequiredSnapshot(transport.machine, now());
@@ -98,7 +108,7 @@ export async function probeMachine(
 
   const effectiveTimeout = Number.isFinite(timeoutMs) ? Math.max(0, timeoutMs) : DEFAULT_TIMEOUT_MS;
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), effectiveTimeout);
+  const timer = setTimeout((): void => controller.abort(), effectiveTimeout);
 
   try {
     const [statusRes, projectsRes] = await Promise.all([
@@ -114,34 +124,16 @@ export async function probeMachine(
       }),
     ]);
 
-    if (!statusRes.ok || !projectsRes.ok) {
-      const failed =
-        !statusRes.ok && statusRes.status === 401
-          ? statusRes
-          : !projectsRes.ok && projectsRes.status === 401
-            ? projectsRes
-            : !statusRes.ok
-              ? statusRes
-              : projectsRes;
+    const failed = pickFailure(statusRes, projectsRes);
+    if (failed !== null) return snapshotFromFailure(transport.machine, failed, now());
 
-      if (!failed.ok && failed.status === 401) {
-        if (failed.error === VAULT_PAIRING_REQUIRED) {
-          return pairRequiredSnapshot(transport.machine, now());
-        }
-        return revokedSnapshot(transport.machine, now());
-      }
-
-      const error = !failed.ok && failed.status !== 0 ? failed.error : UNREACHABLE_ERROR;
-      return offlineSnapshot(transport.machine, error, now(), "unreachable");
-    }
-
-    const projects = Array.isArray(projectsRes.body) ? projectsRes.body : [];
+    const projects = projectsRes.ok && Array.isArray(projectsRes.body) ? projectsRes.body : [];
     return {
       machine: transport.machine,
       health: "online",
       offline_reason: null,
       error: null,
-      status: statusRes.body,
+      status: statusRes.ok ? statusRes.body : null,
       projects,
       updated_at: now(),
     };
@@ -152,7 +144,6 @@ export async function probeMachine(
   }
 }
 
-/** Aggregate per-machine snapshots into total waiting/running counts and sorted urgent projects. */
 export function buildFleetSnapshot(snapshots: readonly MachineSnapshot[]): FleetSnapshot {
   const urgent: UrgentProject[] = [];
   let totalWaiting = 0;
@@ -160,26 +151,26 @@ export function buildFleetSnapshot(snapshots: readonly MachineSnapshot[]): Fleet
 
   for (const snap of snapshots) {
     if (snap.health !== "online") continue;
-    for (const project of snap.projects) {
-      totalWaiting += project.waiting;
-      totalRunning += project.running;
-      if (project.waiting > 0) {
+    for (const row of snap.projects) {
+      totalWaiting += row.waiting;
+      totalRunning += row.running;
+      if (row.waiting > 0) {
         urgent.push({
           machine_id: snap.machine.id,
           machine_name: snap.machine.name,
-          repo: project.repo,
-          waiting: project.waiting,
-          running: project.running,
+          repo: row.project,
+          waiting: row.waiting,
+          running: row.running,
         });
       }
     }
   }
 
   urgent.sort(
-    (a, b) =>
-      b.waiting - a.waiting ||
-      a.machine_name.localeCompare(b.machine_name) ||
-      a.repo.localeCompare(b.repo),
+    (first, second) =>
+      second.waiting - first.waiting ||
+      first.machine_name.localeCompare(second.machine_name) ||
+      first.repo.localeCompare(second.repo),
   );
 
   return {
@@ -190,11 +181,10 @@ export function buildFleetSnapshot(snapshots: readonly MachineSnapshot[]): Fleet
   };
 }
 
-/** Probe all configured machines concurrently and return the aggregated fleet snapshot. */
 export async function pollFleet(
   transports: readonly MachineTransport[],
   now: () => number = defaultNow,
-  timeoutMs = DEFAULT_TIMEOUT_MS,
+  timeoutMs: number = DEFAULT_TIMEOUT_MS,
 ): Promise<FleetSnapshot> {
   const snapshots = await Promise.all(
     transports.map((transport) => probeMachine(transport, now, timeoutMs)),

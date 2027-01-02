@@ -3,8 +3,8 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { cochange, coupled } from "../src/repo/cochange.ts";
-import { tmpDir } from "./support/helpers.ts";
+import { cochange, isCoupled } from "../src/repo/cochange.ts";
+import { temporaryFolder } from "./support/helpers.ts";
 
 const git = (cwd: string, ...args: string[]): string =>
   execFileSync("git", ["-c", "user.email=t@example.com", "-c", "user.name=t", ...args], {
@@ -13,25 +13,23 @@ const git = (cwd: string, ...args: string[]): string =>
     stdio: ["ignore", "pipe", "pipe"],
   });
 
-/** A git repo whose history is `commits`, oldest first: each one writes its files anew. */
 function repoWith(commits: string[][]): string {
-  const repo = tmpDir();
+  const repo = temporaryFolder();
   git(repo, "init", "-q");
-  for (const [n, files] of commits.entries()) commit(repo, files, n);
+  for (const [index, files] of commits.entries()) commit(repo, files, index);
   return repo;
 }
 
-function commit(repo: string, files: string[], n: number): void {
-  for (const f of files) {
-    mkdirSync(path.dirname(path.join(repo, f)), { recursive: true });
-    writeFileSync(path.join(repo, f), `${n}\n`);
+function commit(repo: string, files: string[], index: number): void {
+  for (const file of files) {
+    mkdirSync(path.dirname(path.join(repo, file)), { recursive: true });
+    writeFileSync(path.join(repo, file), `${index}index`);
   }
   git(repo, "add", "-A");
-  git(repo, "commit", "-q", "-m", `c${n}`);
+  git(repo, "commit", "-q", "-m", `c${index}`);
 }
 
 test("test_the_cochange_graph_couples_files_changed_together_often_enough_drops_wide_commits_follows_renames_and_is_read_again_only_once_head_moves", async () => {
-  // files changed together often enough are coupled, a chance pair is not
   const repo = repoWith([
     ["src/a.ts", "src/b.ts"],
     ["src/a.ts", "src/b.ts", "x.ts", "y.ts"],
@@ -39,24 +37,30 @@ test("test_the_cochange_graph_couples_files_changed_together_often_enough_drops_
     ["src/a.ts"],
     ["c.ts"],
   ]);
-  const g = await cochange(repo);
-  assert.ok(g);
-  assert.deepEqual(g.pair("src/a.ts", "src/b.ts"), { shared: 3, union: 4 });
-  assert.deepEqual(g.pair("src/b.ts", "src/a.ts"), { shared: 3, union: 4 }); // the order of the pair is no matter
-  assert.ok(coupled(g.pair("src/a.ts", "src/b.ts")));
-  assert.ok(!coupled(g.pair("x.ts", "y.ts"))); // together every time, but twice is chance
-  assert.ok(!coupled(g.pair("src/a.ts", "c.ts")));
-  assert.deepEqual(g.files("src").sort(), ["src/a.ts", "src/b.ts"]); // a folder: what the history knows in it
-  assert.deepEqual(g.files("src/a.ts"), ["src/a.ts"]);
+  const graph = await cochange(repo);
+  assert.ok(graph);
+  assert.deepEqual(graph.pair("src/a.ts", "src/b.ts"), { shared: 3, union: 4 });
+  assert.deepEqual(
+    graph.pair("src/b.ts", "src/a.ts"),
+    { shared: 3, union: 4 },
+    "the order of the pair is no matter",
+  );
+  assert.ok(isCoupled(graph.pair("src/a.ts", "src/b.ts")));
+  assert.ok(!isCoupled(graph.pair("x.ts", "y.ts")), "together every time, but twice is chance");
+  assert.ok(!isCoupled(graph.pair("src/a.ts", "c.ts")));
+  assert.deepEqual(
+    graph.knownFiles("src").sort(),
+    ["src/a.ts", "src/b.ts"],
+    "a folder: what the history knows in it",
+  );
+  assert.deepEqual(graph.knownFiles("src/a.ts"), ["src/a.ts"]);
 
-  // read again only once HEAD moves
-  assert.equal(await cochange(repo), g);
+  assert.equal(await cochange(repo), graph, "read again only once HEAD moves");
   commit(repo, ["src/a.ts", "src/b.ts"], 5);
   const moved = await cochange(repo);
-  assert.notEqual(moved, g);
+  assert.notEqual(moved, graph);
   assert.deepEqual(moved?.pair("src/a.ts", "src/b.ts"), { shared: 4, union: 5 });
 
-  // a commit of 31 files says nothing, and a renamed file keeps its history
   const wide = Array.from({ length: 31 }, (_, i) => `gen/f${i}.ts`);
   const renamed = repoWith([
     ["old.ts", "peer.ts"],
@@ -66,11 +70,14 @@ test("test_the_cochange_graph_couples_files_changed_together_often_enough_drops_
   ]);
   git(renamed, "mv", "old.ts", "new.ts");
   git(renamed, "commit", "-q", "-m", "rename");
-  const r = await cochange(renamed);
-  assert.ok(r);
-  assert.deepEqual(r.pair("new.ts", "peer.ts"), { shared: 3, union: 4 }); // the rename is a commit of new.ts too
-  assert.deepEqual(r.files("gen"), []);
+  const renamedGraph = await cochange(renamed);
+  assert.ok(renamedGraph);
+  assert.deepEqual(
+    renamedGraph.pair("new.ts", "peer.ts"),
+    { shared: 3, union: 4 },
+    "the rename is a commit of new.ts too",
+  );
+  assert.deepEqual(renamedGraph.knownFiles("gen"), []);
 
-  // outside git there is no graph
-  assert.equal(await cochange(tmpDir()), null);
+  assert.equal(await cochange(temporaryFolder()), null, "outside git there is no graph");
 });

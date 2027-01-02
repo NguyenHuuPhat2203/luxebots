@@ -5,25 +5,6 @@ import path from "node:path";
 import { test } from "node:test";
 import { FakeBrain } from "../src/brains/brain.ts";
 import { type BrainRequest, type BrainResult, newBrainResult } from "../src/core/domain.ts";
-import { home } from "../src/core/home.ts";
-import { McpConfig } from "../src/core/mcp.ts";
-import { MobileDevices } from "../src/core/mobile.ts";
-import { Secrets } from "../src/core/secrets.ts";
-import type {
-  AreaReply,
-  ChannelMsg,
-  E2eEnvelope,
-  E2eRpcRequest,
-  E2eRpcResponse,
-  E2eStreamFrame,
-  MobileStatus,
-  PairingFinishReply,
-  PairingPayload,
-  PairingStartBody,
-  ProjectRow,
-  SettingsStatus,
-  StatusBody,
-} from "../src/core/wire.ts";
 import {
   b64uDecode,
   b64uEncode,
@@ -36,23 +17,40 @@ import {
   ReplayError,
   sasCode,
   sealEnvelope,
-} from "../src/std/e2e.ts";
-import { personalApp, startServer, tmpDir } from "./support/helpers.ts";
-import { freshHome } from "./support/lobby_kit.ts";
+} from "../src/core/e2e.ts";
+import { homeDir } from "../src/core/home.ts";
+import { McpConfig } from "../src/core/mcp.ts";
+import { MobileDevices } from "../src/core/mobile.ts";
+import { Secrets } from "../src/core/secrets.ts";
+import type {
+  AreaReply,
+  ChannelMessage,
+  E2eEnvelope,
+  E2eRpcRequest,
+  E2eRpcResponse,
+  E2eStreamFrame,
+  MobileStatus,
+  PairingFinishReply,
+  PairingPayload,
+  PairingStartBody,
+  ProjectRow,
+  SettingsStatus,
+  StatusBody,
+} from "../src/core/wire.ts";
+import { freshHome, personalApp, startServer, temporaryFolder } from "./support/helpers.ts";
 
 const ROUTE = {
   department: "it-department",
   model: "sonnet",
   effort: "medium",
   flow: "none",
-  feature_id: "",
+  featureId: "",
   approved: false,
   reason: "",
 };
 
-const realDir = (): string => realpathSync.native(tmpDir());
+const realDir = (): string => realpathSync.native(temporaryFolder());
 
-/** Send a raw HTTP request via `node:http` so arbitrary `Host`, `Origin`, and proxy headers work. */
 function rawRequest(
   serverUrl: string,
   method: string,
@@ -74,8 +72,10 @@ function rawRequest(
             : { "content-length": String(Buffer.byteLength(body)), ...headers },
       },
       (res) => {
-        let text = "";
-        res.setEncoding("utf-8").on("data", (chunk) => (text += chunk));
+        let text: string = "";
+        res.setEncoding("utf-8").on("data", (chunk: string) => {
+          text += chunk;
+        });
         res.on("end", () =>
           resolve({ status: res.statusCode ?? 0, headers: res.headers, body: text }),
         );
@@ -88,12 +88,12 @@ function rawRequest(
 }
 
 class EchoBrain extends FakeBrain {
-  override async run(request: BrainRequest): Promise<BrainResult> {
-    this.requests.push(request);
-    if (!request.claude_code) {
-      return newBrainResult({ session_id: "s-route", text: "", structured: ROUTE });
+  override async run(brainRequest: BrainRequest): Promise<BrainResult> {
+    this.requests.push(brainRequest);
+    if (!brainRequest.claudeCode) {
+      return newBrainResult({ sessionId: "s-route", text: "", structured: ROUTE });
     }
-    return newBrainResult({ session_id: "s-dev", text: "done" });
+    return newBrainResult({ sessionId: "s-dev", text: "done" });
   }
 }
 
@@ -112,7 +112,7 @@ async function pairPhone(
   serverUrl: string,
   mobileOrigin: string,
   pcUrl: string,
-  deviceName = "iPhone Test",
+  deviceName: string = "iPhone Test",
 ): Promise<PairedClient> {
   const urlCmd = await fetch(`${serverUrl}/api/mobile`, {
     method: "POST",
@@ -134,13 +134,13 @@ async function pairPhone(
   assert.ok(started.qr_svg.startsWith("<svg "));
   assert.ok(started.pair_url.startsWith(`${mobileOrigin}/#pair=`));
 
-  const encoded = started.pair_url.slice(`${mobileOrigin}/#pair=`.length);
+  const encoded: string = started.pair_url.slice(`${mobileOrigin}/#pair=`.length);
   const payload = JSON.parse(new TextDecoder().decode(b64uDecode(encoded))) as PairingPayload;
-  assert.equal(payload.v, 1);
+  assert.equal(payload.version, 1);
   assert.equal(payload.url, pcUrl);
 
   const phone = await generateEcdhKeyPair();
-  const phonePubB64 = b64uEncode(phone.publicRaw);
+  const phonePubB64: string = b64uEncode(phone.publicRaw);
   const finishRes = await rawRequest(
     serverUrl,
     "POST",
@@ -153,7 +153,7 @@ async function pairPhone(
       "content-type": "application/json",
     },
     JSON.stringify({
-      v: 1,
+      version: 1,
       token: payload.token,
       pub: phonePubB64,
       device_name: deviceName,
@@ -163,14 +163,19 @@ async function pairPhone(
   assert.equal(finishRes.headers["access-control-allow-origin"], mobileOrigin);
   const finished = JSON.parse(finishRes.body) as PairingFinishReply;
 
-  const rawKey = await deriveDeviceKeyBytes(
+  const rawKey: Uint8Array = await deriveDeviceKeyBytes(
     phone.privateKey,
     b64uDecode(payload.pub),
     b64uDecode(payload.token),
     finished.device_id,
   );
   const key = await importAesKey(rawKey, false);
-  const expectedSas = await sasCode(payload.token, payload.pub, phonePubB64, finished.device_id);
+  const expectedSas: string = await sasCode(
+    payload.token,
+    payload.pub,
+    phonePubB64,
+    finished.device_id,
+  );
   assert.equal(finished.sas, expectedSas);
 
   const confirm = await openEnvelope<{ ok: boolean; host: string; device_id: string }>(
@@ -186,12 +191,15 @@ async function pairPhone(
     key,
     sas: expectedSas,
     nextSeq: 1,
-    async rpc(rpcReq, opts = {}) {
-      const seq = opts.seq ?? client.nextSeq++;
-      const ts = opts.ts ?? Date.now();
-      let env = await sealEnvelope(
+    async rpc(
+      rpcReq: E2eRpcRequest,
+      opts: { seq?: number; ts?: number; mutate?: (env: E2eEnvelope) => E2eEnvelope } = {},
+    ): Promise<{ httpStatus: number; inner?: E2eRpcResponse; rawBody: string }> {
+      const seq: number = opts.seq ?? client.nextSeq++;
+      const timestamp: number = opts.ts ?? Date.now();
+      let env: E2eEnvelope = await sealEnvelope(
         key,
-        { device_id: finished.device_id, dir: "c2s:rpc", seq, ts },
+        { device_id: finished.device_id, dir: "c2s:rpc", seq, ts: timestamp },
         rpcReq,
       );
       if (opts.mutate) env = opts.mutate(env);
@@ -222,10 +230,9 @@ test("test_strict_local_lockdown_blocks_proxied_and_remote_access_to_all_origina
   freshHome();
   const { app } = personalApp(realDir(), new EchoBrain());
   const server = await startServer(app);
-  const loopbackHost = new URL(server.url).host;
+  const loopbackHost: string = new URL(server.url).host;
 
   try {
-    // Enable remote access live for https://mobile.example.com
     const enable = await fetch(`${server.url}/api/settings`, {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -244,13 +251,13 @@ test("test_strict_local_lockdown_blocks_proxied_and_remote_access_to_all_origina
       ["POST", "/api/mobile/pair/start"],
     ];
 
-    // Even with Host rewritten to 127.0.0.1:<port>, X-Forwarded-For or X-Forwarded-Host -> 403
     const proxyHeaders: readonly Record<string, string>[] = [
       { "x-forwarded-for": "100.64.0.5" },
       { "x-forwarded-host": "pc.tailnet.ts.net" },
     ];
     for (const [method, reqPath] of lockedPaths) {
-      const body = method === "POST" ? JSON.stringify({ text: "hi" }) : undefined;
+      const body: string | undefined =
+        method === "POST" ? JSON.stringify({ text: "hi" }) : undefined;
       for (const proxyHeader of proxyHeaders) {
         const headers: Record<string, string> = {
           host: loopbackHost,
@@ -263,7 +270,6 @@ test("test_strict_local_lockdown_blocks_proxied_and_remote_access_to_all_origina
         assert.deepEqual(JSON.parse(res.body), { error: "this route is local only" });
       }
 
-      // Foreign Host without proxy headers -> 403 OwnHostOnly
       const foreign = await rawRequest(
         server.url,
         method,
@@ -281,7 +287,6 @@ test("test_strict_local_lockdown_blocks_proxied_and_remote_access_to_all_origina
       });
     }
 
-    // Non-proxied Electron desktop loopback requests succeed 200
     for (const [method, reqPath, body] of [
       ["GET", "/api/status", undefined],
       ["GET", "/api/projects", undefined],
@@ -302,7 +307,6 @@ test("test_strict_local_lockdown_blocks_proxied_and_remote_access_to_all_origina
       assert.equal(res.status, 200, `desktop loopback ${method} ${reqPath}`);
     }
 
-    // OPTIONS preflight returns 204 ONLY on the 3 remote mobile paths for allowed origin
     for (const remotePath of ["/api/mobile/pair/finish", "/api/mobile/rpc", "/api/mobile/stream"]) {
       const okPre = await rawRequest(server.url, "OPTIONS", remotePath, {
         host: "pc.tailnet.ts.net",
@@ -323,7 +327,6 @@ test("test_strict_local_lockdown_blocks_proxied_and_remote_access_to_all_origina
       assert.deepEqual(JSON.parse(evilPre.body), { error: "origin not allowed" });
     }
 
-    // OPTIONS on /api/projects is rejected with 403 even for allowed mobile origin
     const lockedPre = await rawRequest(server.url, "OPTIONS", "/api/projects", {
       host: "pc.tailnet.ts.net",
       origin: "https://mobile.example.com",
@@ -336,16 +339,16 @@ test("test_strict_local_lockdown_blocks_proxied_and_remote_access_to_all_origina
 
 test("test_full_e2e_pairing_rpc_allowlist_known_repo_and_mobile_slash_commands", async () => {
   freshHome();
-  const root = realDir();
-  const repoA = path.join(root, "repo-a");
-  const repoB = path.join(root, "Dự án B");
-  const unknownRepo = path.join(root, "unregistered-secret-dir");
+  const root: string = realDir();
+  const repoA: string = path.join(root, "repo-a");
+  const repoB: string = path.join(root, "Dự án B");
+  const unknownRepo: string = path.join(root, "unregistered-secret-dir");
   mkdirSync(repoA, { recursive: true });
   mkdirSync(repoB, { recursive: true });
   mkdirSync(unknownRepo, { recursive: true });
 
-  const secrets = Secrets.in(home());
-  const mcp = new McpConfig(path.join(root, "mcp.json"), secrets);
+  const secrets: Secrets = Secrets.inHome(homeDir());
+  const mcp: McpConfig = new McpConfig(path.join(root, "mcp.json"), secrets);
   const {
     app,
     projects,
@@ -355,13 +358,12 @@ test("test_full_e2e_pairing_rpc_allowlist_known_repo_and_mobile_slash_commands",
     mcp,
     secrets,
   });
-  const projectB = projects.for("", repoB);
-  projectB.trust.set(true);
+  const projectB = projects.projectOf("", repoB);
+  projectB.trust.grant();
   const server = await startServer(app);
   let pairedPhone: PairedClient | null = null;
 
   try {
-    // pair/start requires remote.on, public_url, and concrete non-* origin
     const beforeRemote = await fetch(`${server.url}/api/mobile/pair/start`, {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -382,7 +384,7 @@ test("test_full_e2e_pairing_rpc_allowlist_known_repo_and_mobile_slash_commands",
     });
     assert.equal(beforeUrl.status, 400);
 
-    const phone = await pairPhone(
+    const phone: PairedClient = await pairPhone(
       server.url,
       "https://mobile.example.com",
       "https://pc.tailnet.ts.net",
@@ -390,7 +392,6 @@ test("test_full_e2e_pairing_rpc_allowlist_known_repo_and_mobile_slash_commands",
     );
     pairedPhone = phone;
 
-    // Local GET /api/mobile shows paired device with SAS and never leaks key; /mobile rename updates it
     const mobileStatus = (await (await fetch(`${server.url}/api/mobile`)).json()) as MobileStatus;
     assert.equal(mobileStatus.devices.length, 1);
     assert.equal(mobileStatus.devices[0].id, phone.deviceId);
@@ -407,7 +408,6 @@ test("test_full_e2e_pairing_rpc_allowlist_known_repo_and_mobile_slash_commands",
     assert.equal(renamed.ok, true);
     assert.equal(renamed.status.devices[0].name, "Work Phone");
 
-    // Encrypted RPCs: GET /api/projects, GET /api/status, GET /api/settings (out-of-order seqs!)
     const [rProjects, rStatus, rSettings] = await Promise.all([
       phone.rpc({ method: "GET", path: "/api/projects" }, { seq: 3 }),
       phone.rpc({ method: "GET", path: "/api/status" }, { seq: 1 }),
@@ -418,17 +418,16 @@ test("test_full_e2e_pairing_rpc_allowlist_known_repo_and_mobile_slash_commands",
     assert.equal(rProjects.httpStatus, 200);
     assert.equal(rProjects.inner?.status, 200);
     const rows = rProjects.inner?.body as ProjectRow[];
-    assert.deepEqual(rows.map((r) => r.repo).sort(), [projectA.repo, projectB.repo].sort());
+    assert.deepEqual(rows.map((row) => row.project).sort(), [projectA.repo, projectB.repo].sort());
 
     assert.equal(rStatus.httpStatus, 200);
     assert.ok(rStatus.inner !== undefined);
-    assert.equal((rStatus.inner.body as StatusBody).repo, projectA.repo);
+    assert.equal((rStatus.inner.body as StatusBody).project, projectA.repo);
 
     assert.equal(rSettings.httpStatus, 200);
     assert.ok(rSettings.inner !== undefined);
     assert.equal((rSettings.inner.body as SettingsStatus).remote.on, true);
 
-    // Replay of already-used seq -> 409; stale timestamp -> 409; tampered ciphertext -> 401
     const replayed = await phone.rpc({ method: "GET", path: "/api/status" }, { seq: 2 });
     assert.equal(replayed.httpStatus, 409);
 
@@ -442,12 +441,14 @@ test("test_full_e2e_pairing_rpc_allowlist_known_repo_and_mobile_slash_commands",
       { method: "GET", path: "/api/status" },
       {
         seq: 51,
-        mutate: (env) => ({ ...env, ct: `${env.ct.slice(0, -2)}AA` }),
+        mutate: (env: E2eEnvelope): E2eEnvelope => ({
+          ...env,
+          ciphertext: `${env.ciphertext.slice(0, -2)}AA`,
+        }),
       },
     );
     assert.equal(tampered.httpStatus, 401);
 
-    // Encrypted POST /api/lobby targeting known repoB without flipping projects.current("")
     const lobbyB = await phone.rpc({
       method: "POST",
       path: "/api/lobby",
@@ -457,17 +458,16 @@ test("test_full_e2e_pairing_rpc_allowlist_known_repo_and_mobile_slash_commands",
     assert.equal(lobbyB.httpStatus, 200);
     assert.equal(lobbyB.inner?.status, 200);
     await projectB.orch.waitIdle();
-    assert.equal(projects.current("").repo, projectA.repo);
-    assert.ok(projectB.log.load("web:e2e00001").some((m) => m.type === "human"));
+    assert.equal(projects.shownTo("").repo, projectA.repo);
+    assert.ok(projectB.log.load("web:e2e00001").some((msg) => msg.type === "human"));
     assert.deepEqual(projectA.log.load("web:e2e00001"), []);
 
-    // Binary QA screenshot GET /api/features/<id>/shots/<name> round-trips exact PNG bytes via body_b64
-    const pngBytes = Buffer.from([
+    const pngBytes: Buffer = Buffer.from([
       0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44,
       0x52, 0xff, 0x00, 0xab, 0xcd,
     ]);
     assert.ok(projectA.orch.shots !== null);
-    const shotDir = path.join(projectA.orch.shots, "deadbeef");
+    const shotDir: string = path.join(projectA.orch.shots, "deadbeef");
     mkdirSync(shotDir, { recursive: true });
     writeFileSync(path.join(shotDir, "home-page.png"), pngBytes);
 
@@ -482,7 +482,6 @@ test("test_full_e2e_pairing_rpc_allowlist_known_repo_and_mobile_slash_commands",
     assert.equal(typeof shotRes.inner?.body_b64, "string");
     assert.deepEqual(Buffer.from(shotRes.inner?.body_b64 ?? "", "base64"), pngBytes);
 
-    // Allowlist enforcement: blocked routes return encrypted 403
     const blockedRpcs: E2eRpcRequest[] = [
       { method: "GET", path: "/api/secrets" },
       { method: "POST", path: "/api/settings", body: { command: "/settings approval yolo" } },
@@ -499,7 +498,6 @@ test("test_full_e2e_pairing_rpc_allowlist_known_repo_and_mobile_slash_commands",
       assert.deepEqual(res.inner?.body, { error: "route not allowed for mobile" });
     }
 
-    // Known-project boundary: unknown repo dir gets encrypted 403 and is NEVER added to projects.known("")
     const unknownRes = await phone.rpc({
       method: "GET",
       path: "/api/chats",
@@ -510,12 +508,11 @@ test("test_full_e2e_pairing_rpc_allowlist_known_repo_and_mobile_slash_commands",
     assert.deepEqual(unknownRes.inner?.body, {
       error: "unknown project: add it on the computer first",
     });
-    assert.ok(!projects.known("").includes(unknownRepo));
+    assert.ok(!projects.workspacesOf("").includes(unknownRepo));
 
-    // Mobile slash-command allowlist: dangerous commands refused without mutating state
-    projectA.trust.set(false);
+    projectA.trust.revoke();
     const approvalBefore = projectA.settings.approval();
-    const refusedCmds = [
+    const refusedCmds: readonly string[] = [
       "/mcp add evil echo hi",
       "/settings approval yolo",
       "/export md --raw",
@@ -535,17 +532,16 @@ test("test_full_e2e_pairing_rpc_allowlist_known_repo_and_mobile_slash_commands",
     }
     assert.equal(mcp.status().servers.length, 0);
     assert.equal(projectA.settings.approval(), approvalBefore);
-    assert.equal(projectA.trust.on, false);
-    const blockedNotes = projectA.log
+    assert.equal(projectA.trust.isTrusted, false);
+    const blockedNotes: string[] = projectA.log
       .load("web:cmdblock")
-      .filter((m) => m.type === "notify")
-      .map((m) => m.text);
+      .filter((msg) => msg.type === "notify")
+      .map((msg) => msg.text);
     assert.equal(blockedNotes.length, refusedCmds.length);
     for (const note of blockedNotes) {
-      assert.match(note, /is not allowed from mobile$/);
+      assert.match(note, /not allowed from mobile\)$/);
     }
 
-    // Allowed mobile slash commands (/help, /new) succeed
     for (const allowedCmd of ["/help", "/new"]) {
       const res = await phone.rpc({
         method: "POST",
@@ -556,15 +552,14 @@ test("test_full_e2e_pairing_rpc_allowlist_known_repo_and_mobile_slash_commands",
       assert.equal(res.httpStatus, 200, allowedCmd);
       assert.equal(res.inner?.status, 200, allowedCmd);
     }
-    const okNotes = projectA.log
+    const okNotes: string[] = projectA.log
       .load("web:cmdok")
-      .filter((m) => m.type === "notify")
-      .map((m) => m.text);
+      .filter((msg) => msg.type === "notify")
+      .map((msg) => msg.text);
     assert.equal(okNotes.length, 2);
     assert.match(okNotes[0], /^commands:/);
     assert.match(okNotes[1], /^fresh session/);
 
-    // Wildcard "*" remote origin requires explicit concrete mobile_origin for pair/start
     await fetch(`${server.url}/api/settings`, {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -586,10 +581,9 @@ test("test_full_e2e_pairing_rpc_allowlist_known_repo_and_mobile_slash_commands",
     await server.close();
   }
 
-  // App.stop() flushed replay_floor to mobile.json so restarting rejects old seqs
   assert.ok(pairedPhone !== null);
-  const restarted = new MobileDevices({
-    file: path.join(home(), "mobile.json"),
+  const restarted: MobileDevices = new MobileDevices({
+    file: path.join(homeDir(), "mobile.json"),
     secrets,
   });
   assert.equal(restarted.status().devices.length, 1);
@@ -602,11 +596,79 @@ test("test_full_e2e_pairing_rpc_allowlist_known_repo_and_mobile_slash_commands",
   await assert.rejects(restarted.openDeviceEnvelope("c2s:rpc", staleAfterRestart), ReplayError);
 });
 
+interface StreamHandle {
+  readonly status: number;
+  readonly nextData: () => Promise<string>;
+  readonly ended: Promise<void>;
+}
+
+function drainSseBlocks(buffer: string, onPayload: (payload: string) => void): string {
+  let rest: string = buffer;
+  for (;;) {
+    const idx: number = rest.indexOf("\r\n\r\n");
+    if (idx < 0) return rest;
+    const block: string = rest.slice(0, idx);
+    rest = rest.slice(idx + 4);
+    if (block.startsWith("data: ")) onPayload(block.slice(6));
+  }
+}
+
+function openEncryptedStream(serverUrl: string, openEnv: E2eEnvelope): Promise<StreamHandle> {
+  const { port } = new URL(serverUrl);
+  const opened: PromiseWithResolvers<StreamHandle> = Promise.withResolvers<StreamHandle>();
+
+  const streamReq = request(
+    {
+      host: "127.0.0.1",
+      port: Number(port),
+      method: "POST",
+      path: "/api/mobile/stream",
+      headers: {
+        host: "pc.tailnet.ts.net",
+        origin: "https://mobile.example.com",
+        "x-forwarded-for": "100.64.0.9",
+        "content-type": "application/json",
+      },
+    },
+    (res) => {
+      let buf: string = "";
+      const lines: string[] = [];
+      const waiters: ((line: string) => void)[] = [];
+      const ended: PromiseWithResolvers<void> = Promise.withResolvers<void>();
+
+      const pushPayload = (payload: string): void => {
+        const waiter = waiters.shift();
+        if (waiter) waiter(payload);
+        else lines.push(payload);
+      };
+
+      res.setEncoding("utf-8");
+      res.on("data", (chunk: string) => {
+        buf = drainSseBlocks(buf + chunk, pushPayload);
+      });
+      res.on("end", () => ended.resolve());
+      res.on("close", () => ended.resolve());
+
+      opened.resolve({
+        status: res.statusCode ?? 0,
+        nextData: (): Promise<string> => {
+          const existing: string | undefined = lines.shift();
+          if (existing !== undefined) return Promise.resolve(existing);
+          return new Promise<string>((resolve) => waiters.push(resolve));
+        },
+        ended: ended.promise,
+      });
+    },
+  );
+  streamReq.end(JSON.stringify(openEnv));
+  return opened.promise;
+}
+
 test("test_encrypted_stream_delivers_channel_msgs_and_revoke_kills_stream_immediately", async () => {
   freshHome();
-  const root = realDir();
-  const repoA = path.join(root, "repo-a");
-  const unknownRepo = path.join(root, "not-registered");
+  const root: string = realDir();
+  const repoA: string = path.join(root, "repo-a");
+  const unknownRepo: string = path.join(root, "not-registered");
   mkdirSync(repoA, { recursive: true });
   mkdirSync(unknownRepo, { recursive: true });
 
@@ -619,14 +681,13 @@ test("test_encrypted_stream_delivers_channel_msgs_and_revoke_kills_stream_immedi
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ command: "/settings remote on https://mobile.example.com" }),
     });
-    const phone = await pairPhone(
+    const phone: PairedClient = await pairPhone(
       server.url,
       "https://mobile.example.com",
       "https://pc.tailnet.ts.net",
       "iPhone Stream",
     );
 
-    // Unknown repo on POST /api/mobile/stream is rejected with 403
     const badStreamEnv = await sealEnvelope(
       phone.key,
       { device_id: phone.deviceId, dir: "c2s:stream", seq: phone.nextSeq++, ts: Date.now() },
@@ -646,84 +707,23 @@ test("test_encrypted_stream_delivers_channel_msgs_and_revoke_kills_stream_immedi
     );
     assert.equal(badStreamRes.status, 403);
 
-    // Open encrypted stream for known repoA
-    const streamId = "abcdef0123456789";
+    const streamId: string = "abcdef0123456789";
     const openEnv = await sealEnvelope(
       phone.key,
       { device_id: phone.deviceId, dir: "c2s:stream", seq: phone.nextSeq++, ts: Date.now() },
       { repo: repoA, stream_id: streamId },
     );
-
-    const { port } = new URL(server.url);
-    const opened = Promise.withResolvers<{
-      status: number;
-      nextData: () => Promise<string>;
-      ended: Promise<void>;
-    }>();
-
-    const streamReq = request(
-      {
-        host: "127.0.0.1",
-        port: Number(port),
-        method: "POST",
-        path: "/api/mobile/stream",
-        headers: {
-          host: "pc.tailnet.ts.net",
-          origin: "https://mobile.example.com",
-          "x-forwarded-for": "100.64.0.9",
-          "content-type": "application/json",
-        },
-      },
-      (res) => {
-        let buf = "";
-        const lines: string[] = [];
-        const waiters: ((line: string) => void)[] = [];
-        const ended = Promise.withResolvers<void>();
-
-        res.setEncoding("utf-8");
-        res.on("data", (chunk: string) => {
-          buf += chunk;
-          for (;;) {
-            const idx = buf.indexOf("\r\n\r\n");
-            if (idx < 0) break;
-            const block = buf.slice(0, idx);
-            buf = buf.slice(idx + 4);
-            if (block.startsWith("data: ")) {
-              const payload = block.slice(6);
-              const w = waiters.shift();
-              if (w) w(payload);
-              else lines.push(payload);
-            }
-          }
-        });
-        res.on("end", () => ended.resolve());
-        res.on("close", () => ended.resolve());
-
-        opened.resolve({
-          status: res.statusCode ?? 0,
-          nextData: () => {
-            const existing = lines.shift();
-            if (existing !== undefined) return Promise.resolve(existing);
-            return new Promise<string>((resolve) => waiters.push(resolve));
-          },
-          ended: ended.promise,
-        });
-      },
-    );
-    streamReq.end(JSON.stringify(openEnv));
-
-    const stream = await opened.promise;
+    const stream: StreamHandle = await openEncryptedStream(server.url, openEnv);
     assert.equal(stream.status, 200);
 
-    // Push a Vietnamese ChannelMsg and assert encrypted E2eStreamFrame seq=1 decrypts verbatim
-    const text = "Xin chào từ máy tính — triển khai xong!";
-    projectA.channels.push({ type: "notify", channel: "web:s1", text });
+    const text: string = "Xin chào từ máy tính — triển khai xong!";
+    projectA.channels.publish({ type: "notify", channel: "web:s1", text });
 
-    const frameJson = await stream.nextData();
+    const frameJson: string = await stream.nextData();
     const frame = JSON.parse(frameJson) as E2eStreamFrame;
-    assert.equal(frame.v, 1);
+    assert.equal(frame.version, 1);
     assert.equal(frame.seq, 1);
-    const decrypted = await openStreamFrame<ChannelMsg>(
+    const decrypted = await openStreamFrame<ChannelMessage>(
       phone.key,
       { device_id: phone.deviceId, stream_id: streamId, expected_seq: 1 },
       frame,
@@ -732,7 +732,6 @@ test("test_encrypted_stream_delivers_channel_msgs_and_revoke_kills_stream_immedi
     assert.equal(decrypted.channel, "web:s1");
     assert.equal(decrypted.text, text);
 
-    // Revoke device locally: open SSE stream MUST close immediately
     const revokeRes = await fetch(`${server.url}/api/mobile/devices/${phone.deviceId}`, {
       method: "DELETE",
     });
@@ -741,14 +740,12 @@ test("test_encrypted_stream_delivers_channel_msgs_and_revoke_kills_stream_immedi
     assert.equal(revokeBody.ok, true);
     assert.equal(revokeBody.status.devices.length, 0);
 
-    // Stream terminates cleanly right away (timeout guard ensures it doesn't hang)
-    const closedInTime = await Promise.race([
+    const closedInTime: boolean = await Promise.race([
       stream.ended.then(() => true),
       new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 2000)),
     ]);
     assert.equal(closedInTime, true, "live SSE stream must close immediately on revoke");
 
-    // Next RPC from revoked device returns 401
     const afterRevoke = await phone.rpc({ method: "GET", path: "/api/status" });
     assert.equal(afterRevoke.httpStatus, 401);
   } finally {

@@ -1,15 +1,47 @@
-/**
- * Telegram's Bot API, as much of it as a chat needs: calls, a file download, and the markdown
- * agents write turned into the HTML Telegram shows. The token is the secret (whoever holds it
- * is the bot): it stays out of every error.
- */
-import { OSError, reason } from "../std/compat.ts";
+import { networkFailureText, SystemFailureError } from "../std/errors.ts";
+import type { Json } from "../std/values.ts";
 import { CALL_TIMEOUT_MS, readCapped } from "../std/web_call.ts";
+import { escapeHtmlText } from "./chat_transport.ts";
 
 const API = "https://api.telegram.org";
-export const LIMIT = 3500; // characters per message; Telegram takes 4096 after its own parsing
+const DEFAULT_WAIT_S = 30;
+const MS_PER_SECOND = 1000;
+export const MESSAGE_CHARS = 3500;
 
-export class Bot {
+interface TelegramAnswer {
+  readonly result: unknown;
+  readonly description: string;
+}
+
+interface TelegramFile {
+  readonly file_path: string;
+}
+
+function telegramAnswerOf(body: unknown): TelegramAnswer {
+  const answer: Json = typeof body === "object" && body !== null ? (body as Json) : {};
+  return {
+    result: answer.result,
+    description: typeof answer.description === "string" ? answer.description : "",
+  };
+}
+
+function telegramFileOf(result: unknown): TelegramFile {
+  const file: Json = typeof result === "object" && result !== null ? (result as Json) : {};
+  if (typeof file.file_path !== "string") {
+    throw new SystemFailureError("Telegram file not downloaded: no file path in the answer");
+  }
+  return { file_path: file.file_path };
+}
+
+async function descriptionOf(response: Response): Promise<string> {
+  try {
+    return telegramAnswerOf(JSON.parse(await response.text())).description;
+  } catch {
+    return "";
+  }
+}
+
+export class TelegramBot {
   private readonly token: string;
   private readonly fetchFn: typeof fetch;
 
@@ -18,81 +50,70 @@ export class Bot {
     this.fetchFn = fetchFn;
   }
 
-  /**
-   * `method`'s `result`, `params` as Telegram names them (`getUpdates` has its own
-   * `timeout`); `wait` = seconds before giving up. OSError says why it failed, in
-   * Telegram's words when it answered (`Unauthorized`, `chat not found`).
-   */
-  async call(method: string, wait = 30, params: Record<string, unknown> = {}): Promise<unknown> {
-    let res: Response;
+  async call(
+    method: string,
+    params: Record<string, unknown> = {},
+    { timeoutS = DEFAULT_WAIT_S }: { timeoutS?: number } = {},
+  ): Promise<unknown> {
+    let response: Response;
     try {
-      res = await this.fetchFn(`${API}/bot${this.token}/${method}`, {
+      response = await this.fetchFn(`${API}/bot${this.token}/${method}`, {
         method: "POST",
         body: JSON.stringify(params),
         headers: { "Content-Type": "application/json" },
-        signal: AbortSignal.timeout(wait * 1000),
+        signal: AbortSignal.timeout(timeoutS * MS_PER_SECOND),
       });
-    } catch (e) {
-      throw new OSError(`Telegram unreachable: ${reason(e)}`);
+    } catch (error) {
+      throw new SystemFailureError(`Telegram unreachable: ${networkFailureText(error)}`);
     }
-    if (!res.ok) {
-      let said = "";
-      try {
-        said = (JSON.parse(await res.text()) as { description?: string }).description ?? "";
-      } catch {
-        said = "";
-      }
-      throw new OSError(`Telegram answered ${res.status} ${said}`.trim());
+    if (!response.ok) {
+      const description: string = await descriptionOf(response);
+      throw new SystemFailureError(`Telegram answered ${response.status} ${description}`.trim());
     }
-    return ((await res.json()) as { result: unknown }).result;
+    return telegramAnswerOf(await response.json()).result;
   }
 
-  /** The bytes of a file of Telegram; reading stops, with an error, past `limit` bytes. */
-  async download(fileId: string, limit = Number.POSITIVE_INFINITY): Promise<Uint8Array> {
-    const file = (await this.call("getFile", 30, { file_id: fileId })) as { file_path: string };
+  async download(
+    fileId: string,
+    { limit = Number.POSITIVE_INFINITY }: { limit?: number } = {},
+  ): Promise<Uint8Array> {
+    const file: TelegramFile = telegramFileOf(await this.call("getFile", { file_id: fileId }));
     try {
-      const res = await this.fetchFn(`${API}/file/bot${this.token}/${file.file_path}`, {
-        signal: AbortSignal.timeout(CALL_TIMEOUT_MS),
-      });
-      if (!res.ok) throw new Error(res.statusText);
-      return await readCapped(res, limit);
-    } catch (e) {
-      throw new OSError(`Telegram file not downloaded: ${reason(e)}`);
+      const response: Response = await this.fetchFn(
+        `${API}/file/bot${this.token}/${file.file_path}`,
+        { signal: AbortSignal.timeout(CALL_TIMEOUT_MS) },
+      );
+      if (!response.ok) throw new Error(response.statusText);
+      return await readCapped(response, limit);
+    } catch (error) {
+      throw new SystemFailureError(`Telegram file not downloaded: ${networkFailureText(error)}`);
     }
   }
 }
 
-const W = "[\\p{L}\\p{N}_]";
+const WORD_CHAR = "[\\p{L}\\p{N}_]";
 const FENCE = /```[\p{L}\p{N}_+-]*\n?(.*?)```/su;
 const CODE = /`([^`\n]+)`/u;
 const BOLD = /\*\*(\S(?:.*?\S)?)\*\*/gu;
 const ITALIC = new RegExp(
-  `(?<!${W}|\\*)([*_])([^\\s*_](?:[^*_\\n]*?[^\\s*_])?)\\1(?!${W}|\\*)`,
+  `(?<!${WORD_CHAR}|\\*)([*_])([^\\s*_](?:[^*_\\n]*?[^\\s*_])?)\\1(?!${WORD_CHAR}|\\*)`,
   "gu",
 );
 
-/** `html.escape(s, quote=False)`. */
-function escapeHtml(s: string): string {
-  return s.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+function proseToHtml(prose: string): string {
+  return prose
+    .split(CODE)
+    .map((piece, index) => {
+      const escaped: string = escapeHtmlText(piece);
+      if (index % 2) return `<code>${escaped}</code>`;
+      return escaped.replace(BOLD, "<b>$1</b>").replace(ITALIC, "<i>$2</i>");
+    })
+    .join("");
 }
 
-/**
- * Markdown as Telegram HTML: code blocks, inline code, bold, italics. Only a pair that
- * opens and closes becomes a tag, so a reply cut mid-way (a draft) still parses.
- */
-export function html(md: string): string {
-  const out: string[] = [];
-  md.split(FENCE).forEach((part, i) => {
-    if (i % 2) {
-      out.push(`<pre>${escapeHtml(part)}</pre>`);
-      return;
-    }
-    part.split(CODE).forEach((raw, j) => {
-      const bit = escapeHtml(raw);
-      out.push(
-        j % 2 ? `<code>${bit}</code>` : bit.replace(BOLD, "<b>$1</b>").replace(ITALIC, "<i>$2</i>"),
-      );
-    });
-  });
-  return out.join("");
+export function markdownToTelegramHtml(markdown: string): string {
+  return markdown
+    .split(FENCE)
+    .map((part, index) => (index % 2 ? `<pre>${escapeHtmlText(part)}</pre>` : proseToHtml(part)))
+    .join("");
 }

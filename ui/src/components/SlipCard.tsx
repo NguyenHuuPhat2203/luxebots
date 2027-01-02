@@ -1,335 +1,233 @@
-import { useEffect, useId, useRef, useState } from "react";
-import type { SlipMsg, SpecData } from "../../../src/core/wire.ts";
+import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import type { ChangeData, SlipMessage } from "../../../src/core/wire.ts";
 import {
   type Answer,
   type Choice,
-  takesFocus,
   changeOf,
   checksNote,
   choices,
-  criteriaOf,
-  oneLine,
-  planOf,
   reasonHint,
   reasonRequired,
   slipId,
   slipTitle,
+  takesFocus,
   toolOf,
 } from "../slips.ts";
-import { useOpenChangedFile } from "../blocks/Frame.tsx";
-import { fileNotes } from "../changes.ts";
-import { checkText } from "../fmt.ts";
-import Face from "./Face.tsx";
-import { GateShots, shotsOf } from "./GateRecord.tsx";
+import {
+  questionsOf,
+  readEditedOutput,
+  type SlipAnswering,
+  type SlipOutcome,
+  useHoldDockWhileAnswering,
+  useQuestionPicks,
+  useSlipAnswer,
+} from "../useSlipAnswer.ts";
+import { GateShots, gateScreenshots } from "./GateShots.tsx";
+import { ChangeBody, PlanOrCriteria, ToolBody } from "./SlipBodies.tsx";
+import { ChoiceList, RejectBox } from "./SlipDecision.tsx";
+import SlipDetails from "./SlipDetails.tsx";
+import SlipQuestions from "./SlipQuestions.tsx";
 
-/** What a chat's developer left since the last approval: the files with their lines, what keeps it for a human, the
- *  state of the checks. A file opens its diff in the Changes pane, where its lines take notes. */
-function ChangeBody({ slip }: { slip: SlipMsg }) {
-  const d = changeOf(slip);
-  const open = useOpenChangedFile();
-  if (!d) return null;
-  return (
-    <div className="ask-body">
-      <ul className="ask-files">
-        {d.files.map((f) => (
-          <li key={f.file}>
-            <button type="button" title="See what changed in it" onClick={() => open(f.file)}>
-              {f.file}
-              {fileNotes(f).map((n) => (
-                <small key={n.word} className="ask-note" title={n.title}>
-                  {n.word}
-                </small>
-              ))}
-            </button>
-            <span>
-              +{f.added} −{f.removed}
-            </span>
-          </li>
-        ))}
-      </ul>
-      <div className="ask-sub">{checksNote(d)}</div>
-      {d.checks.length > 0 && (
-        <div className="ask-checks">
-          {d.checks.map((c) => (
-            <span key={c.name} data-ok={String(c.ok)}>
-              {checkText(c)}
-            </span>
-          ))}
-        </div>
-      )}
-      {d.held.length > 0 && (
-        <>
-          <div className="ask-sub">Held for you:</div>
-          <ul className="ask-held">
-            {d.held.map((h) => (
-              <li key={h}>{h}</li>
-            ))}
-          </ul>
-        </>
-      )}
-    </div>
-  );
+function changeNote(change: ChangeData): string {
+  const held = change.held.length > 0 ? [`Held for you: ${change.held.join("; ")}.`] : [];
+  return [checksNote(change), ...held].join(" ");
 }
 
-/** What a spec asks for or what a plan gives to whom, in short; the details hold the rest. */
-function PaperBody({ slip }: { slip: SlipMsg }) {
-  const tasks = planOf(slip);
-  const criteria = criteriaOf(slip);
-  if (!tasks.length && !criteria.length) return null;
-  return (
-    <ol className={tasks.length ? "ask-plan" : "ask-plan criteria"}>
-      {tasks.map((t) => (
-        <li key={t.id}>
-          <Face name={t.role} size={36} />
-          <span>{t.text}</span>
-        </li>
-      ))}
-      {criteria.map((c) => (
-        <li key={c}>{c}</li>
-      ))}
-    </ol>
-  );
+function stampText(outcome: SlipOutcome, isTool: boolean): string {
+  if (outcome === "approved") return "Approved";
+  return isTool ? "Denied" : "Rejected";
 }
 
-/** The call a chat's developer waits to make: the tool and the first line of what it would do. */
-function ToolBody({ slip }: { slip: SlipMsg }) {
-  const d = toolOf(slip);
-  if (!d) return null;
-  return (
-    <div className="ask-body">
-      <div className="ask-call" title={d.detail}>
-        <span className="ask-sub">{d.tool}</span> {oneLine(d.detail).line}
-      </div>
-    </div>
-  );
-}
+type SlipTitleProps = {
+  slip: SlipMessage;
+  featureId: string | undefined;
+  outcome: SlipOutcome;
+  isOpen: boolean;
+  onToggle: () => void;
+};
 
-/** A slip waiting for the human: a feature's gate, what a chat's developer changed, or a tool call waiting to run. It is
- *  one line (what + the choices); "details" opens the whole text and - for a spec or plan gate - an editor whose JSON is
- *  sent as `output` and replaces the agent's version. A spec's open questions show as choices, the recommended one picked;
- *  a different pick goes out as the question's `answer`. A change shows its files, what is held and its checks; a tool
- *  call its tool and what it would do, with "approve this tool for this chat" beside Approve. The decision is a picker
- *  (click, or ↑↓ + Enter when it has focus); the no (Reject, or Deny for a call) asks what to change (Enter sends, Esc
- *  goes back; a Deny may say nothing). The slip is stamped only once the server took the answer: when it refuses
- *  (`onAnswer` answers the server's reason) the slip shows that reason and the editor stays open as it was, to correct and
- *  send again. In the transcript a gate is a GateRecord. */
-export default function SlipCard(p: {
-  slip: SlipMsg;
-  composerHasText: boolean; // the human has text in the composer
-  fid?: string; // the feature the head names (`headFeature`): a gate docked from another chat's feature
-  /** Says the card is being answered (`true`) or no longer is: a card being answered keeps the dock (`frontOf`). */
-  onAnswering: (slipId: string, answering: boolean) => void;
-  /** Resolves null when the server took the answer, else the reason it refused. */
-  onAnswer: (a: Answer) => Promise<string | null>;
-}) {
-  const { slip } = p;
-  const [reason, setReason] = useState("");
-  const qs = slip.gate === "spec" ? ((slip.data as SpecData | null)?.questions ?? []) : [];
-  const seen = shotsOf(slip.gate, slip.data);
-  const editable = slip.kind === "gate" && (slip.gate === "spec" || slip.gate === "plan");
-  const [picked, setPicked] = useState(() =>
-    qs.map((q) => (q.answer ? Math.max(q.options.indexOf(q.answer), 0) : q.recommended)),
-  );
-  const [cur, setCur] = useState(0); // the choice the picker is on
-  const [rejecting, setRejecting] = useState(false);
-  const picks = useRef<HTMLUListElement>(null);
-  const id = useId();
-  // a new slip takes focus unless the human is mid-sentence in the composer, or it is a tool call (its keys are the
-  // composer's: Ctrl+Enter, Esc, a message; the listbox would take them) (read once, as the slip opens)
-  // biome-ignore lint/correctness/useExhaustiveDependencies: on purpose: a slip that is open never steals the focus later
-  useEffect(() => {
-    if (takesFocus(slip.kind, p.composerHasText)) picks.current?.focus();
-  }, []);
-  const [done, setDone] = useState<null | boolean>(null);
-  const [sending, setSending] = useState(false); // the answer is on its way: a second click waits
-  const [refused, setRefused] = useState(""); // why the server kept the last answer, until the next try
-  // While the human answers it (the reject box is open, or an answer is on its way) it asks to keep the dock, so a
-  // tool call that comes up does not unmount it with its typed reason; it lets go when done or unmounted.
-  const answeringNow = rejecting || sending;
-  const { onAnswering } = p;
-  const slipRef = slipId(slip);
-  useEffect(() => {
-    if (!answeringNow) return;
-    onAnswering(slipRef, true);
-    return () => onAnswering(slipRef, false);
-  }, [answeringNow, slipRef, onAnswering]);
-  const [open, setOpen] = useState(false);
-  const [edit, setEdit] = useState<string | null>(null); // null = not editing
-  const parsed = (() => {
-    if (edit === null) return undefined;
-    try {
-      return JSON.parse(edit) as object;
-    } catch {
-      return null; // invalid JSON
-    }
-  })();
-  const tool = toolOf(slip);
-  const long = tool ? oneLine(tool.detail).more : false;
-  const options = choices(slip, edit !== null);
-  const go = async (approved: boolean, way: Pick<Choice, "scope" | "to"> = {}) => {
-    if (sending) return;
-    const answered = picked.some((x, i) => x !== qs[i].recommended)
-      ? { ...slip.data, questions: qs.map((q, i) => ({ ...q, answer: q.options[picked[i]] })) }
-      : undefined;
-    setRefused("");
-    setSending(true);
-    const error = await p.onAnswer({
-      approved,
-      reason: approved ? "" : reason.trim(),
-      output: approved ? (parsed ?? answered) : undefined,
-      scope: way.scope,
-      to: way.to,
-    });
-    setSending(false);
-    if (error === null) setDone(approved);
-    else setRefused(error);
-  };
-  const choose = (i: number) => {
-    const c = options[i];
-    if (!c.approve) setRejecting(true);
-    else if (parsed !== null) go(true, c);
-  };
+function SlipHeading({ slip, featureId, outcome, isOpen, onToggle }: SlipTitleProps): ReactNode {
+  const isTool = toolOf(slip) !== null;
   return (
-    <div className={`ask${done !== null ? " off" : ""}`} aria-busy={sending}>
-      <div className="ask-title">
-        <h2>{slipTitle(slip)}</h2>
-        {p.fid && <small>{p.fid}</small>}
-        {done !== null ? (
-          <span className="ask-stamp">{done ? "Approved" : tool ? "Denied" : "Rejected"}</span>
-        ) : (
-          (slip.kind !== "tool" || long) && (
-            <button type="button" className="edit" onClick={() => setOpen(!open)}>
-              {open ? "Less" : "Details"}
-            </button>
-          )
-        )}
-      </div>
-      {!open && <PaperBody slip={slip} />}
-      {slip.kind === "change" && <ChangeBody slip={slip} />}
-      {tool && <ToolBody slip={slip} />}
-      {open &&
-        (edit === null ? (
-          <pre className="ask-text">{tool ? tool.detail : slip.text}</pre>
-        ) : (
-          <textarea
-            className={`ask-edit${parsed === null ? " bad" : ""}`}
-            value={edit}
-            onChange={(e) => setEdit(e.target.value)}
-            aria-label="Edited JSON"
-          />
-        ))}
-      {parsed === null && (
-        <div className="ask-err">Not valid JSON. Fix it or discard the edits.</div>
-      )}
-      {refused && (
-        <div className="ask-err" role="alert">
-          {refused}
-        </div>
-      )}
-      {open && seen && <GateShots seen={seen} />}
-      {open && done === null && slip.data && editable && (
-        <div className="ask-row">
-          <button
-            type="button"
-            className="edit"
-            onClick={() => setEdit(edit === null ? JSON.stringify(slip.data, null, 2) : null)}
-          >
-            {edit === null ? "Edit" : "Discard edits"}
+    <div className="ask-title">
+      <h2>{slipTitle(slip)}</h2>
+      {featureId && <small>{featureId}</small>}
+      {outcome !== "pending" ? (
+        <span className="ask-stamp">{stampText(outcome, isTool)}</span>
+      ) : (
+        !isTool && (
+          <button type="button" className="edit" onClick={onToggle}>
+            {isOpen ? "Less" : "Details"}
           </button>
+        )
+      )}
+    </div>
+  );
+}
+
+type SlipProblemsProps = { isInvalid: boolean; refusal: string };
+
+function SlipProblems({ isInvalid, refusal }: SlipProblemsProps): ReactNode {
+  return (
+    <>
+      {isInvalid && <div className="ask-error">Not valid JSON. Fix it or discard the edits.</div>}
+      {refusal && (
+        <div className="ask-error" role="alert">
+          {refusal}
         </div>
       )}
-      {done === null && qs.length > 0 && (
-        <ol className="ask-qs">
-          {qs.map((q, i) => (
-            // biome-ignore lint/suspicious/noArrayIndexKey: questions have no id, and `picked` is kept by their place
-            <li key={i}>
-              <span>{q.question}</span>
-              <span className="ask-opts" role="radiogroup" aria-label={q.question}>
-                {q.options.map((o, j) => (
-                  // biome-ignore lint/a11y/useSemanticElements: a styled toggle button; a native radio input would need its own look
-                  <button
-                    type="button"
-                    // biome-ignore lint/suspicious/noArrayIndexKey: options are plain strings that can repeat, and `picked` holds their place
-                    key={j}
-                    role="radio"
-                    aria-checked={picked[i] === j}
-                    className={j === q.recommended ? "rec" : ""}
-                    title={j === q.recommended ? "Recommended" : undefined}
-                    onClick={() => setPicked(picked.map((x, k) => (k === i ? j : x)))}
-                  >
-                    {o}
-                  </button>
-                ))}
-              </span>
-            </li>
-          ))}
-        </ol>
+    </>
+  );
+}
+
+type EditToggleProps = {
+  slip: SlipMessage;
+  edit: string | null;
+  onEdit: (edit: string | null) => void;
+};
+
+function EditToggle({ slip, edit, onEdit }: EditToggleProps): ReactNode {
+  const isEditable = slip.gate === "spec" || slip.gate === "plan";
+  if (slip.kind !== "gate" || !isEditable || !slip.data) return null;
+  return (
+    <div className="ask-row">
+      <button
+        type="button"
+        className="edit"
+        onClick={(): void => onEdit(edit === null ? JSON.stringify(slip.data, null, 2) : null)}
+      >
+        {edit === null ? "Edit" : "Discard edits"}
+      </button>
+    </div>
+  );
+}
+
+type SlipVerdictProps = {
+  slip: SlipMessage;
+  answering: SlipAnswering;
+  rejectedWay: Choice | undefined;
+  onBack: () => void;
+  children: ReactNode;
+};
+
+function SlipVerdict(properties: SlipVerdictProps): ReactNode {
+  const { slip, answering, rejectedWay, onBack, children } = properties;
+  const { isRejecting, reason, setReason, send } = answering;
+  if (!isRejecting) return children;
+  return (
+    <RejectBox
+      reason={reason}
+      placeholder={rejectedWay?.hint ?? reasonHint(slip)}
+      label={toolOf(slip) ? "Why deny it" : "What should change"}
+      canSend={!!reason.trim() || !reasonRequired(slip)}
+      onReason={setReason}
+      onSend={(): void => void send({ isApproved: false, way: rejectedWay })}
+      onBack={onBack}
+    />
+  );
+}
+
+type SlipCardProps = {
+  slip: SlipMessage;
+  composerHasText: boolean;
+  featureId?: string;
+  onAnswering: (slipKey: string, isAnswering: boolean) => void;
+  onAnswer: (answer: Answer) => Promise<string | null>;
+};
+
+export default function SlipCard({
+  slip,
+  composerHasText,
+  featureId,
+  onAnswering,
+  onAnswer,
+}: SlipCardProps): ReactNode {
+  const answering = useSlipAnswer(onAnswer);
+  const { outcome, isSending, refusal, isRejecting } = answering;
+  const questions = slip.gate === "spec" ? questionsOf(slip.data) : [];
+  const picks = useQuestionPicks(slip.data, questions);
+  const [isOpen, setOpen] = useState(false);
+  const [edit, setEdit] = useState<string | null>(null);
+  const [focused, setFocused] = useState(0);
+  const [rejectedWay, setRejectedWay] = useState<Choice>();
+  const listRef = useRef<HTMLUListElement>(null);
+  const [takesFocusOnOpen] = useState(() => takesFocus(slip.kind, composerHasText));
+  useEffect(() => {
+    if (takesFocusOnOpen) listRef.current?.focus();
+  }, [takesFocusOnOpen]);
+  useHoldDockWhileAnswering(slipId(slip), isRejecting || isSending, onAnswering);
+  const edited = useMemo(() => readEditedOutput(edit), [edit]);
+  const call = toolOf(slip);
+  const change = changeOf(slip);
+  const shots = gateScreenshots(slip.gate, slip.data);
+  const isOnce = (call as { once?: boolean } | null)?.once === true;
+  const options = choices(slip, edit !== null).filter(
+    (choice) => !(isOnce && choice.scope === "chat"),
+  );
+  const isPending = outcome === "pending";
+  const choose = (index: number): void => {
+    const choice = options[index];
+    if (choice.now) void answering.send({ isApproved: false });
+    else if (!choice.approve) {
+      setRejectedWay(choice);
+      answering.setRejecting(true);
+    } else if (edited.state !== "invalid") {
+      const output =
+        edited.state === "valid" ? edited.output : (choice.output ?? picks.answeredData);
+      void answering.send({ isApproved: true, way: choice, output });
+    }
+  };
+  const backToChoices = (): void => {
+    answering.setRejecting(false);
+    setTimeout(() => listRef.current?.focus());
+  };
+  return (
+    <div className={`ask${isPending ? "" : " off"}`} aria-busy={isSending}>
+      <SlipHeading
+        slip={slip}
+        featureId={featureId}
+        outcome={outcome}
+        isOpen={isOpen}
+        onToggle={(): void => setOpen(!isOpen)}
+      />
+      {!isOpen && <PlanOrCriteria slip={slip} />}
+      {slip.kind === "change" && <ChangeBody slip={slip} />}
+      {call && <ToolBody slip={slip} />}
+      {isOpen && (
+        <SlipDetails
+          text={slip.text}
+          edit={edit}
+          isInvalid={edited.state === "invalid"}
+          onEdit={setEdit}
+        />
       )}
-      {done === null &&
-        (rejecting ? (
-          <input
-            // biome-ignore lint/a11y/noAutofocus: the box opens on the human's no and its one field takes focus
-            autoFocus
-            className="ask-reject"
-            placeholder={reasonHint(slip)}
-            aria-label={tool ? "Why deny it" : "What should change"}
-            value={reason}
-            onChange={(e) => setReason(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && (reason.trim() || !reasonRequired(slip))) go(false);
-              if (e.key === "Escape") {
-                e.preventDefault();
-                setRejecting(false);
-                setTimeout(() => picks.current?.focus());
-              }
-            }}
-          />
-        ) : (
-          <ul
-            className="picks"
-            // biome-ignore lint/a11y/noNoninteractiveElementToInteractiveRole: the listbox pattern on a list: this list's own onKeyDown moves the choice
-            role="listbox"
-            tabIndex={0}
-            ref={picks}
-            aria-label="Decision"
-            aria-orientation="horizontal"
-            aria-activedescendant={`${id}-${cur}`}
-            onKeyDown={(e) => {
-              if (e.key === "ArrowDown" || e.key === "ArrowRight") {
-                e.preventDefault();
-                setCur((cur + 1) % options.length);
-              }
-              if (e.key === "ArrowUp" || e.key === "ArrowLeft") {
-                e.preventDefault();
-                setCur((cur + options.length - 1) % options.length);
-              }
-              if (e.key === "Enter") {
-                e.preventDefault();
-                choose(cur);
-              }
-            }}
-          >
-            {options.map((o, i) => (
-              // biome-ignore lint/a11y/useFocusableInteractive: options are not tab stops, the listbox's keys choose
-              <li
-                key={o.label}
-                id={`${id}-${i}`}
-                // biome-ignore lint/a11y/noNoninteractiveElementToInteractiveRole: an option of that listbox
-                role="option"
-                aria-selected={i === cur}
-                className={i === cur ? "cur" : undefined}
-                data-main={i === 0 ? "" : undefined}
-                onMouseEnter={() => setCur(i)}
-                onMouseDown={(e) => {
-                  e.preventDefault();
-                  choose(i);
-                }}
-              >
-                {o.label}
-              </li>
-            ))}
-          </ul>
-        ))}
+      <SlipProblems isInvalid={edited.state === "invalid"} refusal={refusal} />
+      {isOpen && shots && <GateShots screenshots={shots} />}
+      {isOpen && isPending && <EditToggle slip={slip} edit={edit} onEdit={setEdit} />}
+      {isPending && questions.length > 0 && (
+        <SlipQuestions questions={questions} picked={picks.picked} onPick={picks.pick} />
+      )}
+      {(change || isPending) && (
+        <div className="ask-foot">
+          {change && !isRejecting && <p className="ask-detail">{changeNote(change)}</p>}
+          {isPending && (
+            <SlipVerdict
+              slip={slip}
+              answering={answering}
+              rejectedWay={rejectedWay}
+              onBack={backToChoices}
+            >
+              <ChoiceList
+                options={options}
+                focused={focused}
+                onFocus={setFocused}
+                onChoose={choose}
+                listRef={listRef}
+              />
+            </SlipVerdict>
+          )}
+        </div>
+      )}
     </div>
   );
 }

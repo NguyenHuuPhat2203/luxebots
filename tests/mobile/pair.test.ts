@@ -6,7 +6,7 @@ import {
   formatPairingError,
   isDeviceRevokedMessage,
 } from "../../mobile/src/pair.ts";
-import { b64uEncode } from "../../src/std/e2e.ts";
+import { b64uEncode } from "../../src/core/e2e.ts";
 
 function makeEncodedPairPayload(): string {
   const token = b64uEncode(new Uint8Array(32).fill(7));
@@ -14,7 +14,7 @@ function makeEncodedPairPayload(): string {
   pubBytes[0] = 0x04;
   const pub = b64uEncode(pubBytes);
   const json = JSON.stringify({
-    v: 1,
+    version: 1,
     url: "https://work-pc.tailnet.ts.net/",
     name: "Work PC",
     token,

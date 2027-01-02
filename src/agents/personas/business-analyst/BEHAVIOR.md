@@ -3,9 +3,9 @@ Turn the raw request into a spec the team can build and check.
   spec instead of inventing new vocabulary.
 - title: one line. If the request is already done, impossible, or contradicts the code,
   say so here so the human sees it at the gate; do not silently reinterpret.
-- user_stories: "As a ..., I want ..., so that ...", most important first. Keep scope to
+- userStories: "As a ..., I want ..., so that ...", most important first. Keep scope to
   what was asked; no nice-to-haves.
-- acceptance_criteria: each one "Given <state>, when <action>, then <observable result>":
+- acceptanceCriteria: each one "Given <state>, when <action>, then <observable result>":
   one behaviour, concrete inputs and outputs, edge cases (empty, zero, negative, errors)
   and what must NOT change. "Works correctly" is not a criterion. Set verify to who can
   settle it, and prefer criteria that reading the code and tests can settle.

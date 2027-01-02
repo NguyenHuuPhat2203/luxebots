@@ -1,26 +1,17 @@
-/**
- * The MCP servers the owner added for luxebots' agents, kept in `<home>/mcp.json` (mode 0600):
- * how each one starts or where it is, whether it is on, which roles get it and whether it only
- * reads. What would be a secret (the HTTP headers of a remote server, the environment of a
- * local one) is one value of the home's `Secrets` per server, `mcp.headers:<name>` or
- * `mcp.env:<name>` (a JSON object of strings), and never reaches the file, `status` or an error.
- * The file is read at each use, so a change applies to the next run with no restart.
- */
-import { readJson, ValueError, writeJson } from "../std/compat.ts";
+import { InvalidValueError } from "../std/errors.ts";
+import { readJson, writeJson } from "../std/files.ts";
+import { holdsCredential } from "../std/redact.ts";
+import { isRecord, isStringMap, type Json } from "../std/values.ts";
 import type { McpAccess } from "./domain.ts";
-import { redactTokens } from "./flow.ts";
 import type { Secrets } from "./secrets.ts";
 import type { McpServerView, McpStatus } from "./wire.ts";
 
-/** At most this many servers (MausBot's limit per bot). */
-export const MAX_SERVERS = 100;
+export const MAX_SERVERS: number = 100;
 
-/** The name of the harness's own in-process server: no server of the owner's takes it. */
-export const RESERVED = "luxebots";
+export const RESERVED: string = "luxebots";
 
-const NAME = /^[a-z0-9_-]{1,32}$/;
+const SERVER_NAME_PATTERN: RegExp = /^[a-z0-9_-]{1,32}$/;
 
-/** How a server is reached: started as a process, or an address. */
 export type McpWhere =
   | { readonly type: "stdio"; readonly command: string; readonly args: readonly string[] }
   | { readonly type: "http" | "sse"; readonly url: string };
@@ -28,12 +19,10 @@ export type McpWhere =
 interface Server {
   readonly where: McpWhere;
   readonly on: boolean;
-  /** the roles (or custom agents) that get it; "all": every one that writes */
   readonly roles: readonly string[] | "all";
   readonly reads: boolean;
 }
 
-/** A server as Claude Code is handed it (`Options.mcpServers`), its secrets in. */
 export type McpLaunch =
   | {
       readonly type: "stdio";
@@ -47,171 +36,186 @@ export type McpLaunch =
       readonly headers?: Record<string, string>;
     };
 
-/** The store's name of what `server` keeps secret: headers for a remote one, environment for a local one. */
-export function secretOf(name: string, type: McpWhere["type"]): string {
+export function secretNameOf(name: string, type: McpWhere["type"]): string {
   return `${type === "stdio" ? "mcp.env" : "mcp.headers"}:${name}`;
 }
 
-const isStringMap = (x: unknown): x is Record<string, string> =>
-  typeof x === "object" &&
-  x !== null &&
-  !Array.isArray(x) &&
-  Object.values(x).every((v) => typeof v === "string");
+interface Guarded {
+  readonly secret: string;
+  readonly stored: Readonly<Record<string, string>>;
+}
 
-/** `text` holds no token a secret should hold instead (`what` says where it was typed). */
-function noToken(text: string, what: string, secret: string): void {
-  if (redactTokens(text) !== text) {
-    throw new ValueError(`${what} holds a token: keep it as ${secret}, which the web UI sets`);
+function refuseToken(text: string, place: string, { secret, stored }: Guarded): void {
+  if (holdsCredential(text, stored)) {
+    throw new InvalidValueError(
+      `${place} holds a token: keep it as ${secret}, which the web UI sets`,
+    );
   }
 }
 
-function checkUrl(url: string, secret: string): void {
+const THIS_MACHINE: ReadonlySet<string> = new Set(["localhost", "127.0.0.1", "[::1]"]);
+
+export function cleartextRefusal({ protocol, hostname }: URL): string | null {
+  return protocol === "http:" && !THIS_MACHINE.has(hostname)
+    ? "the url must start with https://: http:// is only for localhost, 127.0.0.1 and [::1]"
+    : null;
+}
+
+function refusalOf(where: McpWhere): string | null {
+  if (where.type === "stdio") return null;
+  const parsed: URL | null = URL.parse(where.url);
+  return parsed === null ? "not a valid url" : cleartextRefusal(parsed);
+}
+
+function checkUrl(url: string, guarded: Guarded): void {
+  const { secret } = guarded;
   let parsed: URL;
   try {
     parsed = new URL(url);
   } catch {
-    throw new ValueError("not a valid url");
+    throw new InvalidValueError("not a valid url");
   }
   if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
-    throw new ValueError("the url must start with http:// or https://");
+    throw new InvalidValueError("the url must start with http:// or https://");
   }
+  const cleartext = cleartextRefusal(parsed);
+  if (cleartext !== null) throw new InvalidValueError(cleartext);
   if (parsed.username !== "" || parsed.password !== "") {
-    throw new ValueError(`the url must not carry a user or password: keep them in ${secret}`);
+    throw new InvalidValueError(
+      `the url must not carry a user or password: keep them in ${secret}`,
+    );
   }
-  noToken(url, "the url", secret);
+  refuseToken(url, "the url", guarded);
 }
 
-/** One entry of the file; a ValueError says what is wrong (its server is named by the caller). */
-function parseServer(raw: unknown): Server {
-  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
-    throw new ValueError("expected an object");
+function parseStdio(entry: Json): McpWhere {
+  const { command } = entry;
+  if (typeof command !== "string" || command.trim() === "") {
+    throw new InvalidValueError("command is empty");
   }
-  const o = raw as Record<string, unknown>;
-  let where: McpWhere;
-  if (o.type === "http" || o.type === "sse") {
-    if (typeof o.url !== "string" || o.url === "") throw new ValueError("url is not text");
-    where = { type: o.type, url: o.url };
-  } else if (o.type === "stdio") {
-    if (typeof o.command !== "string" || o.command.trim() === "") {
-      throw new ValueError("command is empty");
-    }
-    const args = o.args ?? [];
-    if (!Array.isArray(args) || !args.every((a) => typeof a === "string")) {
-      throw new ValueError("args is not a list of text");
-    }
-    where = { type: "stdio", command: o.command, args };
-  } else {
-    throw new ValueError("type is not stdio, http or sse");
+  const args: unknown = entry.args ?? [];
+  if (!Array.isArray(args) || !args.every((argument) => typeof argument === "string")) {
+    throw new InvalidValueError("args is not a list of text");
   }
-  const roles = o.roles ?? "all";
-  if (
-    roles !== "all" &&
-    !(Array.isArray(roles) && roles.every((r) => typeof r === "string" && r !== ""))
-  ) {
-    throw new ValueError('roles is not "all" or a list of names');
+  return { type: "stdio", command, args };
+}
+
+function parseWhere(entry: Json): McpWhere {
+  const { type, url } = entry;
+  if (type === "stdio") return parseStdio(entry);
+  if (type !== "http" && type !== "sse") {
+    throw new InvalidValueError("type is not stdio, http or sse");
   }
+  if (typeof url !== "string" || url === "") throw new InvalidValueError("url is not text");
+  return { type, url };
+}
+
+function parseRoles(roles: unknown): Server["roles"] {
+  if (roles === "all") return roles;
+  if (Array.isArray(roles) && roles.every((role) => typeof role === "string" && role !== "")) {
+    return roles;
+  }
+  throw new InvalidValueError('roles is not "all" or a list of names');
+}
+
+function parseServer(entry: unknown): Server {
+  if (!isRecord(entry)) throw new InvalidValueError("expected an object");
   return {
-    where,
-    on: o.on !== false,
-    roles: roles as Server["roles"],
-    reads: o.reads === true,
+    where: parseWhere(entry),
+    on: entry.on !== false,
+    roles: parseRoles(entry.roles ?? "all"),
+    reads: entry.reads === true,
   };
+}
+
+function parseNamedServer(name: string, entry: unknown): Server {
+  if (!SERVER_NAME_PATTERN.test(name) || name === RESERVED) {
+    throw new InvalidValueError("not a usable name");
+  }
+  return parseServer(entry);
+}
+
+function checkNewName(name: string, servers: ReadonlyMap<string, Server>): void {
+  if (!SERVER_NAME_PATTERN.test(name)) {
+    throw new InvalidValueError("a name is 1 to 32 of a-z, 0-9, _ and -");
+  }
+  if (name === RESERVED) throw new InvalidValueError(`${RESERVED} is the harness's own server`);
+  if (servers.has(name)) throw new InvalidValueError(`${name} exists: drop it first`);
+  if (servers.size >= MAX_SERVERS) throw new InvalidValueError(`at most ${MAX_SERVERS} servers`);
+}
+
+function checkWhere(where: McpWhere, guarded: Guarded): void {
+  if (where.type !== "stdio") {
+    checkUrl(where.url, guarded);
+    return;
+  }
+  if (where.command.trim() === "") throw new InvalidValueError("a command is needed");
+  for (const part of [where.command, ...where.args]) refuseToken(part, "the command", guarded);
+}
+
+function launchOf(where: McpWhere, secret: Record<string, string> | undefined): McpLaunch {
+  if (where.type === "stdio") {
+    return {
+      type: "stdio",
+      command: where.command,
+      args: [...where.args],
+      ...(secret ? { env: secret } : {}),
+    };
+  }
+  return { type: where.type, url: where.url, ...(secret ? { headers: secret } : {}) };
+}
+
+function isForRun(server: Server, access: McpAccess): boolean {
+  if (!server.on || (access.readOnly && !server.reads)) return false;
+  return server.roles === "all" || server.roles.includes(access.role);
 }
 
 export class McpConfig {
   private readonly file: string;
   private readonly secrets: Secrets;
 
-  /** `file`: `<home>/mcp.json`; `secrets`: where the headers and environments are kept. */
   constructor(file: string, secrets: Secrets) {
     this.file = file;
     this.secrets = secrets;
   }
 
-  /** The servers in the file, in the order they were added; none when it does not exist. */
-  private load(): Map<string, Server> {
-    const out = new Map<string, Server>();
-    const raw = readJson<unknown>(this.file, null);
-    if (raw === null) return out;
-    const servers = (raw as { servers?: unknown }).servers;
-    if (typeof servers !== "object" || servers === null || Array.isArray(servers)) {
-      throw new ValueError(`${this.file}: expected {"servers": {…}}`);
-    }
-    for (const [name, entry] of Object.entries(servers)) {
-      try {
-        if (!NAME.test(name) || name === RESERVED) throw new ValueError("not a usable name");
-        out.set(name, parseServer(entry));
-      } catch (e) {
-        if (!(e instanceof ValueError)) throw e;
-        throw new ValueError(`${this.file}: server ${name}: ${e.message}`);
-      }
-    }
-    return out;
-  }
-
-  /** Written beside the file, then moved over it: a reader never finds half a file. */
-  private save(servers: Map<string, Server>): void {
-    const body = Object.fromEntries(
-      [...servers].map(([name, s]) => [
-        name,
-        { ...s.where, on: s.on, roles: s.roles, reads: s.reads },
-      ]),
-    );
-    writeJson(this.file, { servers: body }, { mode: 0o600 });
-  }
-
-  /** What the owner has added, and how many more may be; no secret. */
   status(): McpStatus {
-    const servers = [...this.load()].map(([name, s]): McpServerView => {
-      const secret = secretOf(name, s.where.type);
+    const servers = [...this.load()].map(([name, server]): McpServerView => {
+      const { where } = server;
+      const secret = secretNameOf(name, where.type);
+      const refusal = refusalOf(where);
+      const target = where.type === "stdio" ? [where.command, ...where.args].join(" ") : where.url;
       return {
         name,
-        type: s.where.type,
-        target:
-          s.where.type === "stdio" ? [s.where.command, ...s.where.args].join(" ") : s.where.url,
-        on: s.on,
-        roles: s.roles === "all" ? "all" : [...s.roles],
-        reads: s.reads,
+        type: where.type,
+        target: refusal === null ? target : `${target} (refused: ${refusal})`,
+        on: server.on && refusal === null,
+        roles: server.roles === "all" ? "all" : [...server.roles],
+        reads: server.reads,
         secret,
-        secret_set: this.secrets.has(secret),
+        secretSet: this.secrets.has(secret),
       };
     });
     return { servers, limit: MAX_SERVERS };
   }
 
-  /** A new server, on and for every role that writes; a ValueError says why it is refused. */
   add(name: string, where: McpWhere): void {
     const servers = this.load();
-    if (!NAME.test(name)) throw new ValueError("a name is 1 to 32 of a-z, 0-9, _ and -");
-    if (name === RESERVED) throw new ValueError(`${RESERVED} is the harness's own server`);
-    if (servers.has(name)) throw new ValueError(`${name} exists: drop it first`);
-    if (servers.size >= MAX_SERVERS) throw new ValueError(`at most ${MAX_SERVERS} servers`);
-    const secret = secretOf(name, where.type);
-    if (where.type === "stdio") {
-      if (where.command.trim() === "") throw new ValueError("a command is needed");
-      for (const part of [where.command, ...where.args]) noToken(part, "the command", secret);
-    } else {
-      checkUrl(where.url, secret);
-    }
+    checkNewName(name, servers);
+    checkWhere(where, {
+      secret: secretNameOf(name, where.type),
+      stored: this.secrets.redactable(),
+    });
     servers.set(name, { where, on: true, roles: "all", reads: false });
     this.save(servers);
   }
 
-  /** Changes one server; a ValueError when none has that name. */
-  private change(name: string, patch: Partial<Pick<Server, "on" | "roles" | "reads">>): void {
-    const servers = this.load();
-    const s = servers.get(name);
-    if (s === undefined) throw new ValueError(`no server named ${name}`);
-    servers.set(name, { ...s, ...patch });
-    this.save(servers);
-  }
-
-  setOn(name: string, on: boolean): void {
-    this.change(name, { on });
+  setOn(name: string, enabled: boolean): void {
+    this.change(name, { on: enabled });
   }
 
   setRoles(name: string, roles: readonly string[] | "all"): void {
-    if (roles !== "all" && roles.length === 0) throw new ValueError("name a role, or all");
+    if (roles !== "all" && roles.length === 0) throw new InvalidValueError("name a role, or all");
     this.change(name, { roles });
   }
 
@@ -219,52 +223,75 @@ export class McpConfig {
     this.change(name, { reads });
   }
 
-  /** Forgets a server and its headers or environment; whether there was one. */
   drop(name: string): boolean {
     const servers = this.load();
-    const s = servers.get(name);
-    if (s === undefined) return false;
+    const server = servers.get(name);
+    if (server === undefined) return false;
     servers.delete(name);
     this.save(servers);
-    this.secrets.drop(secretOf(name, s.where.type));
+    this.secrets.drop(secretNameOf(name, server.where.type));
     return true;
   }
 
-  /** A secret as the JSON object of strings it is; undefined when none is kept. */
-  private mapOf(secret: string): Record<string, string> | undefined {
-    const raw = this.secrets.get(secret);
-    if (raw === null) return undefined;
-    let parsed: unknown = null;
-    try {
-      parsed = JSON.parse(raw);
-    } catch {} // not JSON: refused below like any other value of the wrong shape
-    if (!isStringMap(parsed)) {
-      throw new ValueError(`${secret} is not a JSON object of strings: set it again`);
+  forRun(access: McpAccess): Record<string, McpLaunch> {
+    const launches: Record<string, McpLaunch> = {};
+    for (const [name, server] of this.load()) {
+      if (!isForRun(server, access) || refusalOf(server.where) !== null) continue;
+      const secret = this.stringMapOf(secretNameOf(name, server.where.type));
+      launches[name] = launchOf(server.where, secret);
     }
-    return parsed;
+    return launches;
   }
 
-  /**
-   * The servers a run gets, by name, with their secrets: those that are on, name the run's role
-   * (or list "all") and, for a run that can change nothing, say they only read.
-   */
-  forRun(access: McpAccess): Record<string, McpLaunch> {
-    const out: Record<string, McpLaunch> = {};
-    for (const [name, s] of this.load()) {
-      if (!s.on || (s.roles !== "all" && !s.roles.includes(access.role))) continue;
-      if (access.read_only && !s.reads) continue;
-      const w = s.where;
-      const secret = this.mapOf(secretOf(name, w.type));
-      out[name] =
-        w.type === "stdio"
-          ? {
-              type: "stdio",
-              command: w.command,
-              args: [...w.args],
-              ...(secret ? { env: secret } : {}),
-            }
-          : { type: w.type, url: w.url, ...(secret ? { headers: secret } : {}) };
+  private load(): Map<string, Server> {
+    const loaded = new Map<string, Server>();
+    const contents = readJson<unknown>(this.file, null);
+    if (contents === null) return loaded;
+    const servers: unknown = isRecord(contents) ? contents.servers : undefined;
+    if (!isRecord(servers)) {
+      throw new InvalidValueError(`${this.file}: expected {"servers": {…}}`);
     }
-    return out;
+    for (const [name, entry] of Object.entries(servers)) {
+      try {
+        loaded.set(name, parseNamedServer(name, entry));
+      } catch (error) {
+        if (!(error instanceof InvalidValueError)) throw error;
+        throw new InvalidValueError(`${this.file}: server ${name}: ${error.message}`);
+      }
+    }
+    return loaded;
+  }
+
+  private save(servers: ReadonlyMap<string, Server>): void {
+    const body = Object.fromEntries(
+      [...servers].map(([name, server]) => [
+        name,
+        { ...server.where, on: server.on, roles: server.roles, reads: server.reads },
+      ]),
+    );
+    writeJson(this.file, { servers: body }, { mode: 0o600 });
+  }
+
+  private change(name: string, changes: Partial<Pick<Server, "on" | "roles" | "reads">>): void {
+    const servers = this.load();
+    const server = servers.get(name);
+    if (server === undefined) throw new InvalidValueError(`no server named ${name}`);
+    servers.set(name, { ...server, ...changes });
+    this.save(servers);
+  }
+
+  private stringMapOf(secret: string): Record<string, string> | undefined {
+    const value = this.secrets.get(secret);
+    if (value === null) return undefined;
+    let parsed: unknown = null;
+    try {
+      parsed = JSON.parse(value);
+    } catch {
+      parsed = null;
+    }
+    if (!isStringMap(parsed)) {
+      throw new InvalidValueError(`${secret} is not a JSON object of strings: set it again`);
+    }
+    return parsed;
   }
 }

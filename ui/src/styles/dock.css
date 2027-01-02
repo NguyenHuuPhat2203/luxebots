@@ -1,10 +1,6 @@
-/* The dock between the transcript and the composer (jobs panel, progress, queued messages) and the status line under
-   the composer, both in the chat's reading column (--col, centred in the pane). Quiet: neutral surfaces, 12px text; gold
-   stays with the human side. */
 .dock { flex: none; display: flex; flex-direction: column; gap: var(--s-2); width: min(var(--col), calc(100% - 40px)); margin: 0 auto; max-height: 40%; overflow-y: auto; }
 .dock:empty { display: none; }
 
-/* the progress panel: one header line, open for the rows */
 .progress { flex: none; border-radius: var(--r-md); background: var(--surface-2); color: var(--muted); font: var(--t-label)/1.5 var(--sans); }
 .progress > button { display: flex; align-items: center; gap: var(--s-2); width: 100%; height: 40px; padding: 0 var(--s-3); background: transparent; color: inherit; font: inherit; text-align: left; }
 .progress > button > :nth-child(2) { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -16,9 +12,6 @@
 .progress li.completed { text-decoration: line-through; color: var(--dim); }
 @keyframes dock-spin { to { transform: rotate(360deg); } }
 
-/* the jobs panel: a terminal's lines (`[~] [agent] review: ... - 14 tools  0:41`, its step under it, a check's meter),
-   in the mono face with its ligatures off so `|-` and `'-` stay what they are; running rows in the text colour, the ones
-   that ended in the muted one; no gold, no bold */
 .jobs { flex: none; border-radius: var(--r-md); background: var(--surface-2); color: var(--muted); font: var(--t-mono)/1.45 var(--mono); font-variant-ligatures: none; font-feature-settings: "calt" 0, "liga" 0; }
 .jobs > header { display: flex; align-items: center; gap: var(--s-3); min-height: 36px; padding: 0 var(--s-2) 0 var(--s-3); }
 .jobs-title { color: var(--fg); }
@@ -28,13 +21,12 @@
 .jobs li > button { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: baseline; gap: var(--s-2); width: 100%; height: auto; min-height: 28px; padding: 1px var(--s-2); border: 0; border-radius: var(--r-xs); background: transparent; color: inherit; font: inherit; text-align: left; }
 .jobs li > button:disabled { opacity: 1; cursor: default; }
 .jobs li.run > button { color: var(--fg); }
-.jr-head { overflow-wrap: anywhere; }
+.job-row-head { overflow-wrap: anywhere; }
 .jobs time { color: var(--dim); }
-.jr-sub { padding: 0 var(--s-2) 0 calc(var(--s-2) + 4ch); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--dim); }
+.job-row-detail { padding: 0 var(--s-2) 0 calc(var(--s-2) + 4ch); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--dim); }
 .jobs li > .job { padding: 0 var(--s-2) 0 calc(var(--s-2) + 4ch); }
 .jobs-more { margin: 0; padding: 0 var(--s-3) var(--s-2); color: var(--dim); }
 
-/* the Team pane: people as rows with a face, then what the project's features need */
 .work { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 14px; padding: 2px 10px 14px; }
 .work h2, .changes h2 { display: flex; align-items: baseline; gap: var(--s-2); margin: 4px 10px; font: 600 13.5px var(--sans); color: var(--muted); }
 .work h2 small, .changes h2 small { font: 400 var(--t-meta) var(--sans); color: var(--dim); }
@@ -54,14 +46,13 @@
 .person b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
 .person small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 13.5px; }
 .person time { flex: none; color: var(--dim); font-size: var(--t-meta); }
-.person .act { height: 32px; padding: 0 8px; font-size: var(--t-meta); }
+.person .person-action { height: 32px; padding: 0 8px; font-size: var(--t-meta); }
 @media (hover: hover) { .person > button:first-child:hover:not(:disabled) { background: transparent; } .person:has(> button:first-child):hover { background: var(--raised); } .person:has(> button:first-child):hover .face { --ring: var(--raised); } }
 .crew.rest .person { opacity: .62; }
 .crew-ask { display: flex; gap: var(--s-2); padding: 0 10px 8px 64px; }
 .crew-ask input { flex: 1; min-width: 0; }
 .crew .note { padding: 0 10px 8px 64px; }
 
-/* queued messages: a card each, its text cut at two lines, then Steer now, Edit, Delete */
 .queue { flex: none; display: flex; flex-direction: column; gap: var(--s-1); }
 .queue-paused { display: flex; align-items: center; justify-content: space-between; gap: var(--s-2); margin: 0; padding: 0 var(--s-1); color: var(--muted); font-size: var(--t-label); }
 .queue-paused button { height: 32px; padding: 0 var(--s-2); font-size: var(--t-label); font-weight: 400; }
@@ -74,7 +65,6 @@
 .queue-tag { flex: none; color: var(--muted); font: var(--t-label)/20px var(--sans); }
 .queue li.steer { border: 1px dashed var(--border2); }
 
-/* status line: small, muted, parts apart by a middle dot */
 .status { flex: none; display: flex; align-items: center; gap: var(--s-2); min-height: 30px; width: min(var(--col), calc(100% - 40px)); margin: -6px auto 8px; padding-left: 14px; color: var(--muted); font: var(--t-meta)/1 var(--sans); }
 .status > span { display: inline-flex; align-items: center; gap: 5px; min-width: 0; white-space: nowrap; }
 .status > span + span::before { content: "\00b7"; margin-right: var(--s-1); color: var(--dim); }
@@ -84,10 +74,29 @@
 .status-context .used { stroke: var(--muted); stroke-linecap: round; }
 .status-context .high .used { stroke: var(--warning); }
 .status-context .full .used { stroke: var(--danger); }
+.status .usage { position: relative; }
+.usage > button { display: flex; align-items: center; gap: 6px; height: 28px; padding: 0 6px; background: transparent; color: var(--muted); font: 400 var(--t-meta)/1 var(--sans); font-variant-numeric: tabular-nums; }
+.usage > button.short { color: var(--warning); }
+.usage > button .icon { font-size: 16px; }
+.usage .popover-panel { left: 0; right: auto; top: auto; bottom: calc(100% + var(--s-1)); width: min(480px, calc(100vw - 48px)); padding: var(--s-3) var(--s-4); font: var(--t-label)/1.45 var(--sans); white-space: normal; }
+.usage table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.usage th { padding: 0 0 6px 18px; color: var(--muted); font-weight: 400; text-align: right; }
+.usage td { padding: 5px 0 5px 18px; text-align: right; white-space: nowrap; }
+.usage th:first-child, .usage td:first-child { width: 100%; max-width: 0; padding-left: 0; overflow: hidden; text-overflow: ellipsis; text-align: left; white-space: nowrap; color: var(--fg); }
+.usage tfoot td { border-top: 1px solid var(--border2); color: var(--fg); font-weight: 500; }
+.usage p { margin: 12px 0 0; }
+.usage p:last-child { margin-top: 6px; }
+.usage-bar { display: flex; height: 8px; margin-top: 6px; border-radius: 4px; background: var(--bg); overflow: hidden; }
+.usage-bar i { background: var(--success); }
+.usage-bar i + i { background: var(--raised-2); }
+.low-memory { flex: none; display: flex; align-items: center; gap: var(--s-3); width: min(var(--col), calc(100% - 40px)); margin: 0 auto; padding: 10px 10px 10px 16px; border-radius: var(--r-md); background: color-mix(in srgb, var(--warning) 14%, var(--surface)); font-size: var(--t-label); }
+.low-memory span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.low-memory b { display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; white-space: nowrap; font-weight: 600; }
+.low-memory button { flex: none; height: 34px; }
 .status .shortcuts { margin-left: auto; position: relative; }
 .status .shortcuts > button { width: 34px; height: 34px; padding: 0; justify-content: center; font-size: 20px; }
 .status .status-agents > button { height: 28px; padding: 0 6px; background: transparent; color: var(--muted); font: 400 var(--t-meta)/1 var(--sans); }
-.shortcuts .pop-panel { left: auto; right: 0; top: auto; bottom: calc(100% + var(--s-1)); width: min(440px, calc(100vw - 2 * var(--s-3))); padding: var(--s-2); outline: none; }
+.shortcuts .popover-panel { left: auto; right: 0; top: auto; bottom: calc(100% + var(--s-1)); width: min(440px, calc(100vw - 2 * var(--s-3))); padding: var(--s-2); outline: none; }
 .keys dl { margin: 0; display: grid; gap: 2px; }
 .keys dl > div { display: grid; grid-template-columns: 120px minmax(0, 1fr); gap: var(--s-3); align-items: baseline; padding: 3px var(--s-2); font: var(--t-label)/1.4 var(--sans); }
 .keys dt { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
@@ -96,3 +105,10 @@
 .keys kbd { padding: 0 6px; border: 1px solid var(--border2); border-radius: var(--r-xs); background: var(--code-bg); color: var(--fg); font: var(--t-meta)/18px var(--mono); }
 
 @media (prefers-reduced-motion: reduce) { .progress li.in_progress .icon { animation: none; } }
+.work .metrics table { width: calc(100% - 20px); margin: 0 10px; border-collapse: collapse; font-size: var(--t-label); }
+.work .metrics th, .work .metrics td { padding: 7px 8px 7px 0; text-align: left; vertical-align: middle; border-bottom: 1px solid var(--raised); overflow-wrap: anywhere; }
+.work .metrics thead th { font-weight: 500; color: var(--muted); }
+.work .metrics thead th, .work .metrics th[scope=row], .work .metrics td:nth-child(3), .work .metrics small { white-space: nowrap; overflow-wrap: normal; }
+.work .metrics small { display: flex; align-items: center; gap: 4px; font-weight: 400; color: var(--warning); }
+.work .metrics .work-none { margin: 0 10px; }
+.ask-body.definition p { margin: 0 0 6px; overflow-wrap: anywhere; }

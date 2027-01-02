@@ -1,49 +1,60 @@
-import { type ReactNode, useState } from "react";
+import { type ChangeEvent, type FormEvent, type ReactNode, useState } from "react";
 
 type Field = { label: string; placeholder: string; type?: "password" | "number" };
 
-/** A form of text fields and one submit button, the handler the tabs share: trim the fields, send nothing while one is
- *  empty, then `send` the trimmed values. `send` says whether the command worked (the server answered and the command ran
- *  to its end): the fields clear then, and keep what was typed when it did not (no answer, a 4xx or 5xx such as 403 or
- *  404, or a command that failed); the reason shows under the form. `children` are
- *  more buttons after the submit one. */
-export default function FieldForm(p: {
+type FieldFormProps = {
   fields: Field[];
   submit: ReactNode;
   primary?: boolean;
   busy: boolean;
   send: (values: string[]) => Promise<boolean>;
   children?: ReactNode;
-}) {
-  const [values, setValues] = useState(() => p.fields.map(() => ""));
-  const go = async () => {
-    const trimmed = values.map((v) => v.trim());
-    if (trimmed.some((v) => !v)) return;
-    if (await p.send(trimmed)) setValues(p.fields.map(() => ""));
+};
+
+export default function FieldForm({
+  fields,
+  submit,
+  primary: isPrimary,
+  busy: isBusy,
+  send,
+  children,
+}: FieldFormProps): ReactNode {
+  const empty = (): string[] => fields.map(() => "");
+  const [values, setValues] = useState(empty);
+  const sendTrimmed = async (): Promise<void> => {
+    const trimmed = values.map((value: string) => value.trim());
+    if (trimmed.some((value: string) => !value)) return;
+    if (await send(trimmed)) setValues(empty());
   };
   return (
     <form
-      onSubmit={(e) => {
-        e.preventDefault();
-        go();
+      onSubmit={(event: FormEvent): void => {
+        event.preventDefault();
+        void sendTrimmed();
       }}
     >
-      {p.fields.map((f, i) => (
+      {fields.map((field: Field, index: number) => (
         <input
-          key={f.label}
-          type={f.type}
-          min={f.type === "number" ? 1 : undefined}
+          key={field.label}
+          type={field.type}
+          min={field.type === "number" ? 1 : undefined}
           autoComplete="off"
-          placeholder={f.placeholder}
-          aria-label={f.label}
-          value={values[i]}
-          onChange={(e) => setValues(values.map((v, k) => (k === i ? e.target.value : v)))}
+          placeholder={field.placeholder}
+          aria-label={field.label}
+          value={values[index]}
+          onChange={(event: ChangeEvent<HTMLInputElement>): void =>
+            setValues(
+              values.map((value: string, at: number) =>
+                at === index ? event.target.value : value,
+              ),
+            )
+          }
         />
       ))}
-      <button className={p.primary ? "primary" : undefined} type="submit" disabled={p.busy}>
-        {p.submit}
+      <button className={isPrimary ? "primary" : undefined} type="submit" disabled={isBusy}>
+        {submit}
       </button>
-      {p.children}
+      {children}
     </form>
   );
 }

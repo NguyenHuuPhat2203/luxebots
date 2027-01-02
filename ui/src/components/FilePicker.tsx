@@ -1,32 +1,35 @@
-import Icon from "./Icon";
+import type { MouseEvent, ReactNode } from "react";
+import Icon from "./Icon.tsx";
 
-/** The `@` list: workspace paths in the palette's look. The composer's textarea owns the keys (↑↓ Enter Tab Esc);
- *  this is the listbox it points `aria-activedescendant` at. */
-export default function FilePicker(p: {
+type FilePickerProps = {
   id: string;
   files: string[];
-  cur: number;
-  pick: (path: string) => void;
-}) {
+  chosenIndex: number;
+  onPick: (path: string) => void;
+};
+
+export default function FilePicker({
+  id,
+  files,
+  chosenIndex: chosen,
+  onPick,
+}: FilePickerProps): ReactNode {
   return (
-    // biome-ignore lint/a11y/noNoninteractiveElementToInteractiveRole: the listbox pattern on a list: the textarea's onKeyDown moves the choice
-    <ul className="palette files" role="listbox" id={p.id} aria-label="Files">
-      {p.files.map((f, i) => (
-        // biome-ignore lint/a11y/useFocusableInteractive: options are not tab stops, the textarea's keys choose
+    <ul className="palette files" role="listbox" id={id} aria-label="Files">
+      {files.map((file: string, index: number) => (
         <li
-          key={f}
-          id={`${p.id}-${i}`}
-          // biome-ignore lint/a11y/noNoninteractiveElementToInteractiveRole: an option of that listbox
+          key={file}
+          id={`${id}-${index}`}
           role="option"
-          aria-selected={i === p.cur}
-          className={i === p.cur ? "cur" : ""}
-          onMouseDown={(e) => {
-            e.preventDefault();
-            p.pick(f);
+          aria-selected={index === chosen}
+          className={index === chosen ? "active" : ""}
+          onMouseDown={(event: MouseEvent): void => {
+            event.preventDefault();
+            onPick(file);
           }}
         >
           <Icon name="file-search" />
-          <b>{f}</b>
+          <b>{file}</b>
         </li>
       ))}
     </ul>

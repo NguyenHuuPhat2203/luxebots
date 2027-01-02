@@ -107,6 +107,7 @@ footer { margin-top: 64px; color: var(--muted); font-size: 13px; }
   <a href="#sign-in">Sign-in</a>
   <a href="#screen">The screen</a>
   <a href="#working">Working with the developer</a>
+  <a href="#data">Working with data</a>
   <a href="#running">While the agent works</a>
   <a href="#branching">Going back, and asking on the side</a>
   <a href="#watchdog">The watchdog</a>
@@ -138,10 +139,10 @@ footer { margin-top: 64px; color: var(--muted); font-size: 13px; }
 <section id="quick">
 <h2>Quick start</h2>
 <ol class="steps">
-  <li>Install once: <code>npm install</code> in the luxebots folder and in <code>ui/</code>, then <code>npm run build</code> in <code>ui/</code>.</li>
-  <li>Run <code>npm start</code>, then open <a href="http://127.0.0.1:8765">http://127.0.0.1:8765</a>.</li>
+  <li>Install <a href="#install">the app</a>. From the source folder instead: <code>npm install</code> in the luxebots folder, in <code>ui/</code> and in <code>desktop/</code>, then <code>npm run build</code> in <code>ui/</code>.</li>
+  <li>Open the app (from the source folder: <code>cd desktop &amp;&amp; npm start</code>). Its window is where you work; there is no page to open in a browser.</li>
   <li>Click the <strong>Settings</strong> gear (bottom left), the <strong>Account</strong> tab, and choose <strong>Use subscription</strong> (a Claude plan) or <strong>Use API key</strong>.</li>
-  <li>Click <strong>New task</strong>, type your request into the composer and press <kbd>Enter</kbd>. <strong>One agent</strong> is the default: the developer works on the project that is open in the left column, in <a href="#copies">a copy of the code of its own</a>.</li>
+  <li>Click <strong>New task</strong>, type your request into the composer and press <kbd>Enter</kbd>. <strong>Single</strong> with the software engineer is the default: the developer works on the project that is open in the left column, in <a href="#copies">a copy of the code of its own</a>.</li>
   <li>When a turn ends and the developer has written files, a <strong>slip</strong> (a sheet of yellow paper) appears above the composer. <strong>Approve</strong> keeps the change. <strong>Ask for changes</strong>, with words, puts the files back as they were, and the developer tries again.</li>
 </ol>
 </section>
@@ -153,8 +154,9 @@ footer { margin-top: 64px; color: var(--muted); font-size: 13px; }
 <pre><code>cd luxebots                  <span class="c"># the folder you cloned</span>
 npm install
 cd ui &amp;&amp; npm install &amp;&amp; npm run build &amp;&amp; cd ..
-npm start                    <span class="c"># http://127.0.0.1:8765</span>
-npm start -- --port 8766     <span class="c"># run on another port</span></code></pre>
+cd desktop &amp;&amp; npm install
+npm start                    <span class="c"># the app's window, on this checkout</span></code></pre>
+<p><code>npm start</code> in the luxebots folder (<code>npm start -- --port 8766</code> for another port) runs the server without a window, for VS Code and the terminal chat. It serves no page to a browser.</p>
 <ul>
   <li>The server listens on <code>127.0.0.1</code> only. When it starts, it prints <code>repo …</code>, <code>home …</code> and the web address. Press <kbd>Ctrl</kbd>+<kbd>C</kbd> to stop: it cancels the running turns and jobs and waits for them to stop, for 5 seconds at most.</li>
   <li><strong>Each data folder (home) runs only one app</strong>. The app writes its name into <code>.luxebots/server.json</code> when it starts and removes it when it stops. Running <code>npm start</code> or <code>serve</code> while the home already has a server or a <a href="#terminal">terminal chat</a> running is refused, and the message says who holds it, for example <code>luxebots: this home is already served by a server (pid 1234) on port 8765</code>. The reason: two apps on one home would write to the same database, and the digest and routines would go out twice. A process that is killed hard (kill, power loss) may leave a <code>server.json</code> behind; a record whose process is dead, or whose port no luxebots answers on, is ignored, so deleting it when no app is running is safe.</li>
@@ -165,8 +167,19 @@ npm start -- --port 8766     <span class="c"># run on another port</span></code>
       <li>Do not delete <code>.luxebots/claude</code>: deleting it loses the sign-in.</li>
     </ul>
   </li>
+  <li>When a new version writes this data differently from an older one, it converts it once, at its first start. The files it changes are first copied to <code>.luxebots/pre-field-names/&lt;time&gt;/</code>. To go back, stop luxebots, copy those files back, delete <code>.luxebots/data-format</code> and run the previous version (keys are taken out of those copies once they are encrypted: set them again).</li>
+  <li>Before you start a newer version, quit the running one (for example from its tray icon); if it still runs while the data is in the older form, the new one says so and converts nothing.</li>
   <li><strong>Only your account can open that folder</strong>: at start-up, luxebots closes <code>.luxebots/</code> to the other accounts on the machine (Windows: it drops inherited permissions and leaves only you, SYSTEM and Administrators). If it cannot, it prints one warning line and still runs. An agent cannot open this folder with the file-reading tool either.</li>
-  <li><strong>The personal install listens only to this machine</strong>: open the web UI with <code>http://127.0.0.1:8765</code> or <code>http://localhost:8765</code>. Any other address (a domain name that points at your machine, an IP on the LAN) gets <code>this server answers only its own address</code>.</li>
+  <li><strong>The personal install listens only to this machine</strong>, at <code>127.0.0.1</code> and <code>localhost</code>. Any other address (a domain name that points at your machine, an IP on the LAN) gets <code>this server answers only its own address</code>.</li>
+  <li><strong>It answers only those who send <a href="#key">this computer's key</a></strong>. A browser that opens <code>http://127.0.0.1:8765</code> gets a short refusal instead of a page.</li>
+</ul>
+<h3 id="key">This computer's key</h3>
+<p>luxebots makes one key for your computer and asks for it from every program that calls it, so that other accounts of the computer cannot use your luxebots.</p>
+<ul>
+  <li><strong>The app's window</strong> needs nothing from you, and the <a href="#terminal">terminal chat</a> gets the key by itself.</li>
+  <li><strong>VS Code</strong> needs it once: Settings › Connections › <strong>Keys &amp; tokens</strong> › <strong>This computer's key</strong> › <strong>Copy for VS Code</strong>, then put it as <code>apiKey</code> of the luxebots model (see <a href="#vscode">VS Code</a>).</li>
+  <li><strong>A new key:</strong> press <strong>Drop</strong> on that row (or run <code>luxebots secret drop local.access_key</code>), then quit luxebots and start it again. Give VS Code the new one.</li>
+  <li>It does not stop a program that runs as you: that program can read what luxebots keeps.</li>
 </ul>
 <h3>The app for Windows</h3>
 <p>luxebots as an app you install, with its own window. <code>cd desktop &amp;&amp; npm install &amp;&amp; npm run build</code> makes the installer: <code>release/luxebots-&lt;version&gt;-setup.exe</code>, about 125 MB, and the same app to run without installing (below). The machine needs no Node; it needs Claude Code.</p>
@@ -181,8 +194,17 @@ npm start -- --port 8766     <span class="c"># run on another port</span></code>
 <p>The same build makes <code>release/luxebots-&lt;version&gt;-portable.exe</code>: the same app as one file, to open without installing.</p>
 <ul>
   <li><strong>Start:</strong> put the file in a folder your account can write to and double-click it. The first time it unpacks itself into <code>luxebots-portable\</code> beside it, which takes a moment; later it starts at once.</li>
-  <li><strong>Your data</strong> is in <code>luxebots-portable\data\</code>. Outside that folder there is only a <strong>luxebots</strong> shortcut in the Start menu and what Windows keeps for its notifications, and <strong>Start with Windows</strong> if you turn it on.</li>
+  <li><strong>Your data</strong> is in <code>luxebots-portable\data\</code>. Outside that folder there is only a <strong>luxebots</strong> shortcut in the Start menu and what Windows keeps for its notifications, and <strong>Start with Windows</strong> if you turn it on. Moved to another computer or Windows account, it <a href="#secrets">asks for its keys again</a>.</li>
   <li><strong>Update:</strong> quit it, put the new file where the old one was and open it; your data stays. <strong>From the zip of before:</strong> rename the folder you unpacked to <code>luxebots-portable</code> and put the new file beside it. <strong>Remove:</strong> turn <strong>Start with Windows</strong> off if you had it on, quit, and delete the file, the folder and the shortcut.</li>
+</ul>
+<h3>The app for macOS</h3>
+<p><code>luxebots-&lt;version&gt;-portable-mac-arm64.zip</code> is the same app for a Mac with an Apple chip (M1 or newer). There is nothing to install; the Mac needs Claude Code. To build it yourself: <code>cd desktop &amp;&amp; npm install &amp;&amp; npm run build</code> on a Mac.</p>
+<ul>
+  <li><strong>Start:</strong> unpack the zip. The app is not signed with an Apple account, so macOS says <strong>“luxebots” Not Opened</strong> (choose <strong>Done</strong>, not Move to Trash) until you allow it, once: open Terminal, type <code>xattr -dr com.apple.quarantine </code> with a space at the end, drag the <code>luxebots-portable</code> folder into the window and press <kbd>Return</kbd>. Then open <code>luxebots</code> in that folder. Do this only with a file you took from luxebots' own releases page.</li>
+  <li><strong>Your data</strong> is in <code>luxebots-data/</code> beside the app. Move the two together.</li>
+  <li><strong>Close the window</strong> and luxebots keeps running; its icon in the menu bar opens it again or quits it.</li>
+  <li><strong>Update:</strong> quit it, allow the new one as above, and put its <code>luxebots.app</code> in the place of the old one. <strong>Remove:</strong> quit it and delete the folder.</li>
+  <li>The keys are the same as on Windows, with <kbd>Ctrl</kbd>. Deleting a file in the Files pane works on Windows only.</li>
 </ul>
 <h3>Updating Claude Code</h3>
 <p>When a newer stable Claude Code is out, the gear gets a badge and Settings › Account says which. <strong>Update Claude Code</strong> (or <code>/update</code>) runs its own <code>claude update</code> on your machine, once no agent works. luxebots never updates it by itself. The same tab links to a newer luxebots when there is one.</p>
@@ -190,7 +212,7 @@ npm start -- --port 8766     <span class="c"># run on another port</span></code>
 <p>A freshly cloned repo is someone else's text: its <code>CLAUDE.md</code> gives instructions to the agent, <code>.claude/</code> may hold hooks that run commands, and <code>.luxebots/checks.toml</code> is commands luxebots runs by itself. So each repo starts <strong>untrusted</strong>, including a repo you used before this version.</p>
 <ul>
   <li>While untrusted: the agent does not read the repo's <code>CLAUDE.md</code>, <code>.claude/</code> and skills; no check runs and the repo's own flow does not count; every shell command and every subagent start waits for you to click Approve (as in <code>exec</code> mode); a role set to OpenAI or Google does not run. The chat says it once: <code>this folder is not trusted yet …</code></li>
-  <li><code>/trust</code> lists what the repo holds: instruction files, each hook and its command, MCP servers, skill names, and the verbatim <code>checks.toml</code>. When you have read it, type <code>/trust on</code>. <code>/trust off</code> takes it back.</li>
+  <li><code>/trust</code> lists what the repo holds: instruction files, its <code>.claude</code> settings files whole, MCP servers, skill, agent, rule and command names (which of those files carry hooks, commands that run by themselves, and that the repo's own agents are not started by the developer, which has a shell), and the verbatim <code>checks.toml</code>. In a repo without that file it lists the checkers it finds installed (tsc, pyright, mypy, ruff) with the exact command of each; when it finds none in a TypeScript or Python project, it says which one the project could have. When you have read it, type <code>/trust on</code>: it grants what the last <code>/trust</code> showed, so <code>/trust</code> comes first, and if the folder changed since, it lists again instead. <code>/trust off</code> takes it back.</li>
   <li>Trust covers <code>checks.toml</code> as you read it. If that file changes (the developer edits it, or <code>git pull</code> brings a new one), checks stop running until you approve the change that edits it, or type <code>/trust on</code> again. The chat says <code>checks not run: .luxebots/checks.toml: it changed since its human read it …</code></li>
   <li>A feature that runs in a git worktree (when <code>/git</code> is on) takes its files from the branch on the remote. If <code>checks.toml</code> there differs from the one you read, the feature's checks do not run and the change gate waits for you: <code>git pull</code> into the repo, read it, then <code>/trust on</code> again.</li>
 </ul>
@@ -199,10 +221,9 @@ npm start -- --port 8766     <span class="c"># run on another port</span></code>
   <li>A chat typed on the web works in the <code>workspaces/</code> folder, under the place where you ran <code>npm start</code> (created if missing).</li>
   <li>A chat from VS Code works in the workspace VS Code has open.</li>
   <li>A chat from the <a href="#terminal">terminal</a> (<code>luxebots chat</code>) works in the folder you are standing in when you run the command. The chat shows in the task list, with <code>From Terminal</code> under its title.</li>
-  <li>The projects in the left column are every repo luxebots has ever worked in, VS Code workspaces included. Click one and the page switches to that project.</li>
-  <li>Another repo (personal install only; the company server has no <strong>+</strong>): click the <strong>+</strong> (<strong>Add a project</strong>) beside <strong>Projects</strong>. The desktop app opens the system's folder dialog. A browser asks for the full path of the folder: type or paste it (for example <code>D:/Work/my-app</code>; the quotes of "Copy as path" are fine too), then press <kbd>Enter</kbd>.
+  <li>The projects in the left column are every repo luxebots has ever worked in, VS Code workspaces included. Click one and the page switches to that project. To take one off the list, point at it and click the cross: its folder and its tasks stay, its routines stop, and adding the folder again brings it back. The first project (<code>workspaces</code>) has no cross.</li>
+  <li>Another repo (personal install only; the company server has no <strong>+</strong>): click the <strong>+</strong> (<strong>Add a project</strong>) beside <strong>Projects</strong>. The desktop app opens the system's folder dialog.
     <ul>
-      <li>A relative path, or a folder that does not exist, is refused with the reason right under the box; what you typed stays so you can fix it.</li>
       <li>Once added, the repo stays in the list, also after the server restarts.</li>
     </ul>
   </li>
@@ -217,6 +238,7 @@ npm start -- --port 8766     <span class="c"># run on another port</span></code>
     <h3>Anthropic: Claude plan (subscription)</h3>
     <p>Go to Settings › Account › <strong>Use subscription</strong>. Claude Code opens a window of its own and your browser: sign in there. When it is done the window closes, and you go on in luxebots as before. To cancel, close that window.</p>
     <p>luxebots does not see the sign-in: it is Claude Code's own. You can also type <code>/login anthropic subscription</code> in the web chat. On macOS, Linux and a company server luxebots opens no window: it gives you the line to type in a terminal there.</p>
+    <p>A sign-in runs out after a while. An agent then stops and the chat says to sign in again: do it the same way, then send your message once more.</p>
   </div>
   <div class="box">
     <h3>Anthropic: API key</h3>
@@ -232,14 +254,14 @@ npm start -- --port 8766     <span class="c"># run on another port</span></code>
 
 <section id="screen">
 <h2>The screen</h2>
-<svg class="wf" viewBox="0 0 640 420" role="img" aria-label="Diagram of the luxebots screen: the top bar; at the left a column with New task, the projects, the tasks of the open one and your corner; in the middle the chat card with its steps, transcript, slip and composer; at the right a card with the tabs Team, Changes, Files and Canvas; numbered like the list below">
+<svg class="wf" viewBox="0 0 640 420" role="img" aria-label="Diagram of the luxebots screen: the top bar; at the left a column with New task, the projects, the tasks of the open one and your corner; in the middle the chat card with its steps, transcript, slip and composer; at the right a card with the tools Team, Files, Canvas and Git, each an icon; numbered like the list below">
   <rect class="wf-panel" x="8" y="8" width="624" height="404" rx="16"/>
   <circle class="wf-box" cx="34" cy="28" r="9"/><rect class="wf-line" x="29" y="23" width="10" height="10" rx="2"/>
   <circle class="wf-box" cx="60" cy="28" r="9"/><text class="muted" x="60" y="32" text-anchor="middle">‹</text>
   <circle class="wf-box" cx="84" cy="28" r="9"/><text class="muted" x="84" y="32" text-anchor="middle">›</text>
   <rect class="wf-box" x="188" y="17" width="264" height="22" rx="11"/>
   <text class="muted" x="320" y="32" text-anchor="middle">Search tasks and chats</text>
-  <circle class="wf-box" cx="540" cy="28" r="9"/><circle class="wf-box" cx="566" cy="28" r="9"/><circle class="wf-box" cx="592" cy="28" r="9"/>
+  <circle class="wf-box" cx="512" cy="28" r="9"/><circle class="wf-box" cx="536" cy="28" r="9"/><circle class="wf-box" cx="560" cy="28" r="9"/><circle class="wf-box" cx="584" cy="28" r="9"/><circle class="wf-box" cx="608" cy="28" r="9"/><rect class="wf-line" x="603" y="23" width="10" height="10" rx="2"/>
   <rect class="wf-panel" x="16" y="52" width="180" height="28" rx="9"/>
   <rect x="23" y="58" width="16" height="16" rx="5" style="fill:var(--accent)"/><text class="strong" x="48" y="70">New task</text><text class="muted" x="188" y="70" text-anchor="end" style="font-size:9px">Ctrl N</text>
   <text class="muted" x="24" y="99" style="font-size:10px">Projects</text><text class="muted" x="186" y="100" text-anchor="end" style="font-size:15px">+</text>
@@ -268,7 +290,7 @@ npm start -- --port 8766     <span class="c"># run on another port</span></code>
   <circle class="wf-line" cx="164" cy="382" r="8"/><circle class="wf-line" cx="184" cy="382" r="8"/>
   <rect class="wf-panel" x="204" y="52" width="254" height="344" rx="10"/>
   <text class="strong" x="216" y="72">Export CSV</text>
-  <text class="muted" x="216" y="85" style="font-size:9.5px">The whole team, on its own copy: feat/csv</text>
+  <text class="muted" x="216" y="85" style="font-size:9.5px">Squad · Software, on its own copy: feat/csv</text>
   <circle class="wf-box" cx="410" cy="66" r="8"/><text class="strong" x="436" y="70" text-anchor="middle">⋯</text>
   <rect x="216" y="98" width="62" height="3" rx="1.5" style="fill:#4cae6a"/><text class="muted" x="216" y="113" style="font-size:9px">Requirements</text>
   <rect x="282" y="98" width="38" height="3" rx="1.5" style="fill:var(--accent)"/><text class="strong" x="282" y="113" style="font-size:9px">Plan</text>
@@ -297,11 +319,11 @@ npm start -- --port 8766     <span class="c"># run on another port</span></code>
   <circle class="wf-send" cx="430" cy="346" r="11"/><text class="on-accent" x="430" y="351" text-anchor="middle">↑</text>
   <text class="muted" x="216" y="382" style="font-size:10px">38% · $0.04 · 2 agents · keys</text>
   <rect class="wf-panel" x="466" y="52" width="158" height="344" rx="10"/>
-  <rect class="wf-box" x="472" y="58" width="32" height="18" rx="5"/>
-  <text class="strong" x="488" y="71" text-anchor="middle" style="font-size:9.5px">Team</text>
-  <text class="muted" x="526" y="71" text-anchor="middle" style="font-size:9.5px">Changes</text>
-  <text class="muted" x="568" y="71" text-anchor="middle" style="font-size:9.5px">Files</text>
-  <text class="muted" x="602" y="71" text-anchor="middle" style="font-size:9.5px">Canvas</text>
+  <rect class="wf-box" x="472" y="57" width="26" height="20" rx="6"/>
+  <circle class="wf-line" cx="485" cy="64" r="3"/><path class="wf-line" d="M479 74 a6 5 0 0 1 12 0"/>
+  <rect class="wf-line" x="510" y="62" width="8" height="10" rx="1.5"/><path class="wf-line" d="M515 60 h6 v9"/>
+  <path class="wf-line" style="fill:none" d="M539 61 v11 h12 M541 69 l3 -4 l3 2 l4 -5"/>
+  <circle class="wf-line" cx="571" cy="72" r="2.2"/><circle class="wf-line" cx="579" cy="63" r="2.2"/><path class="wf-line" style="fill:none" d="M571 60 v10 M579 65 q0 5 -6 6"/>
   <text class="muted" x="476" y="100" style="font-size:10px">Waiting for you</text>
   <circle cx="482" cy="114" r="4" style="fill:var(--accent)"/><text x="492" y="117" style="font-size:9.5px">The plan is ready for you</text>
   <text class="muted" x="492" y="129" style="font-size:9px">Export CSV</text>
@@ -323,28 +345,29 @@ npm start -- --port 8766     <span class="c"># run on another port</span></code>
   <circle class="wf-num" cx="204" cy="330" r="9"/><text class="num" x="204" y="334">8</text>
   <circle class="wf-num" cx="466" cy="56" r="9"/><text class="num" x="466" y="60">9</text>
 </svg>
-<p id="beside"><strong>While the desktop app runs, a browser is a chat channel into it</strong>, like Slack or the terminal. <code>http://127.0.0.1:8765</code> then shows your projects and tasks, the chat with its slips, Search, the bell and the <strong>Changes</strong> tab, so you can give work, read a change and approve it. Opening files and web pages, Team, Files, Git, Canvas, Office, Memory, Settings and adding a project are in the app. Without the desktop app (a company server, <code>npm start</code>, the portable program) a browser shows everything.</p>
 <ol class="legend">
-  <li>The top bar; in the desktop app it is also the window's title bar. From the left: the button that folds the left column to the projects' squares and back (<kbd>Ctrl</kbd>+<kbd>B</kbd>), <strong>Back</strong> and <strong>Forward</strong> through the chats you opened, and the search box in the middle. At the right: <strong>Memory</strong> (what the agents remember), <strong>Notifications</strong> (the bell), and the <strong>View</strong> menu; in a narrower window only their icons show. In it, tick <strong>Team</strong>, <strong>Changes</strong>, <strong>Files</strong>, <strong>Browser</strong> or <strong>Office</strong> to show or hide that tab; switch between the light and the dark theme (dark is the default); or choose <strong>Reset layout</strong>.</li>
+  <li>The top bar; in the desktop app it is also the window's title bar. From the left: the button that folds the left column to the projects' squares and back (<kbd>Ctrl</kbd>+<kbd>B</kbd>; drag the column's edge to make it wider or narrower), <strong>Back</strong> and <strong>Forward</strong> through the chats you opened, and the search box in the middle. At the right: <a href="#office"><strong>Office</strong></a>, <strong>Memory</strong> (what the agents remember), <strong>Notifications</strong> (the bell), the <strong>View</strong> menu, and at the end the button that hides the tools at the right and brings them back (<kbd>Ctrl</kbd>+<kbd>\</kbd>); unless the window is very wide only their icons show. In the View menu, tick <strong>Team</strong>, <strong>Files</strong>, <strong>Canvas</strong> or <strong>Git</strong> to show or hide that tool; switch between the light and the dark theme (dark is the default); or choose <strong>Reset layout</strong>.</li>
   <li>The left column: <strong>New task</strong> (<kbd>Ctrl</kbd>+<kbd>N</kbd> in the desktop app), then your projects. Each has a square in a colour of its own and its name, and a gold number says how many slips wait there. Click one to switch to it; point at it to see its folder. The <strong>+</strong> adds a project (<a href="#install">see below</a>); the company server has no <strong>+</strong>.</li>
-  <li>The tasks of the open project, under its name: the chats of every source (this page, VS Code, Telegram, Discord, Slack, the terminal) in the groups Needs you, Working, Today, Yesterday and Earlier, and last the feeds, Inbox and Routines. A row has the face of the agent whose work it is, a dot (gold: it waits for you; green: it is at work; hollow: at rest), the title, how long ago, and a second line such as <code>Plan is ready</code>, <code>Writing code</code> or <code>From Slack</code>.</li>
-  <li>Bottom left: you; what is left of your quota (for example <code>62% of the session left</code>); the plug, which opens Settings › Connections (chat apps, the inbox, git); the gear (Settings, with a badge when an update is out); and, on a company server, <strong>Sign out</strong>. With the left column folded, only the gear stays.</li>
-  <li>The head of the chat card: the chat's name (the first line you typed; a chat with only images is named <code>1 image</code> or <code>N images</code>), and under it <code>One agent, on its own copy: &lt;branch&gt;</code>, <code>One agent, in &lt;project&gt;</code> or <code>The whole team, on its own copy: &lt;branch&gt;</code> (<code>from Slack</code> and so on when the chat did not start on this page). At the right: <strong>Stop</strong> while a turn runs, the button that hides or shows the tools beside the chat (<kbd>Ctrl</kbd>+<kbd>\</kbd>), and the ⋯ menu (New session, Compact, Clear history, Save as skill, Export…). A chat that has a feature also shows a bar of five steps under the head: Requirements, Plan, Code, Test, Ship. A step is green while agents work on it and gold while it waits for you.</li>
+  <li>The tasks of the open project, under its name: the chats of every source (this page, VS Code, Telegram, Discord, Slack, the terminal) in the groups Needs you, Working, Today, Yesterday and Earlier, and last the feeds, Inbox and Routines. A row has the face of the agent whose work it is, a dot (gold: it waits for you; green: it is at work; hollow: at rest), the title, how long ago, and a second line such as <code>Plan is ready</code>, <code>Writing code</code> or <code>From Slack</code>. To delete a task, point at it and click the bin, or press <kbd>Delete</kbd> on it: its conversation is gone for good, and so is its own <a href="#copies">copy of the code</a> with what you did not bring into your folder or push. Stop its agent first; a change waiting in your folder is decided first.</li>
+  <li>Bottom left: you; what is left of your quota (for example <code>62% of the session left</code>); the plug, which opens Settings › Connections (chat apps, the inbox, git); the gear (Settings, a small window you can drag by its head and resize at its corner, with a badge when an update is out); and, on a company server, <strong>Sign out</strong>. With the left column folded, only the gear stays.</li>
+  <li>The head of the chat card: the chat's name (the first line you typed; a chat with only images is named <code>1 image</code> or <code>N images</code>), and under it <code>Single · Software engineer, on its own copy: &lt;branch&gt;</code>, <code>Single · QA, in &lt;project&gt;</code> (the name of the chat's agent) or <code>Squad · Software, on its own copy: &lt;branch&gt;</code> (<code>Squad · Research</code> for a research squad; <code>from Slack</code> and so on when the chat did not start on this page). At the right: <strong>Stop</strong> while a turn runs, and the ⋯ menu (New session, Compact, Clear history, Save as skill, Export…). A chat that has a feature also shows a bar of five steps under the head: Requirements, Plan, Code, Test, Ship. A step is green while agents work on it and gold while it waits for you. A <a href="#research">research</a> feature shows its five steps as a list instead.</li>
   <li>The transcript. Each agent shows with its face, its name and the time. Its tool calls between two things it says are folded into one line, for example <code>Read 6 files, changed 2 files, ran 1 command</code>: click it to open them, or press <kbd>Ctrl</kbd>+<kbd>O</kbd> to open all. The step an agent is at shows under the line while it works. Your messages are the bubbles.</li>
   <li>The slip: what is waiting for you to decide, as a sheet of yellow paper with a folded corner, under the transcript and over the composer. It shows only in the chat it belongs to (a gate of a feature that no chat owns shows in every chat). See <a href="#review">Review: the slip</a>.</li>
-  <li>The composer, with a <code>+</code> button to attach images, a model box and a Send button (it becomes Stop while the agent works and the composer holds neither text nor images). Above it is the message queue. Under it, small and grey: the share of the context used, the chat's cost, <code>N agents</code> (opens the Team tab) and the keyboard button (the key table).</li>
-  <li>The card beside the chat, with the tabs <strong>Team</strong>, <strong>Changes</strong>, <strong>Files</strong>, <strong>Git</strong>, <strong>Canvas</strong> and <strong>Office</strong>: see the entries below.</li>
+  <li>The composer, with a paper clip to attach images and PDFs, a model box and a Send button (it becomes Stop while the agent works and the composer holds neither text nor files). Above it is the message queue. Under it, small and grey: the share of the context used, the chat's cost, <code>N agents</code> (opens the Team tab) and the keyboard button (the key table).</li>
+  <li>The card beside the chat, with four tools, each an icon whose name shows when you point at it: <strong>Team</strong>, <strong>Files</strong>, <strong>Canvas</strong> and <strong>Git</strong>: see the entries below. A gold dot on Git: a change waits for you.</li>
 </ol>
 <h3>A new task</h3>
 <ul>
   <li>The luxebots mark, <strong>New task</strong> or <kbd>Ctrl</kbd>+<kbd>N</kbd> (desktop app) opens a new task: the composer in the middle, under the team's faces and the question <code>What should we build?</code>. It has the whole width, because there is nothing to show beside it yet.</li>
-  <li>On a personal install the composer has two choices. <strong>One agent</strong>: the software engineer starts right away, and you look at the change at the end. <strong>Whole team</strong>: requirements, plan, code, test and ship, with your approval at the gates (the <a href="#feature">feature flow</a>).</li>
-  <li>When the feature flow is off, picking <strong>Whole team</strong> says so and offers <strong>Turn it on</strong>, which is the same as <code>/settings flows on</code> (the server's admin only). The company server's web chat has no choice: it is the one agent.</li>
-  <li>The choice is for the first message. In the later messages of a chat, the router decides as before.</li>
+  <li>On a personal install the composer has two choices. <strong>Single</strong>: one agent starts right away. <strong>Squad</strong>: a team works step by step, with your approval at each step; <strong>Software</strong> is requirements, plan, code, test and ship (the <a href="#feature">feature flow</a>), <strong>Research</strong> is question, plan, experiments, method review and report.</li>
+  <li>Click <strong>Single</strong> again to pick the agent, or click its face above the greeting. <strong>Software engineer</strong>, <strong>AI engineer</strong> and <strong>UI engineer</strong> change code, and you look at the change at the end. <strong>Data analyst</strong> works on your data (<a href="#data">Working with data</a>). <strong>QA</strong>, <strong>DevOps</strong>, <strong>Tech lead</strong> and <strong>Business analyst</strong> read and advise: they run commands (asked about like any command) and search the web, work in your folder and are given no tool that changes a file. The pick is remembered.</li>
+  <li>When the feature flow is off, picking <strong>Squad</strong> says so and offers <strong>Turn it on</strong>, which is the same as <code>/settings flows on</code> (the server's admin only). The company server's web chat has no choice: it is the software engineer.</li>
+  <li>The choice is for the first message. A chat keeps the agent you picked; with the software engineer, the router decides for the later messages as before.</li>
+  <li>The router is a quick first step that reads a message and decides where it goes. It is asked only when its answer could change that: the model box or the effort is on <strong>Auto</strong>, or the message is not a <strong>Squad</strong>'s first one or one to a picked agent, and you have departments of your own or a mailbox, or the feature flow is on (in a later message, or while a gate waits). Otherwise the message goes straight to the developer, so the answer starts sooner.</li>
 </ul>
 <h3 id="copies">A task's own copy of the code</h3>
 <ul>
-  <li>One agent works in <strong>its own copy of the code</strong> (a git worktree on a branch of its own), so several tasks can run at once and your folder stays as it is. The line under the composer says so, and its button picks <strong>Work in my folder</strong> instead; the choice is remembered.</li>
+  <li>Single with an agent that changes code (not the data analyst) works in <strong>its own copy of the code</strong> (a git worktree on a branch of its own), so several tasks can run at once and your folder stays as it is. The line under the composer says so, and its button picks <strong>Work in my folder</strong> instead; the choice is remembered.</li>
   <li>The copy starts from your <strong>last commit</strong>. Files you have not committed are not in it, and the chat tells you how many there are.</li>
   <li>When the change is ready, its slip asks where it goes:
     <ul>
@@ -354,21 +377,21 @@ npm start -- --port 8766     <span class="c"># run on another port</span></code>
     </ul>
   </li>
   <li>If you and the task changed the same lines, nothing is written into your folder and the slip names the files. <strong>Let the agent combine them</strong> gives the agent both sides to put together in the copy; then bring it in.</li>
-  <li>The ⋯ menu of the chat has the same choices at any time, and <strong>Discard this copy</strong>, which throws the copy away with what you did not bring or push. The chat stays; its next message starts a new copy.</li>
+  <li>The ⋯ menu of the chat has the same choices at any time, and <strong>Discard this copy</strong>, which throws the copy away with what you did not bring or push. The chat stays; its next message starts a new copy. If git cannot delete the copy's branch, the chat says so.</li>
   <li>A project that is no git repository, or has no commit yet, has no copies: the task works in the folder. So do the chats of VS Code, the terminal and the chat apps.</li>
   <li>Libraries such as <code>node_modules</code> are not in a new copy. Have them installed by declaring <code>[git] setup</code> in <code>.luxebots/checks.toml</code>, for example <code>setup = ["npm", "ci"]</code>. Each copy takes that much room on the disk until you discard it (<code>projects/&lt;project&gt;/worktrees/</code> in luxebots' home).</li>
 </ul>
 <h3>Arranging the cards</h3>
 <ul>
-  <li>Beside the chat there is one card with the tabs Team, Changes, Files, Git, Canvas and Office. The <strong>Tools</strong> button at the right end of the chat's tabs (or <kbd>Ctrl</kbd>+<kbd>\</kbd>) hides it and brings it back. The View menu in the top bar ticks each tab on or off, and <strong>Reset layout</strong> returns to the default layout. <strong>Chat</strong> is always there and cannot be closed.</li>
+  <li>Beside the chat there is one card with the tools Team, Files, Canvas and Git. The button at the right end of the top bar (or <kbd>Ctrl</kbd>+<kbd>\</kbd>) hides it and brings it back. Drag the edge of the left column to size that one; a double click puts it back. The View menu in the top bar ticks each tab on or off, and <strong>Reset layout</strong> returns to the default layout. <strong>Chat</strong> is always there and cannot be closed.</li>
   <li><strong>Drag and drop</strong>: drag a tab and drop it on a card. Dropped in the middle, it becomes a tab of that card; dropped near an edge (the outer quarter), the card splits off on that side. Drag the gap between two cards to resize; double-click the gap to even them out.</li>
   <li><strong>Keyboard</strong>: each card has a ⋯ menu (or the context-menu key on a tab) with <strong>Move left/right/up/down</strong> (pins the tab to the window edge), <strong>Join …</strong> (merges it into another card) and <strong>Close</strong>. The gap takes <kbd>←</kbd> <kbd>→</kbd> (or <kbd>↑</kbd> <kbd>↓</kbd>; add <kbd>Shift</kbd> for a bigger step) and <kbd>Enter</kbd> to even out.</li>
-  <li>The browser remembers the layout. The Chat card keeps the text you are composing and its scroll position wherever you drag it. The other tabs are built only while they are shown, so after you switch tabs and come back, Changes reloads.</li>
-  <li><strong>Adding a project.</strong> The <strong>+</strong> beside <strong>Projects</strong> (personal install only; the company server has none). The desktop app opens the system's folder dialog. A browser asks for the folder's full path: see <a href="#install">Which repo the work happens in</a>.</li>
-  <li>A narrow window (up to 900px, like a phone): there is one card with Chat, Team, Changes, Files, Git, Canvas and Office as tabs, and the left column is a drawer that the top bar's button opens (picking a chat closes it). Drag and drop does not work. The saved layout is still there when the window is wide again.</li>
+  <li>The browser remembers the layout. The Chat card keeps the text you are composing and its scroll position wherever you drag it. The other tabs are built only while they are shown, so after you switch tabs and come back, Git reloads.</li>
+  <li><strong>Adding a project.</strong> The <strong>+</strong> beside <strong>Projects</strong> (personal install only; the company server has none). The desktop app opens the system's folder dialog.</li>
+  <li>A narrow window (up to 900px, like a phone): there is one card with Chat, Team, Files, Canvas and Git as tabs, and the left column is a drawer that the top bar's button opens (picking a chat closes it). Drag and drop does not work. The saved layout is still there when the window is wide again.</li>
 </ul>
 <h3 id="middle">Files and web pages beside the chat</h3>
-<p>The middle card has tabs of its own: <strong>Chat</strong>, always the first, then the files and web pages you opened in this task. Pick a file in the <strong>Files</strong> list at the right, or press <strong>+</strong> for a file or a web page.</p>
+<p>The middle card has tabs of its own: <strong>Chat</strong>, always the first, then what you opened in this task: files, web pages, the <a href="#graph">Git graph</a>, the <a href="#office">Office</a>. Pick a file in the <strong>Files</strong> list at the right, or press <strong>+</strong> for a file or a web page.</p>
 <ul>
   <li><strong>A file opens in the editor of VS Code</strong>, with its colours and its keys: find and replace (<kbd>Ctrl</kbd>+<kbd>F</kbd>, <kbd>Ctrl</kbd>+<kbd>H</kbd>), several cursors (<kbd>Alt</kbd>+click), comment a line (<kbd>Ctrl</kbd>+<kbd>/</kbd>), every command (<kbd>F1</kbd>). Type, then <strong>Save</strong> (<kbd>Ctrl</kbd>+<kbd>S</kbd>). It knows one file at a time: it does not follow an import to another file, and has no extensions.</li>
   <li>A dot on the tab means not saved. What you typed is kept when you switch tabs, reload or quit; closing the tab asks first.</li>
@@ -381,7 +404,7 @@ npm start -- --port 8766     <span class="c"># run on another port</span></code>
 </ul>
 <h4 id="browser">A web page</h4>
 <ul>
-  <li>Most of all for the app the developer is building: type its address and press <kbd>Enter</kbd>, for example <code>localhost:5173</code>. In the luxebots desktop app it is a full browser, and any site opens; luxebots opened in a web browser shows only an app on this machine (<code>localhost</code>, <code>127.0.0.1</code>, <code>[::1]</code>), and cannot point.</li>
+  <li>Most of all for the app the developer is building: type its address and press <kbd>Enter</kbd>, for example <code>localhost:5173</code>. In the luxebots desktop app it is a full browser, and any site opens; luxebots opened in a web browser (a company server) shows only an app on your own machine (<code>localhost</code>, <code>127.0.0.1</code>, <code>[::1]</code>), and cannot point.</li>
   <li><strong>Point</strong> (desktop app): press it, click a button, a title or a picture on the page, and write what should change: "make this bigger", "why is this blue?". Click the next part and do the same. <strong>Send to the agent</strong> sends them all as one message, with a picture of the page that has the numbers on it. <kbd>Esc</kbd> stops pointing, and the page works as usual again.</li>
   <li>In the desktop app it has its own sign-ins, apart from your usual browser. It cannot open luxebots itself, and sites get no camera, microphone, location or notifications.</li>
   <li>A task that works in its own copy of the code: start the app from that copy to see the task's version. Ask the agent to start it and to tell you the address.</li>
@@ -396,14 +419,16 @@ npm start -- --port 8766     <span class="c"># run on another port</span></code>
       <li><strong>Working</strong>: the agents at work in the open chat. Each row has <strong>Stop</strong>, and on a subagent <strong>Steer</strong>, as described in <a href="#transcript">Reading the transcript</a>. Then the chat's checklist (<strong>Progress N/M</strong>) and its <strong>Jobs</strong>.</li>
       <li><strong>Stopped</strong>: features that halted, with <strong>Retry</strong> and <strong>Cancel</strong>. <strong>Features</strong>: those on their way, with <strong>Make urgent</strong>. <strong>Merge / Pull Requests</strong>: those that ship.</li>
       <li><strong>Worked here</strong>: agents that ended or were stopped, with <strong>Revive</strong>. <strong>Resting</strong>: the rest of the team, ready.</li>
+      <li><strong>Metrics</strong>: the <a href="#metrics">metrics you endorsed</a>, each with what it means and its last value, and a button that drops one after asking.</li>
     </ul>
   </li>
-  <li><strong>Changes</strong>: what the chat's developer has changed in the repo since you last approved, even while its turn is still running.
+  <li id="changes"><strong>Changes</strong>, the first part of <strong>Git</strong>: what the chat's developer has changed in the repo since you last approved, even while its turn is still running.
     <ul>
       <li>Each file has its added and removed line counts. The first file's diff is open at once; click another file (or press <kbd>Enter</kbd>) to see its diff, which is exactly what <strong>Ask for changes</strong> would give back. A long diff is folded at 40 lines; beyond 2000 lines it is cut.</li>
       <li>A file that changed only its line endings (CRLF to LF) has no diff: the line says <code>line endings</code> beside the file name, and the sentence <code>Line endings changed: CRLF to LF, 240 lines</code> spells it out. A line saying <code>edited since</code> means you edited the file yourself after the developer's turn: asking for changes will leave that file as it is.</li>
       <li>Under the list: the result of the checks of the latest round, what is held for a human to look at (<strong>Held</strong>) and the places worth a second look.</li>
-      <li>When the change's slip is waiting, one row opens that slip in the chat. This tab has no Approve or Ask for changes button: answer on the slip.</li>
+      <li>When the change's slip is waiting, one row opens that slip in the chat. This part has no Approve or Ask for changes button: answer on the slip.</li>
+      <li><strong>Put this file back</strong>, over a file's diff, puts that one file back as it was before the change and leaves the rest. A file the agent made is deleted.</li>
       <li id="line-notes"><strong>Notes on lines</strong>: click a line of the diff, write what is wrong or what you want to know, and do the same for the next line, in any file. <strong>Send to the agent</strong> (or <kbd>Ctrl</kbd>+<kbd>Enter</kbd>) sends them all as one message, each with its file and line. With the keyboard: <kbd>Tab</kbd> to the first line number, the arrows, <kbd>Enter</kbd>.</li>
       <li>Notes keep the change and have it corrected; <strong>Ask for changes</strong> on the slip throws the change away first and has it done again. Use notes when the work is mostly right.</li>
       <li>If the agent rewrites a line before you send, its note moves along; when the line is gone, the note is listed above the button and can still be sent. Notes you have not sent are lost when the page is reloaded.</li>
@@ -413,42 +438,59 @@ npm start -- --port 8766     <span class="c"># run on another port</span></code>
   <li id="files"><strong>Files</strong>: the project's files, as the open task sees them: its own copy of the code when it has one, else your folder. The line over the list says which. A click opens a file <a href="#middle">beside the chat</a>.
     <ul>
       <li>Open folders, or type part of a name in <strong>Find a file</strong> and press <kbd>Enter</kbd>. <kbd>Ctrl</kbd>+<kbd>P</kbd> goes there from anywhere.</li>
-      <li>Files git ignores (<code>.env</code>, <code>node_modules</code>) are not listed. Pictures and files over 1 MB are listed but not shown. To add, rename or delete a file, ask the agent or use your editor. Not on the company server.</li>
+      <li>Files git ignores (<code>.env</code>, <code>node_modules</code>) are not listed, except your tables, notebooks, PDFs and pictures, which open <a href="#data">in a form to read</a>. A text file over 1 MB is listed but not shown. Not on the company server.</li>
+      <li><strong>New file</strong> makes one; type its folder too, like <code>notes/plan.md</code>, and a folder that is not there yet is made. A folder has the same button when you point at it.</li>
+      <li>Point at a file for its two buttons: the pencil (<kbd>F2</kbd>) gives it another name or, with another folder in front, moves it; the bin (<kbd>Delete</kbd>) puts it into Windows' Recycle Bin, where you can get it back. Folders are renamed and deleted in Explorer.</li>
     </ul>
   </li>
-  <li id="git"><strong>Git</strong>: the branches and the history of the project in your folder. The branch button on the project's row in the left column opens it too.
+  <li id="git"><strong>Git</strong>: the chat's <a href="#changes">Changes</a>, and the history and the branches of the project in your folder. The branch button on the project's row in the left column opens the history too.
     <ul>
-      <li><strong>History</strong> draws every commit with its branches, newest first. Your folder is on the gold one. Click a commit to read it, with what it changed in each file. The list at the right shows one branch only.</li>
-      <li><strong>Commit:</strong> while files of your folder are not committed, the first row says so. Click it, look at them, untick what you leave out, say what the commit is for, and press <strong>Commit</strong> (<kbd>Ctrl</kbd>+<kbd>Enter</kbd>).</li>
+      <li>Changes, History and Branches have an icon each; in a narrow card only the icons stay, and pointing at one shows its word.</li>
+      <li><strong>History</strong> draws every commit with its branches, newest first, a line for each. Your folder is on the gold one. The list over it shows one branch only.</li>
+      <li id="graph"><strong>The Git graph</strong>: click a commit, or the graph button, and the history opens large beside the chat, with branches and tags, message, author and date. Click a commit there to read it, with what it changed in each file, and copy its whole id (if the browser refuses, the button says <code>Copy failed</code>). Hide the tools at the right to give it more room.</li>
+      <li><strong>Commit:</strong> files of your folder that are not committed are listed under <strong>Changes</strong>. Look at them, untick what you leave out, say what the commit is for, and press <strong>Commit</strong> (<kbd>Ctrl</kbd>+<kbd>Enter</kbd>).</li>
       <li><strong>Branches</strong>: click one to switch your folder to it, see its history, merge it into the one you are on, or delete it. <strong>New branch</strong> starts one from where you are, or from any commit (<strong>New branch here</strong>). The branch of a task's own copy leads to its task.</li>
       <li><strong>Fetch</strong> asks the remote what is new, <strong>Pull</strong> takes it, <strong>Push</strong> sends your commits, after asking you. They sign in with the GitHub or GitLab you connected, else as git does on your machine.</li>
       <li><strong>Cherry-pick</strong> copies one commit onto your branch; <strong>Revert</strong> takes one back with a new commit.</li>
       <li>Nothing you have not committed is written over, and nothing is forced. When two sides changed the same lines, everything is put back as it was and luxebots names the files. While an agent works in your folder, or a change in it waits for your answer, its branch cannot be changed.</li>
-      <li>The repo's own git hooks do not run on these commits and pushes (with Git LFS, push with git itself). Not on the company server, and not in a browser beside the desktop app.</li>
+      <li>The repo's own git hooks do not run on these commits and pushes (with Git LFS, push with git itself). Not on the company server.</li>
     </ul>
   </li>
-  <li id="canvas"><strong>Canvas</strong>: the figures your agents made, to look at closely and to answer on the picture itself.
+  <li id="canvas"><strong>Canvas</strong>: the figures your agents made, to look at closely, to change by hand and to answer on the picture itself. The list is at the right; a figure opens large in a tab beside the chat.
     <ul>
       <li>Ask for one in the chat: "draw the login flow", "plot the loss of both runs", "sketch the new cart page". The agent puts it here, and it also shows in the chat; click it there to open it. A picture or a PDF the developer wrote into the project comes here by itself when its turn ends, and so do QA's screenshots. A picture written to a folder git ignores does not: ask the agent to show it.</li>
+      <li>A chart or a diagram loads nothing from the internet: no pictures and no map tiles, so a map on tiles has no background. The one exception: a geographic chart gets its country outlines from <code>cdn.plot.ly</code>. A diagram that names a picture is not drawn.</li>
+      <li><strong>Diagrams</strong>: "draw the class diagram of src/billing", "draw how an order is handled". The agent reads the code, then draws. It can miss a class or a line, so hold it against the code before you build on it. Ask for one folder at a time: a diagram of everything cannot be read. If one could not be drawn, a button asks the agent to correct it. <strong>Save</strong> gives an SVG.</li>
       <li>Click a tile to open it. Scroll to zoom, drag to move; <strong>Fit</strong> shows all of it, and the frame button fills the screen (<kbd>Esc</kbd> leaves it). With the keyboard: arrows, <kbd>+</kbd>, <kbd>-</kbd> and <kbd>0</kbd>.</li>
-      <li><strong>Notes</strong>: click a spot of the picture, write what should change there, and do the same for the next spot. <strong>Send to the agent</strong> sends them all as one message, with the numbered picture. The new picture is the next <strong>version</strong> (<code>v1</code>, <code>v2</code>); the older ones stay. On a PDF or a page use <strong>Add a note</strong>.</li>
+      <li id="change-figure"><strong>Change it yourself</strong>: click a part, and a box opens beside it. Type to replace its words (<kbd>Enter</kbd> when done, <kbd>Shift</kbd>+<kbd>Enter</kbd> for a new line), pick a colour, or write to the agent about just that part.
+        <ul>
+          <li>A <strong>chart</strong>: the title, an axis (its name, where it starts and ends, a log scale), a line (its name, its colour, line or bars, hide it). Drag the legend to move it. The numbers are not changed here: they come from your data.</li>
+          <li>A <strong>flowchart</strong>: a box or an arrow. The icons over the picture add a box and join two; the boxes arrange themselves. Any other diagram (classes, tables) is changed as text with the <code>&lt;/&gt;</code> icon, and you see the picture change as you type.</li>
+          <li>On a chart or a picture the icons <strong>write, draw an arrow, a box, an oval or a line by hand</strong>. Click what you drew to recolour or delete it, drag it to move it.</li>
+          <li><kbd>Ctrl</kbd>+<kbd>Z</kbd> undoes and <kbd>Ctrl</kbd>+<kbd>Y</kbd> redoes. <strong>Save as v2</strong> keeps your changes as the next version; the older ones stay, and so does the file in your project. An agent that draws the figure again is told what you changed.</li>
+        </ul>
+      </li>
+      <li><strong>Notes</strong>: click a spot of the picture, or a point of a chart and <strong>Add to my notes</strong>, write what should change there, and do the same for the next spot. <strong>Send to the agent</strong> sends them all as one message, with the numbered picture. <strong>Explain</strong> and <strong>Report a problem</strong> ask about them instead: see <a href="#data">Working with data</a>. The new picture is the next <strong>version</strong> (<code>v1</code>, <code>v2</code>); the older ones stay. On a PDF or a page use <strong>Add a note</strong>.</li>
       <li><strong>Compare with</strong> puts another version or another figure beside it; zooming or moving one moves the other.</li>
       <li><strong>This task</strong> and <strong>All tasks</strong> choose whose figures are listed. The bin takes one version off the Canvas; a file of your project is not touched.</li>
       <li>An interactive page an agent drew runs closed off: it cannot reach luxebots or your files.</li>
     </ul>
   </li>
-  <li><strong>Office</strong>: the 3D office. Each agent is a character at a desk, acting out what the agent is doing. The office sits on a city rooftop, and turns to evening when you use the dark theme. The 3D part loads only when you choose this tab.</li>
+  <li id="office"><strong>Office</strong>, from the top bar: the 3D office, in a tab beside the chat. Each agent is a character at a desk, acting out what the agent is doing. The office sits on a city rooftop, and turns to evening when you use the dark theme. The 3D part loads only when you open it.</li>
 </ul>
 </section>
 
 <section id="working">
 <h2>Working with the developer</h2>
 <ul>
+  <li><strong>What it uses of your computer</strong> stands under the message box while it works: CPU and memory of all agents and the commands they run. Click it to see which command takes how much. When a command is about to fill the memory, a line over the message box says so; <strong>Stop</strong> ends it.</li>
   <li><strong>Each message is one turn</strong> of the developer. The developer reads, edits files, runs commands, searches the web and opens pages (then gives the link), and can call two subagents: <code>review</code> (read-only) and <code>test</code> (edits tests only). Text on a web page is only data: it does not make the developer run commands or edit files.</li>
   <li><strong>The model box</strong> next to the send button:
     <ul>
-      <li><code>auto</code>: the router picks the model and effort for the turn.</li>
-      <li>Picked by hand: the model <code>sonnet 5.5</code>, <code>opus 5.5</code>, <code>haiku 5.5</code>; the effort <code>low</code>, <code>medium</code>, <code>high</code>.</li>
+      <li>Unless you pick, it is the newest <strong>Sonnet</strong> at <code>medium</code> effort. When a newer Sonnet comes out, the default moves to it.</li>
+      <li>The list comes from the Claude Code on your machine, so a new model shows up without a new luxebots. <strong>Older versions</strong> are folded under it, and the button at the bottom asks again. A version you pick stays that version.</li>
+      <li>The efforts are the ones the model takes. <code>xhigh</code> and <code>max</code> think longest and cost most.</li>
+      <li><strong>Auto</strong>: luxebots picks Haiku, Sonnet or Opus, and the effort, for each message. It never picks Fable, the dearest.</li>
       <li>A model set for the role <code>software-engineer</code> in Settings › Models wins over the choice here.</li>
     </ul>
   </li>
@@ -460,9 +502,12 @@ npm start -- --port 8766     <span class="c"># run on another port</span></code>
     </ul>
   </li>
   <li><kbd>@</kbd> inserts the path of a file in the repo.</li>
-  <li>Paste (<kbd>Ctrl</kbd>+<kbd>V</kbd>), drag and drop, or click <code>+</code> to attach images:
+  <li>Paste (<kbd>Ctrl</kbd>+<kbd>V</kbd>), drag and drop, or click the paper clip to attach images and PDFs:
     <ul>
-      <li>Up to 4 images, each no larger than 5 MB, as png, jpeg, gif or webp.</li>
+      <li>Up to 4 files: images (png, jpeg, gif or webp) no larger than 5 MB each, PDFs no larger than 20 MB each.</li>
+      <li>The agent reads a PDF's text and sees its pages, pictures and tables too. One with a password, or with too many pages (about 100 in all), is refused by the model's provider: the agent then says so.</li>
+      <li>A PDF stays part of the conversation, so a long one makes every answer after it cost more. Ask about it in a task of its own.</li>
+      <li>An attached file is for reading, not in your project. For numbers to compute with, put the file in the project's folder. A <strong>Squad</strong> does not get attached files.</li>
       <li>A message needs text or an image. Sending only an image, with no text, is fine: the developer reads the image with no instruction, and that message does not go through the router (it goes to the developer with the default model and effort, or what you picked).</li>
     </ul>
   </li>
@@ -480,6 +525,74 @@ npm start -- --port 8766     <span class="c"># run on another port</span></code>
 </ul>
 </section>
 
+<section id="data">
+<h2>Working with data</h2>
+<p>For data analysts, scientists and engineers: give an agent a question about your data, and ask back on the charts it draws.</p>
+<h3>Give it a question</h3>
+<ul>
+  <li>Open the project (or just the folder) your data is in, press <strong>New task</strong> and pick <strong>Single</strong> with the <strong>Data analyst</strong>. Ask in plain words: "why is April low in data/sales.csv?", "compare the two runs", "is this difference real?".</li>
+  <li>The agent looks at the data first, computes with Python and shows charts on the <a href="#canvas">Canvas</a>. It works in your folder, not in a copy, because data is often kept out of git. Its scripts and what they make go into <code>analysis/&lt;topic&gt;/</code>, and wait for your approval like any change.</li>
+  <li>Before an answer ends, a second, cheaper model holds it against the numbers the agent printed. If they do not agree, the chat says so and the agent corrects its answer. If they still do not, the chat asks you to look again. This finds an opening line that says something else than the table under it; it cannot find a calculation that was wrong from the start. It costs a little, counted in the turn's cost.</li>
+  <li>It needs Python 3 on your machine. It installs packages such as pandas into the project's own <code>.venv</code> only.</li>
+</ul>
+<h3 id="metrics">Metrics you endorse, and where a number comes from</h3>
+<ul>
+  <li>When a number can be read two ways (churn, revenue, active user), the data analyst proposes a <strong>metric</strong>: a name, what it means in one sentence and the script that computes it. A slip asks <strong>Keep this definition?</strong> with today's value: <strong>Keep</strong> keeps it, <strong>Change it</strong> sends it back with your words, <strong>No</strong> drops the proposal. It always asks, whatever your approval setting.</li>
+  <li>From then on every analysis of the project is told your metrics and has to use their scripts. When a script changes, its metric is marked <strong>changed</strong> and is no longer endorsed until you keep it again. The <strong>Metrics</strong> card in the Team tab lists them.</li>
+  <li>A number the answer rests on has a dotted gold underline. <strong>Click it</strong>: what it means, the script that computes it, the data it is from, and <strong>Open the script</strong>, <strong>Open the rows</strong> and <strong>Run again</strong>. In the terminal and the chat apps it is plain text.</li>
+</ul>
+<h3 id="challenge">Challenge this</h3>
+<ul>
+  <li>Under an answer of the data analyst that holds a number, once the chat is idle, is <strong>Challenge this</strong>. A second agent, the method reviewer, then tries to break the answer by running code of its own. It reads the project, its commands are asked about like the analyst's, and it writes only into <code>review/</code> folders. <strong>Stop</strong> stops it.</li>
+  <li>It answers with a card: <code>Challenge: N objections</code> or <code>Challenge: nothing found</code>, each objection starting with <strong>Blocks the claim.</strong> or <strong>Weakens it.</strong>, then what it tried and found clean. <strong>Send to the analyst</strong> sends the objections as your next message and asks for an answer to each; <strong>Dismiss</strong> closes the card. The card stays in the chat and in exports.</li>
+  <li>When a turn writes or changes a <code>report.md</code> under <code>analysis/</code>, the challenge starts by itself, once for each version of the report. <code>/settings challenge off</code> turns that off (<code>on</code> brings it back); the button keeps working. A challenge costs like any run of the chat.</li>
+</ul>
+<h3>Ask on the chart</h3>
+<ul>
+  <li><strong>Click a point, a bar, a slice or a cell</strong>, and ask about it in the box that opens, or press the icon <strong>Pick the points of an area</strong> and drag over a part. The agent gets its exact values, not only a picture.</li>
+  <li><strong>Explain</strong>: what it shows, and why, with the rows it rests on. You need not write anything. With nothing marked it explains the whole chart.</li>
+  <li><strong>Report a problem</strong>: something looks wrong. The agent follows the value back, computes it again and tells you whether the <strong>data</strong>, the <strong>calculation</strong> or the <strong>drawing</strong> is wrong, or that it is right after all, with the evidence.</li>
+  <li><strong>Send to the agent</strong>: what you wrote is a change to make. The new chart is the next version.</li>
+  <li>Over a figure stands what it was <strong>made from</strong>: click the script or the data file to open it.</li>
+  <li>On a static picture you mark a spot, and what the agent reads there is an estimate unless it knows the data. A PDF or an interactive page takes notes about the whole of it only.</li>
+</ul>
+<h3>See the data</h3>
+<ul>
+  <li>A <strong>CSV, TSV, Excel, Parquet or SQLite file</strong> opens as a table, 100 rows at a time, however large it is. Click a cell to ask about it, with the same buttons. <strong>Text</strong> shows a CSV or TSV file itself.</li>
+  <li><strong>Column summary</strong>, under the columns' names, says what each column holds over the whole table: empty cells, different values, the lowest and the highest, the most common text. Yellow is worth a look: empty cells, or text among numbers. The app counts it itself; nothing goes to a model. The button over the table hides it.</li>
+  <li>In an <strong>Excel workbook</strong> pick the sheet over the table. Cells show what is stored in them, so a number is not rounded and a date reads <code>2026-04-01</code>. An old <code>.xls</code> file, or one with a password, has to be saved as <code>.xlsx</code> without one first.</li>
+  <li>A <strong>SQLite file</strong> (<code>.db</code>, <code>.sqlite</code>, <code>.sqlite3</code>) opens the same way: pick the table or view over it. The app only reads it: there is no button that changes it, and no box for SQL. For a question about the data, ask in the chat. The agent looks at the structure first and asks you before it reads what is in the tables. That is what it is told, not a lock; in an Analysis task the app also keeps a copy of the file (up to 256 MB) that you can put back.</li>
+  <li><strong>Draw ERD</strong>, over a SQLite table, puts a diagram of all tables on the <a href="#canvas">Canvas</a>. The app reads it from the database's structure itself; no agent and no row is involved. A solid line is a relation the database declares. A dashed line marked <code>(guess)</code> is one the names of the columns suggest: check it. Past 250 columns only the keys are drawn.</li>
+  <li>A <strong>picture</strong> opens as on the Canvas: zoom it and click a spot to ask about it, or press <strong>Explain</strong> to have the whole of it explained.</li>
+  <li>A <strong>PDF</strong> opens to read and to <a href="#pdf">ask about, on the page</a>.</li>
+  <li>A <strong>Jupyter notebook</strong> opens to read: text, code, charts and errors of its last run. <strong>Ask</strong> beside a cell marks it. Nothing runs here. An interactive HTML output is shown as its text.</li>
+</ul>
+<h3 id="pdf">Ask about a PDF, on the page</h3>
+<ul>
+  <li>Open the PDF from <strong>Files</strong>. Move over a page: a clear layer covers the word under the mouse, or the whole figure, table or formula. Click to ask about it. To ask about more, hold the left button, drag over the words, also on to the next page, and let go.</li>
+  <li>A box opens under what you chose. Write your question and press <kbd>Enter</kbd>, or press <strong>Explain</strong>. The answer comes right there, and you can ask more. <kbd>Esc</kbd> or a click elsewhere closes it; <kbd>Ctrl</kbd>+<kbd>C</kbd> copies the words you chose.</li>
+  <li>The answer names the pages it rests on. Click <strong>page 5</strong> in it: the page opens, with the words it quotes covered. <strong>Back to page 3</strong>, under the page, brings you back; so it does after a link inside the PDF.</li>
+  <li>To take whole paragraphs with one click, pick <strong>Paragraph</strong> under the page. <strong>Word</strong> goes back.</li>
+  <li>To ask about any other area, or in a scan, drag from an empty spot: that draws a box.</li>
+  <li>What you asked about stays a little darker, with a numbered pin in the margin: click it to see the answer again. It is an ordinary message of the open task: the chat has it too, and a click on the line under it there leads back to the part. Another task has pins of its own. The PDF file is never changed.</li>
+  <li>The agent gets the words you chose, the paragraph they stand in, a picture of it and the page, not the whole file. It looks up other pages by itself. From those it reads the words only, so to ask about another figure, click that one.</li>
+  <li>While the agent works, a question waits for its turn. If it needs your permission for something, the card says so and opens the chat.</li>
+  <li><kbd>Ctrl</kbd>+<kbd>F</kbd> finds words, <kbd>Ctrl</kbd> and the wheel zoom, and the links inside the PDF work.</li>
+  <li>The app finds the parts by where the words and drawings stand. On an unusual layout it can take too much or too little: drag over the words or draw a box then.</li>
+</ul>
+<h3>Share what you found</h3>
+<ul>
+  <li><strong>Write a report</strong>, over the figures of a task, asks the agent for one file with the answer, the findings and their charts. Open it from the chat or from Files: a Markdown file is shown as a page.</li>
+  <li><strong>Save as web page</strong> makes one HTML file with its charts in it as pictures. Send it to anyone, or open it and print it to PDF.</li>
+</ul>
+<h3>Good to know</h3>
+<ul>
+  <li><strong>What the agent reads is sent to the model's provider.</strong> It is told to print a few rows and summaries, never a whole file. If the data is private or names people, say so in your question: then it is told to print only columns, counts and totals. That is an instruction, not a lock; data that must not leave the machine at all should not be in the folder.</li>
+  <li><strong>Your raw data is left as it is</strong>: the agent's file tools are refused on an existing data file. If a script it runs changes or deletes one all the same, the chat says so at once and the agent is told: open <strong>Changes</strong>, pick the file and press <strong>Put this file back</strong>. A file over 256 MB, or one past 2 GB in all, has no copy to put back, and the chat names it: keep a copy of that one yourself.</li>
+  <li>Check a number that matters: open the script, or press <strong>Report a problem</strong> on it and have it computed again.</li>
+</ul>
+</section>
+
 <section id="running">
 <h2>While the agent works</h2>
 <p>You do not have to wait. How luxebots handles a message typed meanwhile is the same as omp's terminal:</p>
@@ -494,6 +607,7 @@ npm start -- --port 8766     <span class="c"># run on another port</span></code>
   </tbody>
 </table>
 <ul>
+  <li>What you send from a figure, a table, a file, a web page or <strong>Changes</strong> waits for the turn too, so that it gets an answer of its own. If the agent should read it at once, press <strong>Steer now</strong> on its card.</li>
   <li>The follow-up queue lives on the server, so every tab and every browser that has the same project open sees the same queue. Each time a turn of the chat ends well, the server sends exactly one card, and no page needs to be open.</li>
   <li>The queue <strong>pauses</strong> when a turn is stopped or fails, and after the server restarts (the cards stay, waiting for you). Click <strong>Send next</strong> to send on (the button says <strong>Resume</strong> if the agent is working). A normal message you type while the agent is idle also lets the queue run again.</li>
   <li>A steer card (<kbd>Enter</kbd>) shows only in the tab that sent it and is not saved.</li>
@@ -536,14 +650,14 @@ npm start -- --port 8766     <span class="c"># run on another port</span></code>
       <li>File reads in a row are merged into one Read group.</li>
     </ul>
   </li>
-  <li>The model's thinking is folded into a line <code>Thought for Ns</code>; click to see it.</li>
+  <li>The model's thinking, as a summary the provider writes, is folded into a line <code>Thought for Ns</code>; click to see it. A model that did not stop to think leaves no such line.</li>
   <li>The <strong>Task block</strong> for subagents:
     <ul>
       <li>One row per agent, with the number of tools, requests, tokens and the time.</li>
       <li>Click an agent's name to see its steps.</li>
     </ul>
   </li>
-  <li>The <strong>Jobs</strong> list in the Team tab shows the background shells and the repo's checks that are running. When the Team tab is not shown, this list (and Progress, and the agents too) sits right above the composer.
+  <li>The <strong>Jobs</strong> list in the Team tab shows the background shells, the repo's checks and a feature's agents that are running, from the feature's start until it has shipped. When the Team tab is not shown, this list (and Progress, and the agents too) sits right above the composer.
     <ul>
       <li>A check shows live progress, for example <code>38 passed</code>.</li>
       <li>A finished row stays for 60 seconds.</li>
@@ -563,7 +677,7 @@ npm start -- --port 8766     <span class="c"># run on another port</span></code>
 <section id="review">
 <h2>Review: the slip</h2>
 <p>What waits for you to decide shows as a <strong>slip</strong>: a sheet of yellow paper with a folded corner, under the transcript and over the composer, in the chat it belongs to only (a gate of a feature that no chat owns shows in every chat). The bell and the tab title (<code>(N) luxebots</code>) count the waiting slips. In the bell's popover, the <strong>Desktop alerts</strong> button (off by default) lets the browser raise an operating system notification when something new waits for you (a slip, a feature that stopped by itself, a stranger asking to chat through an app), or when a turn ends or fails, while you are not looking at the page. Clicking the notification opens the right place.</p>
-<p>Pick an answer with <kbd>↑</kbd> <kbd>↓</kbd> then <kbd>Enter</kbd>, or click. The <strong>Details</strong> button shows the whole text. The slip's title says what it is: <code>The change is ready for you</code>, <code>Allow this step?</code> (a tool call), or for a gate <code>The requirements are ready for you</code>, <code>The plan is ready for you</code>, <code>A finished part is ready for you</code>, <code>QA found bugs: is this list right?</code> and <code>The work is ready for you</code>. A plan slip lists who does what, and a requirements slip its criteria and questions. The server answers with a line in the chat, for example the files that were given back.</p>
+<p>Pick an answer with <kbd>↑</kbd> <kbd>↓</kbd> then <kbd>Enter</kbd>, or click. The <strong>Details</strong> button shows the whole text. The slip's title says what it is: <code>The change is ready for you</code>, <code>Allow this step?</code> (a tool call), or for a gate <code>The requirements are ready for you</code>, <code>The plan is ready for you</code>, <code>A finished part is ready for you</code>, <code>QA found bugs: is this list right?</code> and <code>The work is ready for you</code> (a <a href="#research">research squad</a> has titles of its own). A plan slip lists who does what, and a requirements slip its criteria and questions. The server answers with a line in the chat, for example the files that were given back.</p>
 <p>In the web, the answer that sends work back is <strong>Ask for changes</strong> (it needs words) on a change or a gate, and <strong>Deny</strong> on a tool call. The chat apps, VS Code and the terminal, and the <code>/reject</code> command, still call it <strong>Reject</strong>.</p>
 
 <div class="slip">
@@ -575,7 +689,7 @@ npm start -- --port 8766     <span class="c"># run on another port</span></code>
     <li>the result of the checks of the latest round (<code>Checks, round N</code>), or <code>No checks ran on it.</code>;</li>
     <li>the <strong>Held for you</strong> section: the reasons a human must look.</li>
   </ul>
-  <p>To see what changed in each file before you decide, click its name on the slip: the <strong>Changes</strong> tab opens there, where you can also <a href="#line-notes">write notes on its lines</a>.</p>
+  <p>To see what changed in each file before you decide, click its name on the slip: <strong>Changes</strong>, in Git, opens there, where you can also <a href="#line-notes">write notes on its lines</a>.</p>
   <p>Two answers:</p>
   <ul>
     <li><strong>Approve</strong>: keep the change. A task in <a href="#copies">its own copy</a> asks where the change goes instead: <strong>Bring into my folder</strong> or <strong>Create pull request</strong>.</li>
@@ -594,24 +708,26 @@ npm start -- --port 8766     <span class="c"># run on another port</span></code>
 
 <div class="slip">
   <h3>Tool slip</h3>
-  <p>It asks you before a tool command runs. Whether it does depends on the approval mode (Settings › Models › <strong>Tool approval</strong>, or <code>/settings approval …</code>):</p>
+  <p>How much the agent of a task may do on its own. luxebots starts with <strong>Ask before commands</strong>. Change it in the list under a new task, in Settings › Models › <strong>Tool approval</strong>, or by typing <code>/settings approval …</code>:</p>
   <ul>
-    <li><code>yolo</code> (the default, as in omp): asks nothing.</li>
-    <li><code>exec</code>: asks before a shell command and before a subagent starts.</li>
-    <li><code>always-ask</code>: also asks when a file is written or edited.</li>
+    <li><strong>Ask before commands</strong> (<code>exec</code>, the default): asks before every shell command, the ones that only read too, and before a subagent starts. A repo's own Claude settings cannot switch that off. Writing the repo's <code>.claude/settings.json</code>, or a skill, agent or command file under <code>.claude/</code>, asks as a command does.</li>
+    <li><strong>Ask before everything</strong> (<code>always-ask</code>): also asks when a file is written or edited.</li>
+    <li><strong>Do not ask</strong> (<code>yolo</code>): asks nothing.</li>
   </ul>
+  <p>This is about a Single task. A Squad runs its commands without asking, between the steps you approve. A command you approve runs with your rights on this computer: asking is not a sandbox.</p>
   <p>There are three times luxebots asks even if you set <code>yolo</code>:</p>
   <ul>
     <li><strong>The repo is not trusted</strong> (<code>/trust</code>) or <strong>the one asking is not you</strong> (a member in a chat app): as in <code>exec</code>.</li>
     <li><strong>The chat has read the web</strong>: after the first search or page opened, the chat says <code>this chat has read the web …</code>. From then on that chat's shell commands, subagent starts, remembering (<code>remember</code>, <code>forget</code>) and saving a skill wait for you, and any "for this chat" grant given before stops applying. The developer also stops writing its notes. The reason: a web page may hold text telling the agent to run commands. <code>/new</code> or <code>/clear</code> opens a session that has read nothing.</li>
-    <li><strong>Opening an unfamiliar address</strong> (<code>Allow WebFetch?</code>): a chat that has read the web opens by itself only an address you typed in the chat or an address a search returned. Read the address carefully before you Approve: what follows the <code>?</code> is where data can be sent out. Your own machine's addresses and the internal network are never opened.</li>
+    <li><strong>Opening an unfamiliar address</strong> (<code>Allow WebFetch?</code>): in every chat, from the first page on, the developer opens by itself only an address you typed in the chat or an address a search returned. Read the address carefully before you Approve: what follows the <code>?</code> is where data can be sent out. Your own machine's addresses and the internal network are never opened.</li>
   </ul>
   <p>When a shell command has to ask, the checks at the end of the turn ask too (<code>Allow checks?</code> with each command), because the checks run exactly what the turn has just written. If you refuse, the chat says <code>checks not run: …</code>.</p>
   <p>In a VS Code chat (Agent mode): terminal commands are run by VS Code, so VS Code asks Allow by its own settings and luxebots does not ask again. In <code>always-ask</code>, luxebots asks before each file edit (<code>Allow create_file?</code> with the path); after that VS Code still shows Keep/Undo.</p>
   <p>Three answers:</p>
   <ul>
     <li><strong>Approve</strong>: let this command run.</li>
-    <li><strong>Approve &lt;tool&gt; for this chat</strong>: let that tool run until the chat ends. This grant is lost on <code>/new</code>, <code>/clear</code> or a server restart.</li>
+    <li>A slip shows the whole call: a subagent's type and prompt, a skill's body, every field. A call too long to show is refused, and hidden characters are shown as <code>⟨U+202E⟩</code>.</li>
+    <li><strong>Approve &lt;tool&gt; for this chat</strong> (not offered for a member's call): let that tool run until the chat ends. This grant is lost on <code>/new</code>, <code>/clear</code> or a server restart.</li>
     <li><strong>Deny</strong>: refuse; a reason is optional.</li>
   </ul>
   <p>Keys in the composer:</p>
@@ -624,7 +740,7 @@ npm start -- --port 8766     <span class="c"># run on another port</span></code>
 
 <div class="slip">
   <h3>Gate slip (gate)</h3>
-  <p>Only when the <a href="#feature">feature flow</a> is on. The answers: <strong>Approve</strong> and <strong>Ask for changes</strong> (words are required; <strong>Reject</strong> in the chat apps, VS Code and the terminal). For a spec or plan, <strong>Details</strong> opens the whole text and the <strong>Edit</strong> button lets you edit the JSON first, then choose <strong>Approve edited</strong>.</p>
+  <p>Only when the <a href="#feature">feature flow</a> is on. A <a href="#research">research squad</a>'s method review has three answers of its own. The answers: <strong>Approve</strong> and <strong>Ask for changes</strong> (words are required; <strong>Reject</strong> in the chat apps, VS Code and the terminal). For a spec or plan, <strong>Details</strong> opens the whole text and the <strong>Edit</strong> button lets you edit the JSON first, then choose <strong>Approve edited</strong>.</p>
 </div>
 
 <p>You can also type a command, anywhere (only the Ask mode of <a href="#vscode">VS Code</a> cannot Reject a change and does not answer gates):</p>
@@ -632,6 +748,7 @@ npm start -- --port 8766     <span class="c"># run on another port</span></code>
   <li><code>/approve</code> answers in this order: the chat's waiting tool command, then the change slip, then the one waiting gate.</li>
   <li><code>/reject &lt;reason&gt;</code> in the same order.</li>
   <li>Add an id to aim at exactly one slip, for example <code>/approve f1</code>.</li>
+  <li>A chat is offered only its own features, the ones started or last decided in it: a gate answered in your own words, <code>/approve</code> without an id and <code>/retry</code> without an id are about those. Reach another chat's feature by naming its id or through its card.</li>
 </ul>
 </section>
 
@@ -644,12 +761,16 @@ npm start -- --port 8766     <span class="c"># run on another port</span></code>
   <li>which flows the repo has;</li>
   <li>what kind of change always needs a human to look.</li>
 </ul>
-<p>The model does not choose the check commands itself: a command it writes into <code>checks.toml</code> runs only after you approve that change. With no file there are no checks. A repo that has not had <code>/trust on</code> does not have this file read.</p>
+<p>The model does not choose the check commands itself: a command it writes into <code>checks.toml</code> runs only after you approve that change. With no file, luxebots uses the checkers already installed in the folder (tsc, pyright, mypy, ruff): <code>/trust</code> lists them and <code>/trust on</code> runs them after every change, each reporting only what is new. Nothing is written into your repo for this, and luxebots installs nothing. A checker installed later is not run by itself: the chat says so once, and <code>/trust</code> then <code>/trust on</code> takes it. When a TypeScript or Python project has no checker, the chat says once which one it could have; ask the developer to add it. To change a command or add your own, write the file: it then replaces what was found. A repo that has not had <code>/trust on</code> does not have this file read.</p>
 <pre><code>auto_approve_change = false   <span class="c"># true: a change with every check green passes by itself</span>
 
 [checks.tests]
 run = "npm test"              <span class="c"># or a list: ["npm", "test"]</span>
 timeout = 300                 <span class="c"># seconds (the default)</span>
+
+[checks.types]
+run = "node_modules/.bin/tsc --noEmit --pretty false"
+new_only = true               <span class="c"># report only what is new since the last run on the same files</span>
 
 [staging]                     <span class="c"># the app, started for each QA run</span>
 run = "npm run dev"
@@ -670,6 +791,14 @@ max_files = 10</code></pre>
     <ul>
       <li>The command runs <strong>without a shell</strong>, from the repo root. So <code>|</code> and <code>&amp;&amp;</code> cannot be used; each job is its own check.</li>
       <li>The command is a program in the repo or a name on the PATH. <code>npm</code> works on Windows.</li>
+    </ul>
+  </li>
+  <li><strong><code>new_only = true</code></strong>, for a type checker or a linter in a repo that already has errors:
+    <ul>
+      <li>luxebots remembers what the check found the last time it ran. After a change it sends the agent, and shows you, only what is new: <code>no new findings (older ones, not listed: 40)</code> passes. An error that an edit moved to another line is not new.</li>
+      <li>It compares with the last run on the same files the change started from. The first run in a folder, the first after luxebots restarted, and the first after files changed outside a turn have nothing to compare with: everything is listed once, under a line that says so.</li>
+      <li>It reads the lines that name a place (<code>file:12:5</code>, <code>file(12,5)</code>): tsc with <code>--pretty false</code>, mypy, pyright, ruff with <code>--output-format concise</code>, ESLint.</li>
+      <li>"No new findings" does not mean the change is right. A line that switches a finding off (<code>@ts-ignore</code>, <code>noqa</code>) still makes the change wait for you.</li>
     </ul>
   </li>
   <li><code>[flows.default]</code> replaces the built-in flow.</li>
@@ -712,12 +841,24 @@ max_files = 10</code></pre>
   <li>The <strong>done</strong> gate's card sums the work up: each change with its files and checks, what each reviewer said, what is left open and the cost. It says what your approval does: finish the feature, or push it and open its MR/PR.</li>
   <li>Approving the <strong>done</strong> gate: a note says the feature is done and deploying is up to you (the harness deploys nothing). Asking for changes at it (or <code>/reject &lt;feature&gt; &lt;reason&gt;</code>) starts a fix round: the tech-lead plans the change you asked for, and the feature comes back to the done gate. Rejecting it with no reason (<code>/reject &lt;feature&gt;</code>) ends the feature in the state <strong>declined</strong>, which differs from <strong>halted</strong>, a stop because something broke; the bell does not list a declined feature as a stopped feature.</li>
   <li>A feature that runs in a worktree (when <a href="#git">Git hosting</a> is on): approving the <strong>done</strong> gate makes luxebots commit, push and open a Merge/Pull Request instead of ending at once.</li>
+  <li>An agent's run that fails for a passing reason, such as an error of the model's provider or an answer that is not in the form asked for, is tried again a few times before the feature stops; the chat says each time.</li>
   <li><strong>A feature that stopped</strong> (an agent failed, you stopped one of its tasks, or it went over its cost limit) is listed under <strong>Stopped</strong> in the Team tab with its reason. <strong>Retry</strong>, or <code>/retry &lt;feature&gt;</code>, starts again only what failed; everything already done is kept. Over the cost limit, a retry lets it spend that much again.</li>
   <li><strong>Cancel</strong>, or <code>/cancel &lt;feature&gt; [why]</code>, ends a feature you no longer want: its agents stop, files of changes you have not approved are put back, and it ends <strong>declined</strong>.</li>
   <li><strong>Make urgent</strong> in the Team tab, or <code>/urgent &lt;feature&gt;</code>, puts a feature ahead of the others when its agents have to wait for a place. <code>/urgent &lt;feature&gt; off</code> puts it back in turn.</li>
   <li><code>/delete &lt;feature&gt;</code> deletes the feature and runs it again from the original request, with the cost back to 0.</li>
 </ul>
 <p>A finished feature leaves a record <code>docs/features/&lt;id&gt;.md</code> in the repo.</p>
+<h3 id="research">Research squad</h3>
+<p>Pick <strong>Squad</strong>, then <strong>Research</strong>, for a question rather than a change. The team walks five steps and waits for you at each:</p>
+<ol>
+  <li><strong>Question</strong>: what is asked, the hypotheses, and what would count as an answer. You sign it.</li>
+  <li><strong>Plan</strong>: the experiments, data, baselines, seeds and budget. You sign it.</li>
+  <li><strong>Experiments</strong>: each one a script and its results under <code>research/&lt;topic&gt;/</code>; the last one writes <code>research/&lt;topic&gt;/report.md</code>. A change that needs your eye is shown to you as for software.</li>
+  <li><strong>Method review</strong>: a reviewer runs code of its own (in <code>research/&lt;topic&gt;/review/</code>) to break the report's claims. If an objection blocks a claim, you choose: <strong>Send back to fix</strong> (all objections are fixed), <strong>Accept as it is</strong> (go to the report, the objections listed as not fixed) or <strong>Reject the work</strong> (the feature ends; say why). In the terminal, the chat apps and VS Code, approve sends it back to fix, reject with a reason has the reviewer look again, and <code>/cancel</code> ends the work.</li>
+  <li><strong>Report</strong>: you sign the reviewed report. It then ships like a software feature.</li>
+</ol>
+<p>The team is told to end each hypothesis in one of three ways: <strong>supported</strong>, <strong>no gain of at least a stated size seen</strong> (with the data, steps and seeds it was run on), or <strong>not decided</strong> (with the run that would decide it). A run smaller than the hypothesis, such as a few epochs on part of the data, decides it in neither direction, and the team says how much of the budget it left unused. The reviewer treats "this does not help" as a claim to break, like any other. These are instructions to the agents: read the report's scope yourself, since luxebots does not yet check it.</p>
+<p>There is no security step, and a repo's own flows do not apply. A research squad <strong>runs commands in your folder without asking</strong>: it starts only in a trusted folder (<code>/trust on</code>), never on a company server. What its scripts write ships with the work, though a change slip lists only the files its tools wrote.</p>
 </section>
 
 <section id="git">
@@ -728,7 +869,7 @@ max_files = 10</code></pre>
   <li>Git hosting is on (the default is on), GitLab or GitHub is connected, and the repo's remote (default <code>origin</code>) is on that host. If one condition is missing, the feature runs as before, in your repo.</li>
   <li>The feature gets a branch <code>luxebots/&lt;id&gt;-&lt;4 hex characters&gt;[-&lt;slug&gt;]</code> and a worktree at <code>.luxebots/projects/&lt;repo&gt;/worktrees/&lt;id&gt;/</code>. Every agent and check of the feature works there, using only Claude Code's built-in tools (the tools VS Code lends are not used), with reads and writes confined to the worktree.</li>
   <li><strong>Your repo's working tree is not touched.</strong> The worktree starts from the target branch as just fetched from GitLab/GitHub, so files you are still editing and commits you have not pushed are not in it. If the fetch fails, it goes on from the copy fetched before and says so; with none, the feature stops instead of using your local branches.</li>
-  <li><strong>luxebots uses your git</strong> (your <code>~/.gitconfig</code>: signing, proxy, Git LFS, your saved credentials), but not a risky setting in the repo's own <code>.git/config</code>: one that makes git run a program or send a request elsewhere (<code>core.sshCommand</code>, a <code>filter</code>, a <code>credential</code> helper, a proxy, <code>url.…insteadOf</code>, <code>include</code>…). Anything that writes to the repo, an agent too, could have put it there, so luxebots then runs no git and says <code>the repo's own git config (.git/config) sets &lt;keys&gt;: … Move it to your global git config, or remove it</code>. A hooks folder (<code>core.hooksPath</code>, husky) is fine: luxebots runs no hook.</li>
+  <li><strong>luxebots uses your git</strong> (your <code>~/.gitconfig</code>: signing, proxy, Git LFS, your saved credentials), but not a risky setting in the repo's own <code>.git/config</code>: one that makes git run a program or send a request elsewhere. Reading (the Git pane, the checks) stops only for a <code>filter</code> other than the standard Git LFS one, a signing program, an LFS extension or a <code>core.worktree</code> that points elsewhere; your own ssh command, credential helper, includes and sparse checkout pass (but not the first two in a partial clone). Committing, fetching and pushing stop for more: those too, a proxy, <code>url.…insteadOf</code>, any <code>filter</code> or <code>lfs</code> setting. Anything that writes to the repo, an agent too, could have put it there, so luxebots then runs no git that could use it and says <code>the repo's own git config (.git/config) sets &lt;keys&gt;: … Move it to your global git config, or remove it</code>. The <strong>Git</strong> pane shows that sentence in place of the history. A hooks folder (<code>core.hooksPath</code>, husky) is fine: luxebots runs no hook.</li>
   <li>The agents of a worktree do not load the repo's <code>CLAUDE.md</code> and <code>.claude/</code> (its hooks, skills), even in a trusted repo: those files come from the branch on the host, not what you read. They still read <code>CLAUDE.md</code> like any file.</li>
   <li>The worktree has only git's files: what <code>.gitignore</code> skips (<code>node_modules</code>, <code>.venv</code>) is not there. Declare <code>setup</code> in <code>[git]</code> below to install them.</li>
   <li>The feature's checks come from the branch's <code>checks.toml</code>, and run only when that file is exactly the version you read or approved (see <a href="#install"><code>/trust</code></a>).</li>
@@ -738,7 +879,7 @@ max_files = 10</code></pre>
   <li>Go to Settings › Connections, the <strong>Git hosting</strong> card. Its first line is this repo: its project on GitHub or GitLab and whether features ship there (green: they do, as your account; amber: connect that host first), or that the repo has no remote on either, so features stay in the repo.</li>
   <li>When the repo's host is not connected yet, its <strong>Connect</strong> panel is already open; the other host has a <strong>Connect</strong> button. Step 1 is a link to the host's page that makes a token with its name and rights filled in: on GitHub a fine-grained token with contents, pull requests, issues and workflows to write and actions to read, owned by the repo's owner (choose <strong>Only select repositories</strong> and pick the repo, then <strong>Generate token</strong>; a repo where you are an outside collaborator takes the <strong>classic token</strong> the panel links to, with the <code>repo</code> and <code>workflow</code> scopes); on GitLab a token with the <code>api</code> scope. Step 2: paste it and click <strong>Connect GitHub</strong> or <strong>Connect GitLab</strong>.</li>
   <li>On GitHub Enterprise or a self-managed GitLab, open <strong>On GitHub Enterprise?</strong> (or <strong>On self-managed GitLab?</strong>) and type the server's address first: it must start with <code>https://</code>, so the token never travels unencrypted, and the token link follows it.</li>
-  <li>luxebots asks the host whose the token is before saving it: a wrong token is not saved, stays in the field, and the host's answer shows under it. Once connected, the host's row shows <code>as @&lt;name&gt; on &lt;server&gt;</code>. The token is kept in <code>.luxebots/secrets.json</code> (plain text, readable only by you, like everything in the home; see <a href="#secrets">Keys and tokens</a>) and is never shown again. <strong>New token</strong> opens the panel again to change it; <strong>Disconnect</strong> (with a confirmation) removes it.</li>
+  <li>luxebots asks the host whose the token is before saving it: a wrong token is not saved, stays in the field, and the host's answer shows under it. Once connected, the host's row shows <code>as @&lt;name&gt; on &lt;server&gt;</code>. The token is kept in <code>.luxebots/secrets.json</code> (encrypted, and readable only by you, like everything in the home; see <a href="#secrets">Keys and tokens</a>) and is never shown again. <strong>New token</strong> opens the panel again to change it; <strong>Disconnect</strong> (with a confirmation) removes it.</li>
   <li>You can also type a command, but only on the web: <code>/git gitlab &lt;token&gt; [url]</code> or <code>/git github &lt;token&gt; [url]</code>. Chat apps and VS Code refuse a line with a token: <code>git tokens go in the web UI (Settings › Connections)</code>.</li>
   <li>Once a host is connected, the card also has: <strong>Ship approved features as pull requests</strong> (merge requests on GitLab; <code>/git on</code>, <code>/git off</code>), <strong>Answer @luxebots in this repo's issues and reviews</strong> (the bot below; it needs shipping on), how often merges are looked for with a <strong>Set</strong> box (<code>/git interval &lt;seconds&gt;</code>, from 10 to 3600, default 30) and <strong>Look now</strong> (<code>/git poll</code>: asks the host at once). A bare <code>/git</code> prints this state.</li>
 </ul>
@@ -780,14 +921,14 @@ setup_timeout = 300           <span class="c"># seconds (the default)</span></co
 
 <section id="autoresearch">
 <h2>Autoresearch: improving a number</h2>
-<p>Give the developer a goal and a command that prints a number, and it tries changes one at a time. luxebots measures the number after each try, keeps the change when it got better and puts the files back when it did not.</p>
+<p>Give the developer a goal and a command that prints a number, and it tries changes one at a time. luxebots measures the number after each try, keeps the change when it got better by more than the number moves by itself, and puts the files back when it did not.</p>
 <ul>
-  <li><code>/autoresearch &lt;goal&gt; --metric "&lt;command&gt;" [--lower|--higher] [--max N] [--budget &lt;usd&gt;]</code>: starts a run. <code>--lower</code> (the default) wants a smaller number, <code>--higher</code> a larger one; at most <code>N</code> tries (10); at most that many dollars of the developer's turns (5).</li>
+  <li><code>/autoresearch &lt;goal&gt; --metric "&lt;command&gt;" [--lower|--higher] [--max N] [--budget &lt;usd&gt;] [--baseline N]</code>: starts a run. <code>--lower</code> (the default) wants a smaller number, <code>--higher</code> a larger one; at most <code>N</code> tries (10); at most that many dollars of the developer's turns (5); the baseline is measured <code>--baseline</code> times (3).</li>
   <li><code>/autoresearch status</code>, <code>/autoresearch stop</code>, <code>/autoresearch discard</code> (removes the branch and the worktree, once the run has ended).</li>
   <li>The command runs in the run's own <strong>git worktree</strong>, on the new branch <code>autoresearch/&lt;id&gt;</code> cut from the committed HEAD of the repo (what is not committed in your checkout is not in it). It must print a line <code>METRIC &lt;name&gt;=&lt;number&gt;</code>; the last such line counts. A command that crashes, or prints no such line, is a failed try, never a guessed number.</li>
-  <li>The number is measured once before the first try (the baseline). A try that improves on the best so far is committed by luxebots (<code>autoresearch(&lt;id&gt;): &lt;what it tried&gt; (&lt;name&gt;=&lt;value&gt;)</code>); a try that does not, crashes or prints no line is put back, new files included. The developer never commits and keeps its own conversation, so it remembers what it tried; each turn is shown the earlier tries.</li>
-  <li>The run ends after N tries, when the budget is spent, after three failed tries in a row, or on <code>/autoresearch stop</code>. The chat gets one line per try (<code>#3 latency_ms=812 kept</code>) and, at the end, a summary: the baseline and the best value, the kept commits, the branch and how to look (<code>git log autoresearch/&lt;id&gt;</code>).</li>
-  <li><strong>luxebots never merges or pushes this branch.</strong> Merge it yourself, or <code>/autoresearch discard</code>. One run per repo at a time; a finished run stays (its branch and worktree) until you discard it. A restart of luxebots ends a run that is going; the commits it kept stay on the branch.</li>
+  <li>Before the first try the number is measured three times with nothing changed (the baseline). How far it moves between those runs is its <strong>spread</strong>: a command that takes minutes makes the start that much longer, and <code>--baseline 1</code> measures once and leaves the noise unknown. A try ends in one of three ways, written by luxebots and not by the developer: <strong>kept</strong> when it beats the best so far by more than the spread (luxebots commits it: <code>autoresearch(&lt;id&gt;): &lt;what it tried&gt; (&lt;name&gt;=&lt;value&gt;)</code>); <strong>not decided</strong> when it moved the number by no more than the spread, in either direction (put back, and listed apart: one measurement cannot tell it from noise); <strong>no gain seen</strong> otherwise (put back). It never says an idea "does not work": a try without gain is one measurement that showed none. A try that crashes or prints no line is put back too, new files included. The developer never commits and keeps its own conversation, so it remembers what it tried; each turn is shown the earlier tries.</li>
+  <li>The run ends after N tries, when the budget is spent, after three failed tries in a row, or on <code>/autoresearch stop</code>. The chat gets one line per try (<code>#3 latency_ms=812 kept</code>, <code>#4 latency_ms=815 not decided, put back</code>) and, at the end, a summary: the baseline and the best value, how many tries were kept and not decided, what was spent of the budget, the kept commits, what was measured and how often, the branch and how to look (<code>git log autoresearch/&lt;id&gt;</code>).</li>
+  <li><strong>luxebots never merges or pushes this branch.</strong> Merge it yourself, or <code>/autoresearch discard</code>. One run per repo at a time; a finished run stays (its branch and worktree) until you discard it (the answer says so if git cannot delete the branch). A restart of luxebots ends a run that is going; the commits it kept stay on the branch.</li>
   <li>The repo must be a git repository and trusted (<code>/trust on</code>), since the command runs its code. The developer works with the chat's approval mode, reads only inside the worktree, and has no web. On a company server the command is for the admin and is not available (the repo is not on the server).</li>
 </ul>
 </section>
@@ -796,7 +937,7 @@ setup_timeout = 300           <span class="c"># seconds (the default)</span></co
 <h2>Your own MCP servers</h2>
 <p>An MCP server gives the agents tools of yours (a database, a ticket tracker, a browser). You add up to 100, on a personal install, and they apply from the next run: no restart. They are kept in <code>mcp.json</code> in luxebots' home (readable only by you). A token never goes in that file: a remote server's HTTP headers and a local server's environment are keys of the <strong>Keys &amp; tokens</strong> store, typed on the web only.</p>
 <ul>
-  <li><strong>Add:</strong> Settings › Connections › <strong>MCP servers</strong>: <em>Add a program</em> (a name, and the command and its arguments, for example <code>npx -y @acme/files /path</code>; the arguments split at spaces) or <em>Add an address</em> (a name and an <code>https://</code> or <code>http://</code> address, with <strong>SSE</strong> ticked for a server-sent-events one). Or type <code>/mcp add &lt;name&gt; &lt;command&gt; [args...]</code> or <code>/mcp add &lt;name&gt; --url &lt;url&gt; [--sse]</code>. A name is 1 to 32 of <code>a-z</code>, <code>0-9</code>, <code>_</code> and <code>-</code>, never <code>luxebots</code>. A command, argument or address that holds a token is refused: keep the token as the server's headers or environment instead.</li>
+  <li><strong>Add:</strong> Settings › Connections › <strong>MCP servers</strong>: <em>Add a program</em> (a name, and the command and its arguments, for example <code>npx -y @acme/files /path</code>; the arguments split at spaces) or <em>Add an address</em> (a name and an <code>https://</code> address, or <code>http://</code> for a server on this machine: <code>localhost</code>, <code>127.0.0.1</code> or <code>[::1]</code>, with <strong>SSE</strong> ticked for a server-sent-events one). Or type <code>/mcp add &lt;name&gt; &lt;command&gt; [args...]</code> or <code>/mcp add &lt;name&gt; --url &lt;url&gt; [--sse]</code>. A name is 1 to 32 of <code>a-z</code>, <code>0-9</code>, <code>_</code> and <code>-</code>, never <code>luxebots</code>. A command, argument or address that holds a token is refused: keep the token as the server's headers or environment instead.</li>
   <li><strong>Its secret:</strong> the card has a field for each server, for a JSON object such as <code>{"Authorization": "Bearer …"}</code> (a remote server's headers) or <code>{"API_KEY": "…"}</code> (a local server's environment). It is kept as <code>mcp.headers:&lt;name&gt;</code> or <code>mcp.env:&lt;name&gt;</code>, checked for its shape, and never shown again. Dropping the server drops it.</li>
   <li><strong>Who gets it:</strong> by default every role that writes (the chat's developer, the feature's coders). <code>/mcp roles &lt;name&gt; software-engineer,ui-engineer</code> (or the card's Roles field) limits it to those roles or to a custom agent by its name; <code>all</code> goes back. A role that only reads (the planner, the reviewers, a custom department) gets a server only when you say it only reads: <code>/mcp reads &lt;name&gt; on</code>. Never a guest in a chat app, never the inbox's desk, and never on a company server.</li>
   <li><strong>Only Claude's agents.</strong> A role you put on an OpenAI or Google model does not get your servers.</li>
@@ -811,20 +952,22 @@ setup_timeout = 300           <span class="c"># seconds (the default)</span></co
   <thead><tr><th>Tab</th><th>Used for</th></tr></thead>
   <tbody>
     <tr><td><strong>Account</strong></td><td class="wrap">Signing in with a plan or an API key, and signing out; the versions of Claude Code and luxebots, and updating Claude Code.</td></tr>
-    <tr><td><strong>Models</strong></td><td class="wrap">A model and effort for each role; choose <code>default</code> and that role follows your model box. Also: the prompt cache time (<code>default</code>, <code>5m</code>, <code>1h</code>), the <strong>Feature flow</strong> on/off switch, <strong>Tool approval</strong> (<code>yolo</code>, <code>exec</code>, <code>always-ask</code>), the <strong>Watchdog</strong> (off, or the model it runs on; see <a href="#watchdog">The watchdog</a>), <strong>Feature cost</strong> (a feature that costs more stops until you retry it; $50 by default), <strong>Daily budget</strong> (what all agents together may cost in a day, chats included; no limit by default; over it features wait until tomorrow and a chat is told so; today's cost is beside it) and <strong>Agents at once</strong> (how many agents work at the same time, over every project; 4 by default; a feature's wait their turn, a chat takes a place but never waits).</td></tr>
+    <tr><td><strong>Models</strong></td><td class="wrap">A model and effort for each role; choose <code>default</code> and that role follows your model box. Also: the prompt cache time (<code>default</code>, <code>5m</code>, <code>1h</code>), the <strong>Feature flow</strong> on/off switch, <strong>Tool approval</strong> (what the agent asks you before), the <strong>Watchdog</strong> (off, or the model it runs on; see <a href="#watchdog">The watchdog</a>), <strong>Feature cost</strong> (a feature that costs more stops until you retry it; $50 by default), <strong>Daily budget</strong> (what all agents together may cost in a day, chats included; no limit by default; over it features wait until tomorrow and a chat is told so; today's cost is beside it) and <strong>Agents at once</strong> (how many agents work at the same time, over every project; 4 by default; a feature's wait their turn, a chat takes a place but never waits).</td></tr>
     <tr><td><strong>Connections</strong></td><td class="wrap">One line per card, folded; its state is beside the name (<code>not connected</code>, <code>@bot on</code>, <code>0 of 100</code>…), and a click opens it. A chat app's card opens by itself while someone waits for your Allow. The cards: Telegram, Discord, Slack, the <strong>Inbox</strong> card (add, sign in and remove Outlook and Gmail mailboxes; Fetch now; ignored senders; days to keep mail; the mailbox's Slack webhook), the <strong>Git Hosting</strong> card (connect GitLab, GitHub; turn on and off; the host polling interval; see <a href="#git">Git hosting</a>), the <strong>Mobile access</strong> card (pair phones via QR code, verify codes, and revoke paired devices; see <a href="#mobile">Mobile access</a>), the <strong>MCP servers</strong> card (add, switch and drop your own tool servers; see <a href="#mcp">Your own MCP servers</a>), the <strong>Keys &amp; tokens</strong> card (every key and token luxebots keeps; see <a href="#secrets">Keys and tokens</a>).</td></tr>
     <tr><td><strong>Routines</strong></td><td class="wrap">Add, run, pause and delete routines; a Slack webhook for each routine.</td></tr>
     <tr><td><strong>Scorecard</strong></td><td class="wrap">The numbers of <code>/stats</code> and the proposals of <code>/retro</code>. <strong>Refresh</strong> asks the model again and costs a little money.</td></tr>
   </tbody>
 </table>
+<p>When a command sent by a form or button here is refused, the card shows the answer as a refusal and a form keeps what you typed, so you can correct it and send it again.</p>
 <p>You can also type a command, for example <code>/settings software-engineer opus high</code> (the chat's developer is the role <code>software-engineer</code>) or <code>/settings review haiku</code>. A read-only role can run on OpenAI, if the machine has the Codex CLI installed and signed in or an OpenAI key is kept: <code>/settings tech-lead openai</code>, or <code>openai/&lt;model&gt;</code>. It can also run on Google, through the Antigravity CLI (<code>agy</code>) signed in or with a Google API key from Google AI Studio kept in Settings › Connections › <strong>Keys &amp; tokens</strong> (never in VS Code or a chat app; the key is checked with Google before it is kept and never shown again): <code>/settings quality-assurance google</code>, or <code>google/&lt;model&gt;</code> (<code>gemini-4-hydrogen</code>, <code>gemini-4-neon</code>, <code>gemini-4-carbon</code>). A role on Google cannot write, run a command, open a URL or read luxebots' own files; with a key its cost is counted from Google's price list. <code>/settings</code> with nothing after it prints the current settings.</p>
 
 <h3 id="secrets">Keys and tokens</h3>
 <ul>
-  <li>Everything luxebots keeps secret is in <strong>one file</strong>, <code>secrets.json</code> in its home (<code>.luxebots</code>): the Anthropic, OpenAI and Google keys, the git hosts' tokens, the bots' tokens, Gmail's client secret, Slack webhooks, the mail sign-ins. It is plain text, not encrypted: the home is closed to other accounts and to the agents' file tools. A Claude <em>subscription</em> sign-in is the one exception: Claude Code keeps it itself.</li>
+  <li>Everything luxebots keeps secret is in <strong>one file</strong>, <code>secrets.json</code> in its home (<code>.luxebots</code>): the Anthropic, OpenAI and Google keys, the git hosts' tokens, the bots' tokens, Gmail's client secret, Slack webhooks, the mail sign-ins. The values are <strong>encrypted</strong> with a key your operating system keeps for your account (on macOS and Linux a key file outside luxebots' folder), and the home is closed to other accounts and to the agents' file tools. A Claude <em>subscription</em> sign-in is the one exception: Claude Code keeps it itself.</li>
+  <li><strong>A copy moved to another computer or another account asks for its keys again</strong> (a portable folder too): each one shows as needing to be set again, and nothing can be saved until you remove the file <code>secrets.key</code> from luxebots' folder, start it again and set the keys. The same message appears when your system would not hand the key over this once; then nothing is lost, and a later start reads them again. This guards a copied or backed-up folder; it does not guard against a program running as you, or a command you let an agent run. Your chats and mail are not encrypted by luxebots: turn on your system's disk encryption (BitLocker, FileVault, LUKS).</li>
   <li>Settings › Connections › <strong>Keys &amp; tokens</strong> lists each of them with when it was set and when its provider last accepted it, never the value. A key without a flow of its own (OpenAI, Google, the inbox's MCP headers) is typed there (the headers and environment of your own MCP servers are typed on the MCP servers card, and listed here once set); the others say where to set them (the bot cards, the git host form, the Inbox card, <code>/login</code>).</li>
   <li>From a terminal: <code>luxebots secret list</code>, <code>luxebots secret set &lt;name&gt;</code> (the value is read from standard input, or typed hidden; <code>--no-check</code> skips the provider's check) and <code>luxebots secret drop &lt;name&gt;</code>. It works with or without the server running: the server notices the change within seconds, a bot reconnects with its new token, and a dropped one stops.</li>
-  <li>An older luxebots kept these in several places. At the first start of this version they are moved into <code>secrets.json</code>, and the old files are copied first to <code>.luxebots/pre-secrets/&lt;time&gt;/</code>. To go back, stop luxebots, copy those files back and run the previous version. A value sealed for another Windows user cannot be moved: the card says it needs to be set again.</li>
+  <li>An older luxebots kept these in several places. At the first start of this version they are moved into <code>secrets.json</code>. Once the keys are encrypted, they are taken out of the older plain copies (in <code>.luxebots/pre-secrets/</code> and <code>pre-field-names/</code>; other lines of those files stay), so going back to an older version means setting the keys again. A key you dropped should also be revoked at its provider. A value sealed for another Windows user cannot be moved: the card says it needs to be set again.</li>
 </ul>
 
 <h3 id="mobile">Mobile access (phone web app)</h3>
@@ -878,7 +1021,7 @@ setup_timeout = 300           <span class="c"># seconds (the default)</span></co
     <tr><td><code>/status</code></td><td></td><td class="wrap">Which Claude Code runs, and who is signed in with each provider.</td></tr>
     <tr><td><code>/update</code></td><td></td><td class="wrap">Update the Claude Code installed on this machine.</td></tr>
     <tr><td><code>/logout</code></td><td class="wrap"><code>anthropic|openai|google</code></td><td class="wrap">Sign Anthropic out the way in use; for OpenAI and Google, drop the key so the plan is used.</td></tr>
-    <tr><td><code>/settings</code></td><td class="wrap"><code>[&lt;role&gt; &lt;model&gt; [effort] | &lt;role&gt; default | cache 1h|5m|default | flows on|off | approval yolo|exec|always-ask | watchdog on [model]|off | cost &lt;usd&gt;|default | daily &lt;usd&gt;|off | parallel &lt;n&gt;|default | remote on &lt;origin...&gt;|off]</code></td><td class="wrap">The model and effort of each role (the subagents <code>review</code>, <code>test</code> too; <code>openai</code>, <code>openai/&lt;name&gt;</code>, <code>google</code> or <code>google/&lt;name&gt;</code> for a read-only role), the cache time, the feature flow, the tool approval mode, the watchdog (<code>watchdog on [model]</code>, <code>watchdog off</code>), what a feature may cost (<code>cost 20</code>; for features started or retried from then on), what all agents together may cost in a day (<code>daily 20</code>, <code>daily off</code>), how many agents work at once (<code>parallel 2</code>), and allowed browser origins for mobile remote access (<code>remote on …</code>, <code>remote off</code>).</td></tr>
+    <tr><td><code>/settings</code></td><td class="wrap"><code>[&lt;role&gt; &lt;model&gt; [effort] | &lt;role&gt; default | cache 1h|5m|default | flows on|off | approval yolo|exec|always-ask | watchdog on [model]|off | challenge on|off | cost &lt;usd&gt;|default | daily &lt;usd&gt;|off | parallel &lt;n&gt;|default | remote on &lt;origin...&gt;|off]</code></td><td class="wrap">The model and effort of each role (the subagents <code>review</code>, <code>test</code> too; <code>openai</code>, <code>openai/&lt;name&gt;</code>, <code>google</code> or <code>google/&lt;name&gt;</code> for a read-only role), the cache time, the feature flow, the tool approval mode, the watchdog (<code>watchdog on [model]</code>, <code>watchdog off</code>), whether a written report is <a href="#challenge">challenged</a> on its own (<code>challenge on|off</code>), what a feature may cost (<code>cost 20</code>; for features started or retried from then on), what all agents together may cost in a day (<code>daily 20</code>, <code>daily off</code>), how many agents work at once (<code>parallel 2</code>), and allowed browser origins for mobile remote access (<code>remote on …</code>, <code>remote off</code>).</td></tr>
     <tr><td><code>/secret</code></td><td class="wrap"><code>[set &lt;name&gt; &lt;value&gt; | drop &lt;name&gt;]</code></td><td class="wrap">Keep or drop a key or token of the Keys &amp; tokens card (web UI only); with nothing after it, which are kept (names only).</td></tr>
     <tr><td><code>/agents</code></td><td class="wrap"><code>[copy &lt;role&gt;]</code></td><td class="wrap">Custom personas; copy a built-in one to edit.</td></tr>
     <tr><td><code>/trust</code></td><td class="wrap"><code>[on | off]</code></td><td class="wrap">See what this repo holds (instructions, hooks, checks); <code>on</code> to use them, <code>off</code> to stop.</td></tr>
@@ -933,7 +1076,7 @@ setup_timeout = 300           <span class="c"># seconds (the default)</span></co
     <tr><td><kbd>@</kbd></td><td class="wrap">Insert a file path.</td></tr>
     <tr><td><kbd>Ctrl</kbd>+<kbd>V</kbd></td><td class="wrap">Paste an image.</td></tr>
     <tr><td><kbd>Ctrl</kbd>+<kbd>O</kbd></td><td class="wrap">Open every folded line of tool calls, or fold them again.</td></tr>
-    <tr><td><kbd>Ctrl</kbd>+<kbd>\</kbd></td><td class="wrap">Hide or show the tools beside the chat (Team, Changes, Files, Git, Canvas, Office), even while typing. With none shown it brings up Team. Narrow window: it switches between the chat and Team.</td></tr>
+    <tr><td><kbd>Ctrl</kbd>+<kbd>\</kbd></td><td class="wrap">Hide or show the tools beside the chat (Team, Files, Canvas, Git), even while typing. With none shown it brings up Team. Narrow window: it switches between the chat and Team.</td></tr>
     <tr><td><kbd>Ctrl</kbd>+<kbd>B</kbd></td><td class="wrap">Fold the left column to the projects' squares, or open it, even while typing. Narrow window: it opens or closes the drawer.</td></tr>
     <tr><td><kbd>Ctrl</kbd>+<kbd>P</kbd></td><td class="wrap">Find a file of the project and open it beside the chat.</td></tr>
     <tr><td><kbd>Ctrl</kbd>+<kbd>W</kbd></td><td class="wrap">Close the file or web page shown (the desktop app only: a browser keeps this key).</td></tr>
@@ -954,7 +1097,8 @@ node /path/to/luxebots/src/cli.ts chat -p "run the tests"   <span class="c"># se
 <ul>
   <li><strong>Which app does it join?</strong> If the home already has a server (or another terminal chat) running, the chat joins it, on whatever port. If not, the chat starts a light app on port 8765 and stops it when you quit. The light app works in the current folder, has no mailbox, no chat apps, and does nothing by itself when nobody calls (no resuming unfinished work, no routines). <code>--port N</code> means exactly that port; if no luxebots answers on N but the home runs on another port, it is refused (if a luxebots answers on N, the chat joins it). With <code>--port</code> the chat does not read <code>server.json</code> to find the port.</li>
   <li>Running <code>npm start</code> while a terminal chat holds the home is refused (see <a href="#install">Install and run</a>).</li>
-  <li>The company server is not supported yet: the terminal has no place to enter a personal key.</li>
+  <li>The chat takes <a href="#key">this computer's key</a> from luxebots' own files by itself (on Windows it starts about half a second later for that) and sends it only to your own luxebots. When something else answers on the port, it says <code>port &lt;n&gt; is not this home's luxebots</code> and sends nothing.</li>
+  <li>The company server is not supported: the terminal has no place to enter a personal key.</li>
   <li>When the chat started the app itself, quitting the chat (<code>/quit</code>, <kbd>Ctrl</kbd>+<kbd>C</kbd> twice, <kbd>Ctrl</kbd>+<kbd>D</kbd>) also stops the turns and jobs that your messages started: nothing is left running or writing files after you go. The chat quits a few seconds late if the work does not stop at once (5 seconds at most).</li>
 </ul>
 <h3>Keys</h3>
@@ -972,7 +1116,7 @@ node /path/to/luxebots/src/cli.ts chat -p "run the tests"   <span class="c"># se
   </tbody>
 </table>
 <p>The terminal's own commands: <code>/keys</code> (the key table), <code>/chats</code> (lists this folder's terminal chats; <code>/chats 2</code> opens the second one), <code>/fork [n]</code> (a new chat from your n-th message back, that message in the line), <code>/model [name|auto] [effort]</code>, <code>/next</code>, <code>/quit</code>. The other <code>/</code> commands run as on the web. When a turn fails or is stopped, the follow-ups waiting in the queue are held; the idle status line says <code>2 queued, paused · /next sends</code> and <code>/next</code> lets them run again (like the Send next button on the web). Reopening an old chat also shows its queue.</p>
-<p><code>/export [md|html] [--raw]</code> is the terminal's too: the file is saved in the folder you run the chat from (<code>luxebots-&lt;title&gt;-&lt;date&gt;.md</code>) and its path is printed. See <a href="#tools">Search, memory, retro, skills</a> for what it holds and what it takes out.</p>
+<p><code>/export [md|html] [--raw]</code> is the terminal's too: the file is saved in the folder you run the chat from (<code>luxebots-&lt;title&gt;-&lt;date&gt;.md</code>) and its path is printed; a file of that name is never overwritten. See <a href="#tools">Search, memory, retro, skills</a> for what it holds and what it takes out.</p>
 <h3>Slips</h3>
 <ul>
   <li>The chat also receives the gate slips of the features it started itself, even when you reopen the chat with <code>--continue</code> or <code>/chats</code>, or when the feature started while the connection was down. Come back to the chat and you see the slip waiting for you.</li>
@@ -999,6 +1143,7 @@ node /path/to/luxebots/src/cli.ts chat -p "run the tests"   <span class="c"># se
 <ol class="steps">
   <li>Keep the luxebots server running (port 8765).</li>
   <li>Paste the entry in <code>docs/vscode.chatLanguageModels.json</code> into <code>%APPDATA%/Code/User/chatLanguageModels.json</code>. If it runs on another port, change the port in <code>url</code>.</li>
+  <li>Put <a href="#key">this computer's key</a> in place of the <code>apiKey</code> text: in luxebots, Settings › Connections › <strong>Keys &amp; tokens</strong> › <strong>Copy for VS Code</strong>. Without it VS Code shows a message that says where to find it.</li>
   <li>In Copilot Chat, choose the model <strong>luxebots</strong>.</li>
 </ol>
 <ul>
@@ -1042,7 +1187,7 @@ node /path/to/luxebots/src/cli.ts chat -p "run the tests"   <span class="c"># se
     <ol>
       <li>Go to Your Apps › Create New App › From a manifest, paste <code>docs/slack-app-manifest.json</code>, then install it into the workspace.</li>
       <li>Get the App-Level Token with the scope <code>connections:write</code> (<code>xapp-…</code>) and the Bot User OAuth Token (<code>xoxb-…</code>).</li>
-      <li>Paste both into one box, separated by a space.</li>
+      <li>Paste both into one box, separated by a space, in either order (the same with <code>/slack token</code>); the bot connects once.</li>
       <li>In a channel, <code>@mention</code> the bot to open a read-only guest thread (follow-ups need no mention). Use <code>/slack channel add &lt;channel id&gt;</code> (<code>remove</code> to close) to open a working channel where allowed users have code written while approvals stay in the web UI. Not on a company server: there the bot answers only in direct messages.</li>
       <li>On a company server, the admin maps each Slack member to a server user with <code>/slack map &lt;member id&gt; &lt;user&gt;</code> (or the card's <strong>Map user</strong> form; <strong>Unmap</strong> removes it). Mapped users message the bot in its <strong>Messages</strong> tab to reach their own projects. Allowing someone who is not mapped yet only lets them in: they still cannot talk until an admin maps them.</li>
     </ol>
@@ -1061,6 +1206,7 @@ node /path/to/luxebots/src/cli.ts chat -p "run the tests"   <span class="c"># se
   <li>Each message is one developer turn, like the web chat. Typing while a turn runs is a steer.</li>
   <li>Stop a turn: <code>/stop</code> or the <strong>Stop</strong> button. In a Slack thread the reply streams as it is written, and the bot posts a separate <strong>Stop</strong> message under it that goes away when the reply ends; a Slack direct message shows one message with the button instead of streaming.</li>
   <li>Change repo: <code>/repo</code> lists, <code>/repo &lt;n&gt;</code> switches. <code>/repo</code> and <code>/stop</code> are listed by <code>/help</code> and in the command palette; typed anywhere but a chat app's chat, they say they work there.</li>
+  <li>On a personal install a chat app stays on the project picked with <code>/repo</code>, whatever you open on the web afterwards, until luxebots restarts; then it is back on the folder luxebots started in. <code>/repo</code> also switches the web page to that project.</li>
   <li><strong>Slips</strong> have buttons: a tool slip has Approve, "Approve &lt;tool&gt; for this chat" and Deny; a change slip and a gate have Approve and Reject. Reject asks for a reason: on Telegram and Discord, the next message you type is the reason; on Slack, a dialog opens for you to type it.</li>
   <li>luxebots' <code>/</code> commands can be typed, except sign-in (<code>/login</code>, <code>/logout</code>) and the <code>/telegram</code>, <code>/discord</code>, <code>/slack</code> commands: type those on the web.</li>
   <li>Slack uses one command <code>/lux</code>, for example <code>/lux approve f1</code> or <code>/lux stop</code> (a bare <code>/lux</code> is <code>/help</code>), and only in direct messages with the bot.</li>
@@ -1093,7 +1239,7 @@ node /path/to/luxebots/src/cli.ts chat -p "run the tests"   <span class="c"># se
   <li><strong>Signing in</strong> (<strong>Sign in</strong>, or <code>/inbox login outlook|gmail</code>) opens the browser on the machine that runs the server. A bare <code>/inbox login</code> works only when there is exactly one real mailbox. If Microsoft says "Need admin approval", the company does not allow granting permission yourself: ask IT to click <strong>Grant admin consent</strong> for the app.</li>
   <li><strong>Try it with fake mail</strong>: <strong>Use mock</strong> (or <code>/inbox mock</code>). The mock mailbox stands alone: choosing it drops Outlook and Gmail, and adding Outlook or Gmail drops it.</li>
   <li><strong>The Inbox card</strong> lists each mailbox: its name, the address signed in (or <code>not signed in</code>), the error of the latest mail fetch (<code>error: …</code>), the buttons <strong>Sign in</strong> and <strong>Remove</strong>. Below that are the summary time, the number of days mail is kept, Slack, the mailbox's model cost, and the buttons <strong>Use mock</strong>, <strong>Turn off</strong> (or <strong>Turn on</strong>), <strong>Fetch now</strong>.</li>
-  <li><strong>Asking again before dropping</strong>: Remove, Replace Outlook, Replace Gmail and Use mock (when a real mailbox exists) all ask again first, because the mail and sign-in of the dropped mailbox are lost. Cancel a Replace and the text typed in the form stays. The command <code>/inbox remove &lt;outlook|gmail|mock&gt;</code> drops at once, with no question.</li>
+  <li><strong>Asking again before dropping</strong>: Remove, Replace Outlook, Replace Gmail and Use mock (when a real mailbox exists) all ask again first, because the mail and sign-in of the dropped mailbox are lost. Cancel a Replace and the text typed in the form stays. The command <code>/inbox remove &lt;outlook|gmail|mock&gt;</code> drops at once, with no question. Removing a mailbox also empties the Inbox chat. Removing Gmail asks Google to revoke its access; for Outlook the answer links where you remove it yourself.</li>
   <li><strong>Fetching mail</strong>: luxebots checks mail every 5 minutes. <strong>Fetch now</strong> (or a bare <code>/inbox</code>) fetches at once and prints what has arrived since the previous summary, with the mailbox's model cost. With no mailbox added yet, the button says <code>no mailbox yet</code> and the command adds its usage text.</li>
   <li><strong>The daily summary</strong> at 09:00, into the <strong>Inbox</strong> chat and into Slack if a webhook is set: today's meetings from every calendar, then the mail that needs attention. With two mailboxes, each mail and meeting says whether it is Outlook or Gmail.</li>
   <li><strong>A failing mailbox</strong> (not signed in, signed out, API not turned on…):
@@ -1139,13 +1285,14 @@ node /path/to/luxebots/src/cli.ts chat -p "run the tests"   <span class="c"># se
 <pre><code>npm run user -- add alice --admin   <span class="c"># prints the key hc_… once only; add again = change the key</span>
 npm run user -- add bob
 npm run user -- list
-npm run user -- remove bob          <span class="c"># revoked at once</span>
+npm run user -- remove bob          <span class="c"># revoked at once; open pages stop within 15 s</span>
 npm run serve                       <span class="c"># port 8765; refuses to run while there is no user</span></code></pre>
 <ul>
   <li><strong>Signing in</strong>: a user pastes the key into the sign-in box on the web, or puts the key into the <code>apiKey</code> of the luxebots model in VS Code.</li>
   <li><strong>Only an admin</strong> can use <code>/login</code>, <code>/logout</code>, <code>/status</code>, <code>/update</code>, <code>/settings</code>, <code>/agents</code>, <code>/secret</code>, <code>/slack</code>, <code>/subagent</code> and <code>/autoresearch</code>, and sees the Account, Models and Connections tabs (Connections is the shared Slack bot).</li>
   <li><strong>Not available</strong> on the company server: Telegram and Discord, the mailbox, routines, the repo's checks, OpenAI, Google, and any file or shell on the server machine. The one chat app is the shared Slack bot: each person it maps to a server user talks to it in a direct message, never in a channel.</li>
   <li>The server listens on <code>127.0.0.1</code> only. To let other machines use it, put it behind a reverse proxy.</li>
+  <li>A removed user's name cannot be added again until their folder <code>users/&lt;name&gt;/</code> in luxebots' home is moved or deleted.</li>
   <li>One home runs only one app: <code>serve</code> is refused while the home has a server or a terminal chat running.</li>
 </ul>
 </section>
@@ -1196,6 +1343,7 @@ npm run serve                       <span class="c"># port 8765; refuses to run 
   <li>A tab that is not shown is not built (except Chat): switch away from Changes or Browser and come back and it reloads, losing the open diff and any address typed without pressing <kbd>Enter</kbd>.</li>
   <li>In a web browser, the Browser tab cannot show an app that sends <code>X-Frame-Options</code> or <code>frame-ancestors</code> (a white frame): use <strong>Open in a tab</strong>. It only accepts an app on the machine that runs the server.</li>
   <li>A narrow window (up to 900px) cannot drag and drop tabs.</li>
+  <li>The server accepts a request only up to a size limit (a message with its attached files has far more room than other requests). A larger one is refused with a message that names the limit.</li>
   <li>Terminal: no images, cannot join the company server, and a message missed while the connection was down is not replayed (the chat says <code>connection lost, retrying</code> when the connection drops, then reads the state again when it is back).</li>
   <li>Export: redaction lowers the risk and is no guarantee (see <a href="#tools">Search, memory, retro, skills</a>); a secret that luxebots does not keep and that is not shaped like a known credential, a person's name, a postal address and words that say something private are not found. A reply's markdown is kept in the Markdown file and shown as plain text (with its code blocks) in the HTML page.</li>
 </ul>

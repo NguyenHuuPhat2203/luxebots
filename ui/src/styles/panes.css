@@ -1,53 +1,47 @@
-/* The panes: a tree of splits and groups of tabs, each group a card on the shell. Tabs are pills; the gap between two cards
-   is where they are resized. No gold here: the human's side is marked where the human acts. */
-.panes { --gap: 10px; position: relative; min-width: 0; min-height: 0; display: flex; padding: 0 var(--gap) var(--gap) 0; } /* relative: the sheets sit over it */
+.panes { --gap: 10px; position: relative; min-width: 0; min-height: 0; display: flex; padding: 0 var(--gap) var(--gap) 0; }
 .app:not([data-side]) .panes { padding-left: 0; }
-.psplit { flex: 1; min-width: 0; min-height: 0; display: flex; overflow: hidden; }
-.psplit[data-dir=col] { flex-direction: column; }
-.pcell { flex: 1 1 0; min-width: 0; min-height: 0; display: flex; } /* the share of its split is the inline flex-grow */
-.psplit[data-dir=row] > .pcell { min-width: 280px; }
-.psplit[data-dir=col] > .pcell { min-height: 120px; }
+.pane-split { flex: 1; min-width: 0; min-height: 0; display: flex; overflow: hidden; }
+.pane-split[data-dir=col] { flex-direction: column; }
+.pane-cell { flex: 1 1 0; min-width: 0; min-height: 0; display: flex; }
+.pane-split[data-dir=row] > .pane-cell { min-width: 280px; }
+.pane-split[data-dir=col] > .pane-cell { min-height: 120px; }
 
-/* splitters: the gap itself, a short line in it while it is pointed at or held */
-.psep { position: relative; z-index: 2; flex: none; touch-action: none; }
-.psep::before { content: ""; position: absolute; margin: auto; border-radius: 2px; background: var(--muted); opacity: 0; transition: opacity var(--m-in) var(--m-ease); }
-.psplit[data-dir=row] > .psep { width: var(--gap); cursor: col-resize; }
-.psplit[data-dir=row] > .psep::before { inset: 0; width: 3px; height: 48px; }
-.psplit[data-dir=col] > .psep { height: var(--gap); cursor: row-resize; }
-.psplit[data-dir=col] > .psep::before { inset: 0; width: 48px; height: 3px; }
-.psep:hover::before, .psep:focus-visible::before, .psep[data-held]::before { opacity: 1; }
-.psep:focus-visible { outline-offset: -2px; border-radius: 4px; }
+.pane-splitter { position: relative; z-index: 2; flex: none; touch-action: none; }
+.pane-splitter::before { content: ""; position: absolute; margin: auto; border-radius: 2px; background: var(--muted); opacity: 0; transition: opacity var(--m-in) var(--m-ease); }
+.pane-split[data-dir=row] > .pane-splitter { width: var(--gap); cursor: col-resize; }
+.pane-split[data-dir=row] > .pane-splitter::before { inset: 0; width: 3px; height: 48px; }
+.pane-split[data-dir=col] > .pane-splitter { height: var(--gap); cursor: row-resize; }
+.pane-split[data-dir=col] > .pane-splitter::before { inset: 0; width: 48px; height: 3px; }
+.pane-splitter:hover::before, .pane-splitter:focus-visible::before, .pane-splitter[data-held]::before { opacity: 1; }
+.pane-splitter:focus-visible { outline-offset: -2px; border-radius: 4px; }
 
-/* a group: its tab strip, then the shown pane */
-.pgroup { position: relative; flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-lg); }
-.ptabs { flex: none; display: flex; align-items: center; gap: var(--s-1); padding: 10px 10px 6px; }
-.ptabs[hidden] { display: none; }
-.ptablist { display: flex; gap: var(--s-1); min-width: 0; overflow-x: auto; scrollbar-width: none; }
-.ptablist::-webkit-scrollbar { display: none; }
-.ptab { flex: none; display: flex; align-items: center; color: var(--muted); }
-.ptab > [role=tab] { display: flex; align-items: center; height: 38px; padding: 0 10px; border-radius: 9px; font: 500 14.5px var(--sans); cursor: pointer; user-select: none; -webkit-user-select: none; white-space: nowrap; }
-.ptab > [role=tab]:focus-visible { outline-offset: -2px; }
-.ptab[data-active] { color: var(--fg); }
-.ptab[data-active] > [role=tab] { background: var(--raised); }
-@media (hover: hover) { .ptab:hover { color: var(--fg); } .ptab:hover > [role=tab] { background: var(--raised); } }
-.ptab-tools { flex: none; margin-left: auto; display: flex; align-items: center; }
-.ptab-menu { width: 34px; height: 34px; padding: 0; display: grid; place-items: center; background: transparent; color: var(--muted); font-size: 18px; opacity: 0; transition: opacity var(--m-in) var(--m-ease); }
-.ptabs:hover .ptab-menu, .ptabs:focus-within .ptab-menu, .ptab-menu[aria-expanded=true] { opacity: 1; }
-@media (hover: none) { .ptab-menu { opacity: 1; } }
-.pbody { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
-.pslot { flex: 1; min-height: 0; }
-/* the kept pane (Chat): its content is always mounted and laid over the group's empty slot by PaneArea (inline left, top,
-   width, height); above the groups, under the splitters' drop layers and the sheets; hidden and inert while it has no slot */
-.pkeep { position: absolute; z-index: 1; left: 0; top: 0; width: 100%; height: 100%; display: flex; flex-direction: column; overflow: hidden; visibility: hidden; background: var(--surface); border-radius: calc(var(--r-lg) - 1px); }
+.pane-group { position: relative; flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-lg); }
+.pane-tabs { flex: none; display: flex; align-items: center; gap: var(--s-1); padding: 10px 10px 6px; }
+.pane-tabs[hidden] { display: none; }
+.pane-tab-list { display: flex; gap: var(--s-1); min-width: 0; overflow-x: auto; scrollbar-width: none; }
+.pane-tab-list::-webkit-scrollbar { display: none; }
+.pane-tab { flex: none; display: flex; align-items: center; color: var(--muted); }
+.pane-tab > [role=tab] { display: flex; align-items: center; height: 38px; padding: 0 10px; border-radius: 9px; font: 500 14.5px var(--sans); cursor: pointer; user-select: none; -webkit-user-select: none; white-space: nowrap; }
+.pane-tabs .pane-tab > [role=tab]:has(> .icon:first-child) { position: relative; width: 42px; padding: 0; justify-content: center; font-size: var(--t-icon); }
+.pane-tabs [role=tab] > .icon + .tab-dot { position: absolute; right: 6px; top: 6px; }
+.pane-tab > [role=tab]:focus-visible { outline-offset: -2px; }
+.pane-tab[data-active] { color: var(--fg); }
+.pane-tab[data-active] > [role=tab] { background: var(--raised); }
+@media (hover: hover) { .pane-tab:hover { color: var(--fg); } .pane-tab:hover > [role=tab] { background: var(--raised); } }
+.pane-tab-tools { flex: none; margin-left: auto; display: flex; align-items: center; }
+.pane-tab-menu { width: 34px; height: 34px; padding: 0; display: grid; place-items: center; background: transparent; color: var(--muted); font-size: 18px; opacity: 0; transition: opacity var(--m-in) var(--m-ease); }
+.pane-tabs:hover .pane-tab-menu, .pane-tabs:focus-within .pane-tab-menu, .pane-tab-menu[aria-expanded=true] { opacity: 1; }
+@media (hover: none) { .pane-tab-menu { opacity: 1; } }
+.pane-body { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+.pane-slot { flex: 1; min-height: 0; }
+.pane-mounted-layer { position: absolute; z-index: 1; left: 0; top: 0; width: 100%; height: 100%; display: flex; flex-direction: column; overflow: hidden; visibility: hidden; background: var(--surface); border-radius: calc(var(--r-lg) - 1px); }
 
-/* the tab's menu: over everything, at its ⋯ button */
-.pmenu { position: fixed; z-index: 20; min-width: 188px; display: flex; flex-direction: column; padding: 6px; background: var(--surface-2); border: 1px solid var(--border2); border-radius: var(--r-md); box-shadow: var(--pop); animation: rise var(--m-out); }
-@media (prefers-reduced-motion: reduce) { .pmenu { animation: none; } }
+.pane-menu { position: fixed; z-index: 20; min-width: 188px; display: flex; flex-direction: column; padding: 6px; background: var(--surface-2); border: 1px solid var(--border2); border-radius: var(--r-md); box-shadow: var(--pop); animation: rise var(--m-out); }
+@media (prefers-reduced-motion: reduce) { .pane-menu { animation: none; } }
 
-/* dragging a tab: a layer over the body of every group it can land on, and the zone it would take (neutral) */
-.pdrop { position: absolute; z-index: 3; inset: 0; }
-.pzone { position: absolute; inset: 0; pointer-events: none; background: color-mix(in srgb, var(--fg) 9%, transparent); border: 1px solid var(--border2); }
-.pzone[data-zone=left] { right: 50%; }
-.pzone[data-zone=right] { left: 50%; }
-.pzone[data-zone=top] { bottom: 50%; }
-.pzone[data-zone=bottom] { top: 50%; }
+.pane-drop { position: absolute; z-index: 3; inset: 0; }
+.pane-zone { position: absolute; inset: 0; pointer-events: none; background: color-mix(in srgb, var(--fg) 9%, transparent); border: 1px solid var(--border2); }
+.pane-zone[data-zone=left] { right: 50%; }
+.pane-zone[data-zone=right] { left: 50%; }
+.pane-zone[data-zone=top] { bottom: 50%; }
+.pane-zone[data-zone=bottom] { top: 50%; }

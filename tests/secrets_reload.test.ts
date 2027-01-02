@@ -2,45 +2,57 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { FakeBrain } from "../src/brains/brain.ts";
-import { home } from "../src/core/home.ts";
+import { homeDir } from "../src/core/home.ts";
 import { Secrets } from "../src/core/secrets.ts";
-import { type BotApi, TelegramChat } from "../src/ui/chat_apps/telegram_chat.ts";
-import { personalApp, tmpDir } from "./support/helpers.ts";
+import type { Hub } from "../src/server/chat_apps/hub.ts";
+import { type BotApi, TelegramChat } from "../src/server/chat_apps/telegram_chat.ts";
+import { eventually, personalApp, temporaryFolder } from "./support/helpers.ts";
+
+const EMPTY_POLL_MS = 20;
+const RELOAD_TIMEOUT_MS = 20_000;
+const SERVER_PERIOD_S = 0.05;
 
 test("test_the_servers_clock_looks_at_the_secrets_file_so_a_change_from_the_cli_reaches_the_bot", async () => {
-  const secrets = Secrets.in(home());
+  const secrets: Secrets = Secrets.inHome(homeDir());
   const made: string[] = [];
   const bot = (token: string): BotApi => {
     made.push(token);
     return {
-      call: async (method) => {
+      call: async (method: string): Promise<unknown> => {
         if (method === "getMe") return { username: `bot_${token}` };
-        await sleep(20); // a long poll that comes back empty
+        await sleep(EMPTY_POLL_MS);
         return [];
       },
-      download: async () => new Uint8Array(),
+      download: async (): Promise<Uint8Array> => new Uint8Array(),
     };
   };
   const built: TelegramChat[] = [];
-  const { app } = personalApp(tmpDir(), new FakeBrain(), {
+  const { app } = personalApp(temporaryFolder(), new FakeBrain(), {
     secrets,
-    period: 0.05,
-    bots: (hub) => {
-      built.push(new TelegramChat(home(), hub, { bot: bot, secrets }));
+    clockPeriodSeconds: SERVER_PERIOD_S,
+    bots: (hub: Hub): TelegramChat[] => {
+      built.push(new TelegramChat(homeDir(), hub, { bot, secrets }));
       return built;
     },
   });
   await app.start();
   try {
-    // `luxebots secret set telegram.token` in another process: a new object over the same file
-    Secrets.in(home()).set("telegram.token", "from-the-cli");
-    for (let i = 0; i < 400 && !made.includes("from-the-cli"); i++) await sleep(50);
-    assert.deepEqual(made, ["from-the-cli"]);
+    Secrets.inHome(homeDir()).set("telegram.token", "from-the-cli");
+    await eventually(
+      "the change reaches the bot",
+      () => made.includes("from-the-cli"),
+      RELOAD_TIMEOUT_MS,
+    );
+    assert.deepEqual(made, ["from-the-cli"], "set by another object over the same file");
     const [telegram] = built;
     assert.equal(telegram.status().connected, true);
-    Secrets.in(home()).drop("telegram.token");
-    for (let i = 0; i < 400 && telegram.status().connected; i++) await sleep(50);
-    assert.equal(telegram.status().connected, false); // dropped: the bot stops
+    Secrets.inHome(homeDir()).drop("telegram.token");
+    await eventually(
+      "the change reaches the bot",
+      () => !telegram.status().connected,
+      RELOAD_TIMEOUT_MS,
+    );
+    assert.equal(telegram.status().connected, false, "a dropped token stops the bot");
   } finally {
     await app.stop();
   }

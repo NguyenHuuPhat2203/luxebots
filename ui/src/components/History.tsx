@@ -1,122 +1,137 @@
-import { memo, useCallback, useMemo, useRef } from "react";
-import type { GitBody, GitCommit } from "../../../src/core/wire.ts";
-import { count } from "../fmt.ts";
-import { type Chip, chipsAt, type GraphRow, graphRows, shortId } from "../graph.ts";
-import { ago } from "../shared.tsx";
-import Icon from "./Icon.tsx";
+import { memo, type ReactNode, useMemo } from "react";
+import type { GitCommit } from "../../../src/core/wire.ts";
+import {
+  type Chip,
+  type GraphEdge,
+  type GraphRow,
+  laneAt,
+  linePath,
+  room,
+  type Scale,
+} from "../commit_graph.ts";
+import { areSameChips, graphWidth, isSameGraphRow } from "../commit_rows.ts";
+import { timeAgo } from "../shared.tsx";
+import type { Git } from "../useGit.ts";
+import { useGraph } from "../useGraph.ts";
+import Icon, { type IconName } from "./Icon.tsx";
 
-type Git = NonNullable<GitBody["git"]>;
+const SMALL_GRAPH_SCALE: Scale = { row: 28, lane: 12 };
+const MAX_LANES = 9;
+const MAX_CHIPS = 2;
+const HEAD_DOT_RADIUS = 6.5;
+const DOT_RADIUS = 4;
+const HEAD_HOLE_RADIUS = 2.5;
+const MERGE_HOLE_RADIUS = 2;
 
-/** A row's height and a lane's width, in px (`.gt-row` has the same height). */
-const ROW = 52;
-const LANE = 16;
-/** Lanes drawn: a wider graph is cut at its right, so the messages keep their room. */
-const MOST = 10;
-/** Chips on a row before the rest are counted. */
-const CHIPS = 2;
+type GraphCellProps = {
+  row: GraphRow;
+  head: boolean;
+  merge: boolean;
+  scale: Scale;
+  width: number;
+};
 
-/** What is not committed, where a commit's id would be. */
-export const LEFT = "left";
-
-const x = (lane: number) => LANE / 2 + lane * LANE;
-
-/** The part of the graph in one row: each line from its lane at the top to its lane at the bottom, by way of the dot. */
-function Cell({ row, head }: { row: GraphRow; head: boolean }) {
-  const width = Math.min(row.lanes, MOST) * LANE;
-  const mid = ROW / 2;
-  const dot = x(row.lane);
+export function GraphCell({ row, head, merge, scale, width }: GraphCellProps): ReactNode {
+  const centre = { cx: laneAt(row.lane, scale), cy: scale.row / 2 };
   return (
-    <svg className="gt-cell" width={width} height={ROW} viewBox={`0 0 ${width} ${ROW}`} aria-hidden>
-      {row.lines.map((l) => {
-        const [a, b] = [l.from ?? row.lane, l.to ?? row.lane].map(x);
-        const [top, end] = [l.from === null ? mid : 0, l.to === null ? mid : ROW];
-        const bend = (top + end) / 2;
-        return (
+    <svg
+      className="git-cell"
+      width={width}
+      height={scale.row}
+      viewBox={`0 0 ${width} ${scale.row}`}
+      aria-hidden
+    >
+      {row.lines.map(
+        (line: GraphEdge): ReactNode => (
           <path
-            key={`${l.from}-${l.to}`}
-            style={{ stroke: `var(--g${l.hue})` }}
-            d={`M${a} ${top}${a === b ? `V${end}` : `C${a} ${bend} ${b} ${bend} ${b} ${end}`}`}
+            key={`${line.from}-${line.into}`}
+            style={{ stroke: `var(--g${line.hue})` }}
+            d={linePath(line, row.lane, scale)}
           />
-        );
-      })}
+        ),
+      )}
       <circle
-        className={head ? "head" : undefined}
-        cx={dot}
-        cy={mid}
-        r={head ? 6 : 4.5}
-        style={{ fill: head ? undefined : `var(--g${row.hue})` }}
+        {...centre}
+        r={head ? HEAD_DOT_RADIUS : DOT_RADIUS}
+        style={{ fill: `var(--g${row.hue})` }}
       />
+      {(head || merge) && (
+        <circle className="hole" {...centre} r={head ? HEAD_HOLE_RADIUS : MERGE_HOLE_RADIUS} />
+      )}
     </svg>
   );
 }
 
-/** A branch or tag at a commit; the one the folder is on is the human's gold. */
-export function RefChip({ chip }: { chip: Chip }) {
+function chipTitle({ ref, here, same }: Chip): string {
+  if (here)
+    return `Your folder is on ${ref.name}${same ? `, and ${ref.follows?.name} is here too` : ""}`;
+  if (same) return `${ref.name}, and ${ref.follows?.name}`;
+  return ref.kind === "remote" ? `${ref.name}, as last fetched` : ref.name;
+}
+
+const CHIP_ICONS: Record<Chip["ref"]["kind"], IconName> = {
+  tag: "tag",
+  remote: "globe",
+  branch: "git-branch",
+};
+
+export function RefChip({ chip }: { chip: Chip }): ReactNode {
   const { ref, here, same } = chip;
-  const title = here
-    ? `Your folder is on ${ref.name}${same ? `, and ${ref.follows?.name} is here too` : ""}`
-    : same
-      ? `${ref.name}, and ${ref.follows?.name}`
-      : ref.kind === "remote"
-        ? `${ref.name}, as last fetched`
-        : ref.name;
   return (
-    <span className={`gt-chip ${ref.kind}${here ? " here" : ""}`} title={title}>
-      <Icon name={ref.kind === "tag" ? "tag" : ref.kind === "remote" ? "globe" : "git-branch"} />
+    <span className={`git-chip ${ref.kind}${here ? " here" : ""}`} title={chipTitle(chip)}>
+      <Icon name={CHIP_ICONS[ref.kind]} />
       <b>{ref.name}</b>
       {same && <Icon name="globe" />}
     </span>
   );
 }
 
-/** The commits as a graph: newest first, each a row to open. */
-export default function History(p: {
-  git: Git;
-  open: string;
-  onOpen: (id: string) => void;
-  onMore: () => void;
-}) {
-  const { commits, refs, branch, head, left, more } = p.git;
-  const rows = useMemo(() => graphRows(commits), [commits]);
-  const chips = useMemo(() => chipsAt(refs, branch), [refs, branch]);
-  const now = useRef(p.open);
-  now.current = p.open;
-  const { onOpen } = p;
-  const flip = useCallback((id: string) => onOpen(id === now.current ? "" : id), [onOpen]); // the open one again: shut
+export function Chips({ chips, most }: { chips: readonly Chip[]; most: number }): ReactNode {
+  const hidden = chips.slice(most);
   return (
-    <nav className="gt-list" aria-label="History">
-      {left.length > 0 && (
-        <button
-          type="button"
-          className="gt-row"
-          aria-current={p.open === LEFT || undefined}
-          onClick={() => flip(LEFT)}
-        >
-          <Icon name="pencil" />
-          <span className="gt-what">
-            <span className="gt-subject">
-              <span>{count(left.length, "file")} not committed</span>
-            </span>
-            <small>Look at them, and commit</small>
-          </span>
-        </button>
+    <>
+      {chips.slice(0, most).map(
+        (chip: Chip): ReactNode => (
+          <RefChip key={chip.ref.ref} chip={chip} />
+        ),
       )}
-      {commits.length === 0 && <p className="work-none fl-none">No commit yet.</p>}
+      {hidden.length > 0 && (
+        <span
+          className="git-chip"
+          title={hidden.map((chip: Chip): string => chip.ref.name).join("\n")}
+        >
+          +{hidden.length}
+        </span>
+      )}
+    </>
+  );
+}
+
+type HistoryProps = { git: Git; onOpen: (id: string) => void; onMore: () => void };
+
+export default function History({ git, onOpen, onMore }: HistoryProps): ReactNode {
+  const { rows, chips } = useGraph(git);
+  const lanes = useMemo((): number[] => room(rows), [rows]);
+  return (
+    <nav className="git-list git-small" aria-label="History">
+      {git.commits.length === 0 && <p className="work-none file-none">No commit yet.</p>}
       <ol>
-        {commits.map((c, i) => (
-          <Row
-            key={c.id}
-            commit={c}
-            row={rows[i]}
-            chips={chips.get(c.id)}
-            head={c.id === head}
-            open={c.id === p.open}
-            onOpen={flip}
-          />
-        ))}
+        {git.commits.map(
+          (commit: GitCommit, index: number): ReactNode => (
+            <CommitRow
+              key={commit.id}
+              commit={commit}
+              row={rows[index]}
+              width={graphWidth(Math.min(lanes[index], MAX_LANES), SMALL_GRAPH_SCALE)}
+              chips={chips.get(commit.id)}
+              head={commit.id === git.head}
+              onOpen={onOpen}
+            />
+          ),
+        )}
       </ol>
-      {more && (
-        <button type="button" className="gt-more" onClick={p.onMore}>
+      {git.more && (
+        <button type="button" className="git-more" onClick={onMore}>
           Show older commits
         </button>
       )}
@@ -124,57 +139,46 @@ export default function History(p: {
   );
 }
 
-const Row = memo(
-  function Row(p: {
-    commit: GitCommit;
-    row: GraphRow;
-    chips: Chip[] | undefined;
-    head: boolean;
-    open: boolean;
-    onOpen: (id: string) => void;
-  }) {
-    const { commit: c, chips = [] } = p;
-    return (
-      <li>
-        <button
-          type="button"
-          className="gt-row"
-          aria-current={p.open || undefined}
-          title={`${c.subject}\n${c.author}, ${new Date(c.at * 1000).toLocaleString()}`}
-          onClick={() => p.onOpen(c.id)}
-        >
-          <Cell row={p.row} head={p.head} />
-          <span className="gt-what">
-            <span className="gt-subject">
-              {chips.slice(0, CHIPS).map((chip) => (
-                <RefChip key={chip.ref.ref} chip={chip} />
-              ))}
-              {chips.length > CHIPS && (
-                <span
-                  className="gt-chip"
-                  title={chips
-                    .slice(CHIPS)
-                    .map((x) => x.ref.name)
-                    .join("\n")}
-                >
-                  +{chips.length - CHIPS}
-                </span>
-              )}
-              <span>{c.subject || "(no message)"}</span>
-            </span>
-            <small>
-              {c.author} · {ago(c.at)} · <code>{shortId(c.id)}</code>
-            </small>
-          </span>
-        </button>
-      </li>
-    );
-  },
-  // a read again brings equal rows as new objects: only what shows counts
-  (a, b) =>
-    a.commit.id === b.commit.id &&
-    a.head === b.head &&
-    a.open === b.open &&
-    a.onOpen === b.onOpen &&
-    JSON.stringify([a.row, a.chips]) === JSON.stringify([b.row, b.chips]),
+type CommitRowProps = {
+  commit: GitCommit;
+  row: GraphRow;
+  width: number;
+  chips: Chip[] | undefined;
+  head: boolean;
+  onOpen: (id: string) => void;
+};
+
+function SmallCommitRow({ commit, row, width, chips, head, onOpen }: CommitRowProps): ReactNode {
+  return (
+    <li>
+      <button
+        type="button"
+        className="git-row"
+        title={`${commit.subject}\n${commit.author}, ${new Date(commit.committedAt * 1000).toLocaleString()}`}
+        onClick={(): void => onOpen(commit.id)}
+      >
+        <GraphCell
+          row={row}
+          head={head}
+          merge={commit.parents.length > 1}
+          scale={SMALL_GRAPH_SCALE}
+          width={width}
+        />
+        <Chips chips={chips ?? []} most={MAX_CHIPS} />
+        <span className="git-subject">{commit.subject || "(no message)"}</span>
+        <time>{timeAgo(commit.committedAt)}</time>
+      </button>
+    </li>
+  );
+}
+
+const CommitRow = memo(
+  SmallCommitRow,
+  (previous: CommitRowProps, next: CommitRowProps): boolean =>
+    previous.commit.id === next.commit.id &&
+    previous.head === next.head &&
+    previous.width === next.width &&
+    previous.onOpen === next.onOpen &&
+    isSameGraphRow(previous.row, next.row) &&
+    areSameChips(previous.chips, next.chips),
 );

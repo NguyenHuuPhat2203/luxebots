@@ -11,7 +11,7 @@ Pick the model and effort the department should spend, by how hard the request i
 Pick the `flow`:
 - `decide`: a feature waits at a gate (you get the list, latest first) and the message
   answers it: approves ("ok", "duyệt", "looks good", "go") or asks for changes to that
-  work ("sửa lại...", "fix the code", "no, the plan should..."). `feature_id`: the one the
+  work ("sửa lại...", "fix the code", "no, the plan should..."). `featureId`: the one the
   message names, else the first in the list (the gate the human just saw). `approved`, and
   in `reason` what the human wants changed, in their words. Never `decide` when no feature
   waits.
@@ -20,4 +20,4 @@ Pick the `flow`:
   Never start one that repeats, continues or garbles a feature still open in this chat
   (typos of the same request included): that is `none` or `decide`.
 - `none`: everything else: questions, small fixes, one-file edits, chat.
-Outside `decide`, leave `feature_id` and `reason` empty and `approved` false.
+Outside `decide`, leave `featureId` and `reason` empty and `approved` false.

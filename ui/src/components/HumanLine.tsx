@@ -1,91 +1,158 @@
-import { type ReactNode, useState } from "react";
-import type { ChannelMsg } from "../../../src/core/wire.ts";
-import Icon from "./Icon.tsx";
+import {
+  type KeyboardEvent as ReactKeyboardEvent,
+  type ReactNode,
+  useState,
+  type ChangeEvent,
+} from "react";
+import type { ChannelMessage } from "../../../src/core/wire.ts";
+import { useOpenFile } from "../blocks/openers.ts";
+import { count } from "../format.ts";
+import { focusOnMount } from "../rendering.ts";
+import Icon, { type IconName } from "./Icon.tsx";
 
-type Human = Extract<ChannelMsg, { type: "human" }>;
+type HumanMessage = Extract<ChannelMessage, { type: "human" }>;
 
-/** What a chat that can be forked lets its messages do: `fork` opens a new chat from the message at log row `row`
- *  (its words go to the new composer), `resend` forks and sends the edited words there. */
 export type Forking = {
   fork: (row: number) => void;
   resend: (row: number, text: string) => void;
 };
 
-/** A message of the human, in a bubble. One whose turn kept a fork point (`fork`, never a steer) shows two buttons
- *  on hover or focus: "Fork from here" and "Edit & resend", which turns the bubble into a field for the new words. */
-export default function HumanLine(p: {
-  m: Human;
-  pics: string;
-  note: ReactNode;
-  forking: Forking | null;
-}) {
-  const { m, forking } = p;
-  const [edit, setEdit] = useState<string | null>(null);
-  const row = m.id;
-  const forks = forking !== null && row !== undefined && m.fork === true && !m.told;
-  const resend = () => {
-    if (forking && row !== undefined && edit?.trim()) forking.resend(row, edit);
+type Attachment = { icon: IconName; label: string };
+
+function attachmentsOf(message: HumanMessage): Attachment[] {
+  const pictures: Attachment[] = message.images
+    ? [{ icon: "image", label: count(message.images, "image") }]
+    : [];
+  const pdfs = (message.pdfs ?? []).map(
+    (name: string): Attachment => ({ icon: "file", label: name }),
+  );
+  return [...pictures, ...pdfs];
+}
+
+function Attached({ message }: { message: HumanMessage }): ReactNode {
+  return attachmentsOf(message).map(
+    (attachment: Attachment, index: number): ReactNode => (
+      <span className="with" key={index}>
+        <Icon name={attachment.icon} /> {attachment.label}
+      </span>
+    ),
+  );
+}
+
+function InPdf({ about }: { about: NonNullable<HumanMessage["about"]> }): ReactNode {
+  const open = useOpenFile();
+  const { file, page, label, thread } = about;
+  const name = file.slice(file.lastIndexOf("/") + 1);
+  return (
+    <button
+      type="button"
+      className="ghost in-pdf"
+      title={`${label}: open it in ${file}`}
+      disabled={open === null}
+      onClick={(): void => open?.({ file, thread })}
+    >
+      <Icon name="file" /> {name}, page {page}: {label}
+    </button>
+  );
+}
+
+type ResendFieldProps = {
+  text: string;
+  onText: (text: string) => void;
+  onCancel: () => void;
+  onSend: () => void;
+};
+
+function ResendField({ text, onText, onCancel, onSend }: ResendFieldProps): ReactNode {
+  const onKeyDown = (event: ReactKeyboardEvent): void => {
+    if (event.key === "Escape") onCancel();
+    else if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) onSend();
   };
   return (
-    <div className="human" data-row={m.id}>
-      {edit === null ? (
-        <div className="bubble">
-          {/* a message of images only shows its count in the bubble, not an empty bubble */}
-          {m.text || (
-            <>
-              <Icon name="image" /> {p.pics}
-            </>
-          )}
-        </div>
+    <div className="resend">
+      <textarea
+        value={text}
+        rows={3}
+        ref={focusOnMount}
+        aria-label="Edit the message"
+        onChange={(event: ChangeEvent<HTMLTextAreaElement>): void => onText(event.target.value)}
+        onKeyDown={onKeyDown}
+      />
+      <div className="actions shown">
+        <button type="button" className="ghost" onClick={onCancel}>
+          Cancel
+        </button>
+        <button type="button" className="ghost" disabled={!text.trim()} onClick={onSend}>
+          <Icon name="git-branch" /> Fork &amp; send
+        </button>
+      </div>
+    </div>
+  );
+}
+
+type ForkActionsProps = { onFork: () => void; onEdit: () => void };
+
+function ForkActions({ onFork, onEdit }: ForkActionsProps): ReactNode {
+  return (
+    <div className="actions">
+      <button
+        type="button"
+        className="ghost"
+        title="A new chat from here: the conversation as it was before this message, with the message in its composer"
+        onClick={onFork}
+      >
+        <Icon name="git-branch" /> Fork from here
+      </button>
+      <button
+        type="button"
+        className="ghost"
+        title="Fork from here and send the message again, changed"
+        onClick={onEdit}
+      >
+        <Icon name="pencil" /> Edit &amp; resend
+      </button>
+    </div>
+  );
+}
+
+type HumanLineProps = { message: HumanMessage; note: ReactNode; forking: Forking | null };
+
+function canForkFrom(message: HumanMessage, forking: Forking | null): boolean {
+  return forking !== null && message.id !== undefined && message.fork === true && !message.told;
+}
+
+export default function HumanLine({ message, note, forking }: HumanLineProps): ReactNode {
+  const [editedText, setEditedText] = useState<string | null>(null);
+  const row = message.id;
+  const resend = (): void => {
+    if (forking && row !== undefined && editedText?.trim()) forking.resend(row, editedText);
+  };
+  const fork = (): void => {
+    if (row !== undefined) forking?.fork(row);
+  };
+  const isAttachmentListShown =
+    !!(message.images || message.pdfs) && !!message.text && !message.about;
+  return (
+    <div className="human" data-row={row}>
+      {editedText === null ? (
+        <div className="bubble">{message.text || <Attached message={message} />}</div>
       ) : (
-        <div className="resend">
-          <textarea
-            value={edit}
-            rows={3}
-            // biome-ignore lint/a11y/noAutofocus: the human asked to edit this message: the field is what they act on
-            autoFocus
-            aria-label="Edit the message"
-            onChange={(e) => setEdit(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Escape") setEdit(null);
-              else if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) resend();
-            }}
-          />
-          <div className="acts shown">
-            <button type="button" className="ghost" onClick={() => setEdit(null)}>
-              Cancel
-            </button>
-            <button type="button" className="ghost" disabled={!edit.trim()} onClick={resend}>
-              <Icon name="git-branch" /> Fork &amp; send
-            </button>
-          </div>
-        </div>
+        <ResendField
+          text={editedText}
+          onText={setEditedText}
+          onCancel={(): void => setEditedText(null)}
+          onSend={resend}
+        />
       )}
-      {!!m.images && !!m.text && (
+      {message.about && <InPdf about={message.about} />}
+      {isAttachmentListShown && (
         <div className="told">
-          <Icon name="image" /> {p.pics}
+          <Attached message={message} />
         </div>
       )}
-      {m.told && <div className="told">{p.note}</div>}
-      {forks && edit === null && (
-        <div className="acts">
-          <button
-            type="button"
-            className="ghost"
-            title="A new chat from here: the conversation as it was before this message, with the message in its composer"
-            onClick={() => row !== undefined && forking?.fork(row)}
-          >
-            <Icon name="git-branch" /> Fork from here
-          </button>
-          <button
-            type="button"
-            className="ghost"
-            title="Fork from here and send the message again, changed"
-            onClick={() => setEdit(m.text)}
-          >
-            <Icon name="pencil" /> Edit &amp; resend
-          </button>
-        </div>
+      {message.told && <div className="told">{note}</div>}
+      {canForkFrom(message, forking) && editedText === null && (
+        <ForkActions onFork={fork} onEdit={(): void => setEditedText(message.text)} />
       )}
     </div>
   );

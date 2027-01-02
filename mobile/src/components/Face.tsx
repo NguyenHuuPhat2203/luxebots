@@ -1,7 +1,6 @@
-import type { CSSProperties } from "react";
-import { colorFor, faceFile, lookFor } from "../../../ui/src/office/colors.ts";
+import type { CSSProperties, ReactNode } from "react";
+import { colorOf, faceFileOf, lookOf } from "../../../ui/src/office/colors.ts";
 
-/** How an agent stands: working (green), waiting for the human (gold), or at rest (hollow). */
 export type FaceState = "run" | "need" | "off";
 
 const STATE_LABELS: Record<FaceState, string> = {
@@ -16,13 +15,12 @@ export interface FaceProps {
   readonly state?: FaceState;
 }
 
-/** Agent avatar from `/assets/faces/<file>.svg#face` with an optional semantic status dot. */
-export default function Face(p: FaceProps) {
-  const size = p.size ?? 36;
+export default function Face(props: FaceProps): ReactNode {
+  const size = props.size ?? 36;
   const avatarSize = Math.round(size * 0.86);
-  const { skin, hair } = lookFor(p.name);
+  const { skin, hair } = lookOf(props.name);
   const colours = {
-    "--own": colorFor(p.name),
+    "--own": colorOf(props.name),
     "--skin": skin,
     "--hair": hair,
   } as CSSProperties;
@@ -38,9 +36,11 @@ export default function Face(p: FaceProps) {
         aria-hidden="true"
         focusable="false"
       >
-        <use href={`/assets/faces/${faceFile(p.name)}.svg#face`} />
+        <use href={`/assets/faces/${faceFileOf(props.name)}.svg#face`} />
       </svg>
-      {p.state && <i className={p.state} role="img" aria-label={STATE_LABELS[p.state]} />}
+      {props.state && (
+        <i className={props.state} role="img" aria-label={STATE_LABELS[props.state]} />
+      )}
     </span>
   );
 }

@@ -1,15 +1,14 @@
-import { useCallback, useRef, useState } from "react";
+import { type ChangeEvent, type ReactNode, useCallback, useRef, useState } from "react";
 import type { CopyTo, CopyView } from "../../../src/core/wire.ts";
-import { exportHref } from "../chats.ts";
+import { exportHref } from "../chat_list.ts";
+import { useDismiss, useMenuKeys } from "../shared.tsx";
 import { waysOf } from "../slips.ts";
 import Icon from "./Icon.tsx";
-import { useDismiss, useMenuKeys } from "../shared.tsx";
 
-const DISCARD =
+const DISCARD_COPY_QUESTION =
   "Throw away this task's copy of the code? What you did not bring into your folder or push is lost.";
 
-/** What the ⋯ menu sends into the open chat, as if typed there (`sure`: asks first). */
-const MENU = [
+const CHAT_COMMANDS = [
   { label: "New session", text: "/new" },
   { label: "Compact", text: "/compact" },
   {
@@ -20,186 +19,240 @@ const MENU = [
   { label: "Save as skill", text: "/learn" },
 ] as const;
 
-/** The head of the Chat pane: the open chat's title, who works on it and where (`about`), its request to merge, Stop
- *  while its turn runs, the button of the tools beside the chat, and the ⋯ menu: what can be done with the task's copy of
- *  the code (`copy`), then the chat's own items, each going through `onSend` like text typed in the chat. */
-export default function ChatHead(p: {
+type ExportFormat = "md" | "html";
+
+type ChatHeadProps = {
   title: string;
   about: string;
   selected: string;
-  /** the tools beside the chat are on screen */
-  tools: boolean;
-  /** what their button is called */
-  toolsName: string;
-  onTools: (() => void) | null; // null: it is not here
-  onStop: (() => void) | null; // null: no turn runs
-  /** the server's admin: the only one who may keep an export's secrets and personal data */
+  onStop: (() => void) | null;
   admin: boolean;
   onSend: (text: string) => void;
-  copy: CopyView | null; // null: the chat works in the project's folder
-  onCopy: (to: CopyTo | "discard") => void;
-}) {
-  const [menu, setMenu] = useState(false);
-  const [exporting, setExporting] = useState(false);
-  const [format, setFormat] = useState<"md" | "html">("md");
-  const [raw, setRaw] = useState(false);
-  const box = useRef<HTMLDivElement>(null);
-  const button = useRef<HTMLButtonElement>(null);
-  const shut = useCallback(() => {
-    setMenu(false);
+  copy: CopyView | null;
+  onCopy: (destination: CopyTo | "discard") => void;
+};
+
+type ExportChoice = {
+  isExporting: boolean;
+  setExporting: (isExporting: boolean) => void;
+  format: ExportFormat;
+  setFormat: (format: ExportFormat) => void;
+  keepSecrets: boolean;
+  setKeepSecrets: (keepSecrets: boolean) => void;
+};
+
+type ChatMenu = ExportChoice & {
+  isOpen: boolean;
+  setOpen: (isOpen: boolean) => void;
+  close: () => void;
+};
+
+function useChatMenu(menuButton: { readonly current: HTMLButtonElement | null }): ChatMenu {
+  const [isOpen, setOpen] = useState(false);
+  const [isExporting, setExporting] = useState(false);
+  const [format, setFormat] = useState<ExportFormat>("md");
+  const [keepSecrets, setKeepSecrets] = useState(false);
+  const close = useCallback((): void => {
+    setOpen(false);
     setExporting(false);
-    setRaw(false); // keeping secrets is asked for each time
-    button.current?.focus();
-  }, []);
-  useDismiss(menu, box, shut);
-  const keys = useMenuKeys(menu, shut);
+    setKeepSecrets(false);
+    menuButton.current?.focus();
+  }, [menuButton]);
+  return {
+    isOpen,
+    setOpen,
+    close,
+    isExporting,
+    setExporting,
+    format,
+    setFormat,
+    keepSecrets,
+    setKeepSecrets,
+  };
+}
+
+export default function ChatHead({
+  title,
+  about,
+  selected,
+  onStop,
+  admin,
+  onSend,
+  copy,
+  onCopy,
+}: ChatHeadProps): ReactNode {
+  const menuRoot = useRef<HTMLDivElement>(null);
+  const menuButton = useRef<HTMLButtonElement>(null);
+  const menu = useChatMenu(menuButton);
+  useDismiss(menu.isOpen, menuRoot, menu.close);
+  const menuKeys = useMenuKeys(menu.isOpen, menu.close);
   return (
     <div className="chat-head">
       <div className="chat-title">
-        <h1 title={p.title}>{p.title}</h1>
-        <small title={p.copy?.dir}>{p.about}</small>
+        <h1 title={title}>{title}</h1>
+        <small title={copy?.dir}>{about}</small>
       </div>
-      {p.copy?.pr && (
-        <a className="chat-pr" href={p.copy.pr.url} target="_blank" rel="noreferrer">
+      {copy?.pr && (
+        <a className="chat-pull-request" href={copy.pr.url} target="_blank" rel="noreferrer">
           <Icon name="git-branch" />
-          {p.copy.pr.ref}
+          {copy.pr.ref}
         </a>
       )}
-      {p.onStop && (
-        <button type="button" onClick={p.onStop}>
+      {onStop && (
+        <button type="button" onClick={onStop}>
           Stop
         </button>
       )}
-      {p.onTools && (
+      <div className="popover" ref={menuRoot}>
         <button
+          ref={menuButton}
           type="button"
-          className="ib named"
-          title={"The tools beside the chat (Ctrl+\\)"}
-          aria-label="Tools beside the chat"
-          aria-pressed={p.tools}
-          onClick={p.onTools}
-        >
-          <Icon name="panel-right" />
-          <span>{p.toolsName}</span>
-        </button>
-      )}
-      <div className="pop" ref={box}>
-        <button
-          ref={button}
-          type="button"
-          className="ib"
+          className="icon-button"
           title="More"
           aria-label="Chat menu"
           aria-haspopup="menu"
-          aria-expanded={menu}
-          onClick={() => setMenu(!menu)}
+          aria-expanded={menu.isOpen}
+          onClick={(): void => menu.setOpen(!menu.isOpen)}
         >
           <Icon name="ellipsis" />
         </button>
-        {menu && (
-          <div className="pop-panel menu" role="menu" aria-label="This chat" {...keys}>
-            <ul className="pop-list" role="none">
-              {p.copy &&
-                waysOf(p.copy).map((w) => (
-                  <li key={w.to} role="none">
-                    <button
-                      type="button"
-                      role="menuitem"
-                      onClick={() => {
-                        shut();
-                        p.onCopy(w.to);
-                      }}
-                    >
-                      <span>{w.label}</span>
-                    </button>
-                  </li>
-                ))}
-              {p.copy && (
-                <li role="none">
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      shut();
-                      if (confirm(DISCARD)) p.onCopy("discard");
-                    }}
-                  >
-                    <span>Discard this copy</span>
-                  </button>
-                </li>
-              )}
-              {MENU.map((m) => (
-                <li key={m.text} role="none">
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      shut();
-                      if (!("sure" in m) || confirm(m.sure)) p.onSend(m.text);
-                    }}
-                  >
-                    <span>{m.label}</span>
-                    <small>{m.text}</small>
-                  </button>
-                </li>
-              ))}
-              <li role="none">
-                <button
-                  type="button"
-                  role="menuitem"
-                  aria-expanded={exporting}
-                  onClick={() => setExporting(!exporting)}
-                >
-                  <span>Export…</span>
-                  <small>/export</small>
-                </button>
-              </li>
-              {exporting && (
-                <li className="export" role="none">
-                  <label>
-                    Format
-                    <select
-                      value={format}
-                      onChange={(e) => setFormat(e.target.value === "html" ? "html" : "md")}
-                    >
-                      <option value="md">Markdown</option>
-                      <option value="html">HTML page</option>
-                    </select>
-                  </label>
-                  {p.admin && (
-                    <label className="check">
-                      <input
-                        type="checkbox"
-                        checked={raw}
-                        onChange={(e) => setRaw(e.target.checked)}
-                      />
-                      Keep secrets and personal data
-                    </label>
-                  )}
-                  {raw && (
-                    <p className="export-warn" role="alert">
-                      Not redacted: the file may hold keys, tokens, addresses and phone numbers.
-                      Keep it to yourself.
-                    </p>
-                  )}
-                  <a
-                    role="menuitem"
-                    href={exportHref(p.selected, format, raw)}
-                    download
-                    onClick={() => setTimeout(shut)} // after the click has started the download
-                  >
-                    Download
-                  </a>
-                  <small>
-                    Redaction lowers the risk, it is no guarantee: read the file before you share
-                    it.
-                  </small>
-                </li>
-              )}
+        {menu.isOpen && (
+          <div className="popover-panel menu" role="menu" aria-label="This chat" {...menuKeys}>
+            <ul className="popover-list" role="none">
+              <CopyItems copy={copy} onCopy={onCopy} close={menu.close} />
+              <CommandItems onSend={onSend} close={menu.close} />
+              <ExportItems menu={menu} selected={selected} admin={admin} />
             </ul>
           </div>
         )}
       </div>
     </div>
+  );
+}
+
+type CopyItemsProps = Pick<ChatHeadProps, "copy" | "onCopy"> & { close: () => void };
+
+function CopyItems({ copy, onCopy, close }: CopyItemsProps): ReactNode {
+  if (!copy) return null;
+  return (
+    <>
+      {waysOf(copy).map((way) => (
+        <li key={way.to} role="none">
+          <button
+            type="button"
+            role="menuitem"
+            onClick={(): void => {
+              close();
+              onCopy(way.to);
+            }}
+          >
+            <span>{way.label}</span>
+          </button>
+        </li>
+      ))}
+      <li role="none">
+        <button
+          type="button"
+          role="menuitem"
+          onClick={(): void => {
+            close();
+            if (confirm(DISCARD_COPY_QUESTION)) onCopy("discard");
+          }}
+        >
+          <span>Discard this copy</span>
+        </button>
+      </li>
+    </>
+  );
+}
+
+type CommandItemsProps = Pick<ChatHeadProps, "onSend"> & { close: () => void };
+
+function CommandItems({ onSend, close }: CommandItemsProps): ReactNode {
+  return CHAT_COMMANDS.map((command) => (
+    <li key={command.text} role="none">
+      <button
+        type="button"
+        role="menuitem"
+        onClick={(): void => {
+          close();
+          if (!("sure" in command) || confirm(command.sure)) onSend(command.text);
+        }}
+      >
+        <span>{command.label}</span>
+        <small>{command.text}</small>
+      </button>
+    </li>
+  ));
+}
+
+type ExportItemsProps = { menu: ChatMenu; selected: string; admin: boolean };
+
+function ExportItems({ menu, selected, admin }: ExportItemsProps): ReactNode {
+  const { isExporting, setExporting } = menu;
+  return (
+    <>
+      <li role="none">
+        <button
+          type="button"
+          role="menuitem"
+          aria-expanded={isExporting}
+          onClick={(): void => setExporting(!isExporting)}
+        >
+          <span>Export…</span>
+          <small>/export</small>
+        </button>
+      </li>
+      {isExporting && <ExportForm menu={menu} selected={selected} admin={admin} />}
+    </>
+  );
+}
+
+function ExportForm({ menu, selected, admin }: ExportItemsProps): ReactNode {
+  const { format, setFormat, keepSecrets, setKeepSecrets, close } = menu;
+  return (
+    <li className="export" role="none">
+      <label>
+        Format
+        <select
+          value={format}
+          onChange={(event: ChangeEvent<HTMLSelectElement>): void =>
+            setFormat(event.target.value === "html" ? "html" : "md")
+          }
+        >
+          <option value="md">Markdown</option>
+          <option value="html">HTML page</option>
+        </select>
+      </label>
+      {admin && (
+        <label className="check">
+          <input
+            type="checkbox"
+            checked={keepSecrets}
+            onChange={(event: ChangeEvent<HTMLInputElement>): void =>
+              setKeepSecrets(event.target.checked)
+            }
+          />
+          Keep secrets and personal data
+        </label>
+      )}
+      {keepSecrets && (
+        <p className="export-warning" role="alert">
+          Not redacted: the file may hold keys, tokens, addresses and phone numbers. Keep it to
+          yourself.
+        </p>
+      )}
+      <a
+        role="menuitem"
+        href={exportHref(selected, format, keepSecrets)}
+        download
+        onClick={(): void => void setTimeout(close)}
+      >
+        Download
+      </a>
+      <small>
+        Redaction lowers the risk, it is no guarantee: read the file before you share it.
+      </small>
+    </li>
   );
 }

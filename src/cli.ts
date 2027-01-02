@@ -1,874 +1,64 @@
-/**
- * Run: luxebots [--port 8765]   (or: node src/cli.ts)
- *
- * The default project is `workspaces/` under the folder luxebots starts in (made if missing);
- * an editor talking to /v1/chat/completions gets a project for the workspace it names instead.
- * Harness state never lives there: see `home` (<install>/.luxebots, override LUXEBOTS_HOME).
- * Log in once from the chat box with /login.
- *
- * Credentials: every key and token luxebots keeps is in `<home>/secrets.json` (`core/secrets.ts`);
- * `luxebots secret list|set <name>|drop <name>` reads and changes it, with or without a server
- * running (the server looks at the file on its clock). Older places are moved into it at each start.
- *
- * Company server: `luxebots serve [--port 8765]` runs for many people behind a reverse proxy,
- * each with a personal key from `luxebots user add <name> [--admin]` (also `user remove <name>`,
- * `user list`). Nothing of theirs is on the server: agents work through the tools their VS Code
- * lends, and never get a tool that touches the server's disk.
- */
-import { mkdirSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import path from "node:path";
 import type { Readable, Writable } from "node:stream";
 import { setTimeout as sleep } from "node:timers/promises";
 import { parseArgs } from "node:util";
-import { AntigravityBrain, googleRoute } from "./brains/antigravity.ts";
-import { ClaudeAuth } from "./brains/auth.ts";
-import { type Brain, ByModel } from "./brains/brain.ts";
-import { ClaudeBrain } from "./brains/claude.ts";
-import { CodexBrain, openaiRoute } from "./brains/codex.ts";
-import { Meter, Metered } from "./brains/meter.ts";
-import { asEffort, EFFORTS } from "./core/domain.ts";
-import { GitConfig } from "./core/git_config.ts";
-import { home, sealHome } from "./core/home.ts";
-import { McpConfig } from "./core/mcp.ts";
-import { MobileDevices } from "./core/mobile.ts";
-import { luxebotsView, ownRelease, VERSION } from "./core/release.ts";
-import { Secrets } from "./core/secrets.ts";
-import { migrateSecrets } from "./core/secrets_migration.ts";
-import { PARALLEL, type RemoteConfig, Settings, validRemoteOrigin } from "./core/settings.ts";
+import { CORE_STOP_MS, DEFAULT_PORT } from "./core/defaults.ts";
+import { AUTO, asEffort, EFFORTS } from "./core/domain.ts";
+import { holdsOlderFieldNames, migrateFieldNames } from "./core/field_names_migration.ts";
+import { homeDir, sealHome } from "./core/home.ts";
+import { VERSION } from "./core/release.ts";
+import { type KeyState, openSecretKey, PLAIN_STORE, Secrets } from "./core/secrets.ts";
+import { type Migrated, migrateSecrets, scrubPlainCopies } from "./core/secrets_migration.ts";
+import { Settings, validRemoteOrigin } from "./core/settings.ts";
 import { Users } from "./core/users.ts";
-import type { LuxebotsView } from "./core/wire.ts";
-import { INBOX_CHAT, Inbox } from "./mail/inbox.ts";
-import { Slots, timeout } from "./std/aio.ts";
-import { errorText, resolveReal, ValueError } from "./std/compat.ts";
-import { openBrowser } from "./std/proc.ts";
-import type { ChatBridge } from "./ui/chat_apps/chat_bridge.ts";
-import { DiscordChat } from "./ui/chat_apps/discord_chat.ts";
-import type { Hub } from "./ui/chat_apps/hub.ts";
-import { SlackChat } from "./ui/chat_apps/slack_chat.ts";
-import { TelegramChat } from "./ui/chat_apps/telegram_chat.ts";
-import { EditorEndpoint } from "./ui/editor/chat.ts";
-import { EDITOR_TOOLS, type EditorTools, NO_TOOLS } from "./ui/editor/tools.ts";
-import type { RemotePolicy } from "./ui/http.ts";
-import type { Shared } from "./ui/project.ts";
-import { Projects } from "./ui/projects.ts";
-import { type App, type AppOptions, createApp } from "./ui/server.ts";
+import type { SecretRow } from "./core/wire.ts";
+import type * as Composition from "./server/compose.ts";
+import type { Composed, ComposeOptions, Parts } from "./server/compose.ts";
+import { EDITOR_TOOLS, type EditorTools } from "./server/editor/tools.ts";
+import { holdsKey, LocalAccess } from "./server/local_access.ts";
+import type { App } from "./server/server.ts";
 import {
   ClaimError,
   claimHome,
   dropRecord,
   holder,
   liveRecord,
+  recordOfOlderVersion,
   type ServerRecord,
-} from "./ui/server_record.ts";
-import { runChat } from "./ui/tui/chat.ts";
-import { ApiError, Client } from "./ui/tui/client.ts";
-import type { Terminal, TerminalInput } from "./ui/tui/screen.ts";
+} from "./server/server_record.ts";
+import type { ApiError } from "./server/tui/client.ts";
+import type { Terminal, TerminalInput } from "./server/tui/screen.ts";
+import { withTimeout } from "./std/aio.ts";
+import { errorText, InvalidValueError } from "./std/errors.ts";
+import { resolveReal } from "./std/files.ts";
+import { openBrowser } from "./std/proc.ts";
+import { accountKeyKeeper } from "./std/seal.ts";
 
-const USAGE =
-  "usage: luxebots [-h] [--version] [--port PORT] [--host ADDR] [--remote ORIGIN]... [--open] {serve,user,secret,chat} ...\n" +
-  "       luxebots serve [--port PORT] [--host ADDR]\n" +
+export type { Personal } from "./server/compose.ts";
+
+let loadedComposition: typeof Composition | null = null;
+
+async function loadComposition(): Promise<void> {
+  loadedComposition ??= await import("./server/compose.ts");
+}
+
+function composition(): typeof Composition {
+  if (loadedComposition === null) throw new Error("the composition root is not loaded yet");
+  return loadedComposition;
+}
+
+const DEFAULT_HOST: string = "127.0.0.1";
+
+const USAGE: string =
+  "usage: luxebots [-h] [--version] [--port PORT] [--host ADDR] [--remote ORIGIN]... {serve,user,secret,chat} ...\n" +
+  "       luxebots serve [--port PORT] [--host ADDR] [--open]\n" +
   "       luxebots user {add,remove,list} [name] [--admin]\n" +
   "       luxebots secret {list,set,drop} [name] [--no-check]\n" +
   "       luxebots chat [--port PORT] [--continue] [--model MODEL] [--effort EFFORT] [-p TEXT]";
 
-/** Wrong arguments: `main` prints the usage and the message, and exits 2 (argparse's `ap.error`). */
-class UsageError extends Error {}
-
-/** A personal install: its default repo, and the mailbox and chat apps if it has them. */
-export interface Personal {
-  readonly repo: string;
-  /** makes the mailbox, which posts its notes to `note` and runs on `brain`; null: none */
-  readonly inbox: ((note: (text: string) => void, brain: Brain) => Inbox) | null;
-  /** makes the chat apps, which talk back to the app through `hub`; null: none */
-  readonly bots: ((hub: Hub) => ChatBridge<string | number>[]) | null;
-  /** the owner's git hosts (`<home>/git.json`); null: a terminal chat's own app has none */
-  readonly git: GitConfig | null;
-  /** the owner's MCP servers for the agents (`<home>/mcp.json`); null: none here (tests) */
-  readonly mcp: McpConfig | null;
-  /** paired mobile devices (`<home>/mobile.json`); null: none (company server or terminal chat) */
-  readonly mobile?: MobileDevices | null;
-}
-
-/** What a process is made of: its identity, its brain, and a personal install's or a company server's own. */
-interface Parts {
-  readonly auth: ClaudeAuth;
-  readonly brain: Brain;
-  /** company server: who may use it (null: a personal install) */
-  readonly users: Users | null;
-  /** personal install (null: a company server, which never has a mailbox) */
-  readonly personal: Personal | null;
-  /** Optional chat bots for a company server (e.g. a shared Slack bot); overrides `personal.bots` when set. */
-  readonly bots?: (hub: Hub) => ChatBridge<string | number>[];
-  /** What an editor lends the agents (`LUXEBOTS_EDITOR_TOOLS`); default mcp */
-  readonly editorTools?: EditorTools;
-  /** the home's credentials, the one instance every consumer shares; default: the store of `home()` */
-  readonly secrets?: Secrets;
-  /** whether a newer luxebots is out; default: nobody asks */
-  readonly luxebots?: () => LuxebotsView;
-  /** the desktop app runs it (`--app`); default: no */
-  readonly app?: boolean;
-  /** extra browser origins allowed for remote mobile access (`--remote`), combined with `settings.json` */
-  readonly remoteOrigins?: readonly string[];
-}
-
-/** Combine persisted `settings.json` remote config with optional `--remote` CLI origins. */
-function effectiveRemote(saved: RemoteConfig, extra: readonly string[]): RemoteConfig {
-  if (extra.length === 0) return saved;
-  return { on: true, origins: [...new Set([...(saved.on ? saved.origins : []), ...extra])] };
-}
-
-/**
- * Builds everything the whole process shares and wires it: the registry of projects, the
- * mailbox and the chat apps, the editor endpoint, the hub the bots talk back through.
- * Two cycles stay as closures: the mailbox and the hub reach the projects, and the
- * projects reach the editor endpoint, only once they are called.
- */
-export function compose(
-  parts: Parts,
-  opts: Pick<AppOptions, "period" | "light" | "remote"> = {},
-): { app: App; projects: Projects } {
-  const { auth, users, personal, editorTools } = parts;
-  const settings = new Settings(path.join(home(), "settings.json"));
-  const meter = new Meter({
-    file: path.join(home(), "spend.json"),
-    daily: () => settings.dailyLimit(),
-  });
-  const brain = new Metered(parts.brain, meter);
-  const secrets = parts.secrets ?? Secrets.in(home());
-  const nothing = users ? NO_TOOLS : null; // what agents get when no editor lends tools
-  let projects: Projects;
-  const hub: Hub = {
-    current: (user = "") => projects.current(user),
-    projects: () => projects.all(),
-    // only the bridges call this: text typed in an app, not the web composer's
-    command: async (p, text, chat, opts) => {
-      await p.commands.run(text, { chat, kit: nothing, admin: opts?.admin ?? true, via: "app" });
-    },
-    known: (user = "") => projects.known(user),
-    switch: (ws, user = "") => projects.use(projects.for(user, ws)),
-    loggedIn: () => auth.loggedIn(),
-    changed: () =>
-      projects.connectionsChanged(
-        (name) => users?.all().some((u) => u.name === name && u.admin) ?? false,
-      ),
-    ...(users
-      ? {
-          user: (name: string) => users.all().find((u) => u.name === name) ?? null,
-          nothing: NO_TOOLS,
-        }
-      : {}),
-  };
-  const inbox =
-    personal?.inbox?.((text) => projects.current("").channels.alert(INBOX_CHAT, text), brain) ??
-    null;
-  const git = personal?.git ?? null;
-  const mcp = personal?.mcp ?? null;
-  const mobile = personal?.mobile ?? null;
-  const extra = parts.remoteOrigins ?? [];
-  const remote: RemotePolicy = opts.remote ?? (() => effectiveRemote(settings.remote(), extra));
-  const luxebots = parts.luxebots ?? (() => luxebotsView());
-  const botFactory = parts.bots ?? personal?.bots ?? null;
-  const apps = new Map((botFactory?.(hub) ?? []).map((b) => [b.name, b] as const));
-  // a company server serves many people: no limit of its own until its admin sets one
-  const most = users ? Number.POSITIVE_INFINITY : PARALLEL;
-  const shared: Shared = {
-    auth,
-    inbox,
-    git,
-    mcp,
-    mobile,
-    remotePolicy: users ? undefined : remote,
-    secrets,
-    apps,
-    nothing,
-    editorKit: (chat) => editor.kit(chat),
-    slots: new Slots(() => settings.parallel() ?? most),
-    meter,
-    luxebots,
-  };
-  projects = new Projects(brain, shared, personal?.repo ?? null);
-  const editor = new EditorEndpoint(
-    { projects, loggedIn: () => auth.loggedIn(), nothing },
-    { tools: editorTools ?? "mcp" },
-  );
-  if (personal) projects.for("", ""); // the default project exists from the start
-  const shell = { nothing, meter, luxebots, app: parts.app ?? false };
-  const server = { projects, auth, inbox, git, mcp, mobile, secrets, apps, ...shell };
-  const app = createApp(server, editor, {
-    ...opts,
-    ...(users ? { users } : { remote }),
-  });
-  return { app, projects };
-}
-
-/**
- * `LUXEBOTS_EDITOR_TOOLS` as a mode (unset or empty: the endpoint's default, `mcp`). A word that
- * is no mode is a usage error: it must not pass for `wrap`. Exported for its test only.
- */
-export function editorToolsOf(value: string | undefined): EditorTools | undefined {
-  if (value === undefined || value === "") return undefined;
-  const mode = EDITOR_TOOLS.find((m) => m === value);
-  if (mode === undefined) {
-    const choices = EDITOR_TOOLS.map((m) => `'${m}'`).join(", ");
-    throw new UsageError(
-      `LUXEBOTS_EDITOR_TOOLS: invalid choice: '${value}' (choose from ${choices})`,
-    );
-  }
-  return mode;
-}
-
-/** The identity every `luxebots` shares: where its state is, who it signs in as, and where the cost of its sessions is kept. */
-function identity(secrets: Secrets) {
-  const root = home();
-  return {
-    root,
-    auth: new ClaudeAuth(path.join(root, "claude"), { secrets }),
-    ledger: path.join(root, "session_costs.json"),
-  };
-}
-
-/** What a personal install (and a terminal chat's app) is made of: its identity, its MCP servers, and Claude with the roles that only read going to Codex or Antigravity. */
-function personalBase(secrets: Secrets) {
-  const { root, auth, ledger } = identity(secrets);
-  const mcp = new McpConfig(path.join(root, "mcp.json"), secrets);
-  const claude = new ClaudeBrain({ env: () => auth.runEnv(), cli: auth.cli, ledger, mcp });
-  const brain = new ByModel(claude, [
-    openaiRoute(new CodexBrain(secrets)),
-    googleRoute(new AntigravityBrain(root, secrets)),
-  ]);
-  return { root, auth, mcp, brain };
-}
-
-/** `LUXEBOTS_EDITOR_TOOLS`, read once for every request; `compose` defaults it. */
-const editorToolsFromEnv = () => editorToolsOf(process.env.LUXEBOTS_EDITOR_TOOLS);
-
-/** `luxebots serve`: a company server, whose chat bot (if any) is Slack's. */
-function serverParts(users: Users, secrets: Secrets): Parts {
-  const { root, auth, ledger } = identity(secrets);
-  // No OpenAI and no Google: their CLIs would read this machine's disk, on the owner's sign-in.
-  const claude = new ClaudeBrain({
-    env: () => auth.runEnv(),
-    cli: auth.cli,
-    disk: false,
-    ledger,
-  });
-  const brain = new ByModel(claude, [openaiRoute(null), googleRoute(null)]);
-  const bots = (hub: Hub) => [new SlackChat(root, hub, { secrets })];
-  return {
-    auth,
-    brain,
-    users,
-    personal: null,
-    bots,
-    editorTools: editorToolsFromEnv(),
-    secrets,
-    luxebots: ownRelease(),
-  };
-}
-
-/** A terminal chat's app: the folder it runs in, and no mailbox or chat app. */
-function chatParts(secrets: Secrets, repo: string): Parts {
-  const { auth, mcp, brain } = personalBase(secrets);
-  return {
-    auth,
-    brain,
-    users: null,
-    personal: { repo, inbox: null, bots: null, git: null, mcp, mobile: null },
-    editorTools: editorToolsFromEnv(),
-    secrets,
-  };
-}
-
-/** The default `luxebots`: a personal install over `workspaces/`, with its mailbox and chat apps. */
-function personalParts(secrets: Secrets): Parts {
-  const { root, auth, mcp, brain } = personalBase(secrets);
-  const repo = path.join(process.cwd(), "workspaces");
-  mkdirSync(repo, { recursive: true });
-  // another app is one more bridge in this list
-  const bots = (hub: Hub) => [
-    new TelegramChat(root, hub, { secrets }),
-    new DiscordChat(root, hub, { secrets }),
-    new SlackChat(root, hub, { secrets }),
-  ];
-  const personal = {
-    repo,
-    inbox: (note: (text: string) => void, metered: Brain) =>
-      new Inbox(root, metered, note, { secrets }),
-    bots,
-    git: new GitConfig(path.join(root, "git.json"), { secrets }),
-    mcp,
-    mobile: new MobileDevices({ file: path.join(root, "mobile.json"), secrets }),
-  };
-  return {
-    auth,
-    brain,
-    users: null,
-    personal,
-    editorTools: editorToolsFromEnv(),
-    secrets,
-    luxebots: ownRelease(),
-  };
-}
-
-/** `luxebots user ...`: what it prints. */
-function runUser(
-  users: Users,
-  action: string | undefined,
-  name: string | undefined,
-  admin: boolean,
-): string {
-  if (action === undefined || !["add", "remove", "list"].includes(action)) {
-    throw new UsageError(
-      `argument action: invalid choice: '${action ?? ""}' (choose from 'add', 'remove', 'list')`,
-    );
-  }
-  if (action === "list") {
-    return users
-      .all()
-      .map((u) => `${u.name}${u.admin ? " (admin)" : ""}`)
-      .join("\n");
-  }
-  if (!name) throw new UsageError(`user ${action} needs a name`);
-  if (action === "remove") return users.remove(name) ? "removed" : `no user ${name}`;
-  try {
-    const key = users.add(name, admin);
-    return `${name}: ${key}\nShown once. It goes in \`apiKey\` of their VS Code model.`;
-  } catch (e) {
-    if (e instanceof ValueError) throw new UsageError(e.message);
-    throw e;
-  }
-}
-
-/** What `luxebots secret` talks through: the store, and where the value comes from and the lines go. */
-export interface SecretDeps {
-  secrets: Secrets;
-  input: Readable & Partial<Pick<NodeJS.ReadStream, "isTTY" | "setRawMode">>;
-  out: Writable;
-  err: Writable;
-}
-
-/** One line from a terminal without echoing it: what a key is typed in. */
-function promptHidden(input: SecretDeps["input"], err: Writable, label: string): Promise<string> {
-  const { promise, resolve, reject } = Promise.withResolvers<string>();
-  let value = "";
-  err.write(`${label}: `);
-  input.setRawMode?.(true);
-  input.resume();
-  input.setEncoding("utf-8");
-  const done = () => {
-    input.setRawMode?.(false);
-    input.pause();
-    input.off("data", onData);
-    err.write("\n");
-  };
-  const onData = (chunk: string) => {
-    for (const ch of chunk) {
-      if (ch === "\r" || ch === "\n") {
-        done();
-        return resolve(value);
-      }
-      if (ch === "\u0003") {
-        done();
-        return reject(new Error("cancelled"));
-      }
-      value = ch === "\u007f" || ch === "\b" ? value.slice(0, -1) : value + ch;
-    }
-  };
-  input.on("data", onData);
-  return promise;
-}
-
-/**
- * `luxebots secret list|set <name>|drop <name>`: its exit code. The value of `set` comes from
- * stdin, never from the arguments (a hidden prompt on a terminal); a known name is checked the
- * way the web UI checks it unless `noCheck`. No line it writes holds a value.
- */
-export async function runSecret(
-  action: string | undefined,
-  name: string | undefined,
-  noCheck: boolean,
-  d: SecretDeps,
-): Promise<number> {
-  if (action === undefined || !["list", "set", "drop"].includes(action)) {
-    throw new UsageError(
-      `argument action: invalid choice: '${action ?? ""}' (choose from 'list', 'set', 'drop')`,
-    );
-  }
-  if (action === "list") {
-    const rows = d.secrets.list();
-    const width = Math.max(...rows.map((r) => r.name.length));
-    for (const r of rows) {
-      const state = r.needs_reset
-        ? "needs to be set again"
-        : r.set
-          ? `set, updated ${r.updated_at || "-"}, verified ${r.verified_at ?? "-"}`
-          : "not set";
-      d.out.write(`${r.name.padEnd(width)}  ${r.label}: ${state}\n`);
-    }
-    return 0;
-  }
-  if (!name) throw new UsageError(`secret ${action} needs a name`);
-  if (action === "drop") {
-    d.out.write(d.secrets.drop(name) ? `${name} dropped\n` : `${name} was not set\n`);
-    return 0;
-  }
-  try {
-    d.secrets.known(name);
-  } catch (e) {
-    throw new UsageError(errorText(e));
-  }
-  try {
-    const value = d.input.isTTY ? await promptHidden(d.input, d.err, name) : await readAll(d.input);
-    await d.secrets.put(name, value.trim(), { check: !noCheck });
-  } catch (e) {
-    d.err.write(`luxebots: ${errorText(e)}\n`);
-    return 1;
-  }
-  const verified = d.secrets.list().find((r) => r.name === name)?.verified_at;
-  d.out.write(`${name} set${verified ? " (checked)" : ""}\n`);
-  return 0;
-}
-
-/** The port the server listens on unless told otherwise. */
-const DEFAULT_PORT = 8765;
-
-/** The address the server binds to unless told otherwise. */
-const DEFAULT_HOST = "127.0.0.1";
-
-/**
- * Listen on `port` (it rejects when the port is taken), claim the home (`HomeTaken` when a
- * live record names another process), and only then start the app's lifespan: a process that
- * loses the claim has picked up no work. Once it listens, the home's record says this process
- * holds the app, until the server closes. A request that comes before `start` is answered: its
- * project is built when asked for, and `start` leaves a built one as it is.
- */
-async function bind(
-  app: App,
-  port: number,
-  kind: ServerRecord["kind"],
-  host = DEFAULT_HOST,
-): Promise<Server> {
-  const server = createServer(app.handler);
-  const listening = Promise.withResolvers<void>();
-  server.once("error", listening.reject);
-  server.listen(port, host, listening.resolve);
-  await listening.promise;
-  const at = server.address();
-  const { pid } = process;
-  const end = async () => {
-    server.close();
-    server.closeAllConnections();
-    await app.stop(); // what a request started meanwhile
-  };
-  try {
-    await claimHome({ pid, port: typeof at === "object" && at ? at.port : port, kind });
-  } catch (e) {
-    // a live record names another process: it keeps the home, this app was one too many
-    await end();
-    throw e;
-  }
-  const drop = () => dropRecord(pid);
-  process.once("exit", drop);
-  server.once("close", () => {
-    process.off("exit", drop);
-    drop();
-  });
-  try {
-    await app.start();
-  } catch (e) {
-    await end();
-    throw e;
-  }
-  return server;
-}
-
-/** End the process with `code` once stdout and stderr are flushed: exit() runs the SDK's exit handler, which kills its child `claude` processes. */
-async function flushAndExit(code: number): Promise<never> {
-  for (const out of [process.stdout, process.stderr]) {
-    const flushed = Promise.withResolvers<void>();
-    out.write("", () => flushed.resolve());
-    await flushed.promise;
-  }
-  return process.exit(code);
-}
-
-/**
- * On SIGINT, SIGTERM and SIGHUP: run `stop`, then end the process with `code`. Answers the
- * function that takes the handlers off. exit() runs the SDK's exit handler, which kills its child
- * `claude` processes.
- */
-function onSignals(stop: () => Promise<void>, code: number): () => void {
-  let leaving = false;
-  const leave = () => {
-    if (leaving) return;
-    leaving = true;
-    void stop().then(() => process.exit(code));
-  };
-  const names = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
-  for (const name of names) process.on(name, leave);
-  return () => {
-    for (const name of names) process.off(name, leave);
-  };
-}
-
-/** `bind` as the server, and the signals stop both and end the process. */
-async function listen(app: App, port: number, host = DEFAULT_HOST): Promise<Server> {
-  const server = await bind(app, port, "server", host);
-  onSignals(async () => {
-    await shutdown(server, () => app.stop());
-    dropRecord(process.pid);
-  }, 0);
-  return server;
-}
-
-/** What `luxebots chat` talks through: a terminal, and the app to build when nothing answers. */
-export interface ChatDeps {
-  input: TerminalInput;
-  output: Terminal;
-  err: Writable;
-  env: NodeJS.ProcessEnv;
-  /** the folder the chat works in */
-  cwd: string;
-  /** builds the app this process runs when no one does: the real light one, or a test's */
-  build: () => App;
-  /** the port to use when none is named and the home's record has no live app (default 8765) */
-  fallbackPort?: number;
-}
-
-export interface ChatArgs {
-  /** the port to use; undefined: where the home's record says the app is, else the default */
-  port?: number;
-  resume: boolean;
-  model?: string;
-  effort?: string;
-  /** print mode: this message, one turn, then exit */
-  print?: string;
-}
-
-/** Whether luxebots is on `port`: null when it is; else why not (an `ApiError`: something answers; any other error: nothing does). */
-async function look(port: number, repo: string): Promise<unknown> {
-  try {
-    const status = await new Client(`http://127.0.0.1:${port}`, repo).status();
-    return typeof status?.repo === "string" ? null : new ApiError(0, "not luxebots");
-  } catch (e) {
-    return e;
-  }
-}
-
-/**
- * The port to go to when the one this chat could not listen on is taken: the live record's (a
- * chat that started at the same moment, or the server), or `port` itself when luxebots answers
- * there (a server older than the record). Null: it is taken by something else.
- */
-async function rival(port: number, named: boolean, repo: string): Promise<number | null> {
-  const end = Date.now() + 3000;
-  do {
-    const live = named ? null : await liveRecord();
-    if (live) return live.port;
-    const seen = await look(port, repo);
-    if (seen === null) return port;
-    if (seen instanceof ApiError) return null;
-    await sleep(100);
-  } while (Date.now() < end);
-  return null;
-}
-
-/**
- * `luxebots chat`: a terminal chat on the app of this home. Without a port it goes where the
- * home's record says the app runs; with none live, or when nothing answers on the port, this
- * process builds the light app and listens on it (and records it), and stops it on exit, with
- * the turns and runs its requests started (`App.stop`). A
- * company server (401) is not supported: a terminal has no personal key to send. Its exit code.
- */
-export async function chat(a: ChatArgs, d: ChatDeps): Promise<number> {
-  const repo = resolveReal(d.cwd);
-  let port = a.port ?? (await liveRecord())?.port ?? d.fallbackPort ?? DEFAULT_PORT;
-  let found = await look(port, repo);
-  let own: { app: App; server: Server } | null = null;
-  if (found !== null && !(found instanceof ApiError)) {
-    // nothing answers where it was told to look: but a live app of this home is elsewhere
-    const elsewhere = a.port === undefined ? null : await liveRecord();
-    if (elsewhere !== null && elsewhere.port !== a.port) {
-      d.err.write(`luxebots chat: this home is served on port ${elsewhere.port}: drop --port\n`);
-      return 1;
-    }
-    // nothing answers: this process is the server
-    const sealed = sealHome();
-    if (sealed) d.err.write(`luxebots chat: ${sealed}\n`);
-    const app = d.build();
-    try {
-      own = { app, server: await bind(app, port, "chat") };
-      found = null;
-      d.err.write(`luxebots chat: nothing answered on port ${port}: the app runs here\n`);
-    } catch (err) {
-      // another chat may have started at the same moment, or an older server holds the port
-      const other = await rival(port, a.port !== undefined, repo);
-      if (other === null) {
-        d.err.write(`luxebots chat: cannot listen on port ${port}: ${errorText(err)}\n`);
-        return 1;
-      }
-      port = other;
-      found = await look(port, repo);
-    }
-  }
-  if (found !== null) {
-    d.err.write(
-      found instanceof ApiError && found.status === 401
-        ? `luxebots chat: port ${port} is a company server, which is not supported yet\n`
-        : found instanceof ApiError
-          ? `luxebots chat: port ${port} is not a luxebots server (${found.message})\n`
-          : `luxebots chat: cannot reach port ${port}: ${errorText(found)}\n`,
-    );
-    return 1;
-  }
-  const mine = own;
-  const stopServer = async () => {
-    if (!mine) return;
-    await shutdown(mine.server, () => mine.app.stop());
-    dropRecord(process.pid); // not left to the close event, which comes later
-  };
-  const offSignals = onSignals(stopServer, 130);
-  try {
-    return await runChat({
-      client: new Client(`http://127.0.0.1:${port}`, repo),
-      input: d.input,
-      output: d.output,
-      err: d.err,
-      env: d.env,
-      model: a.model,
-      effort: a.effort,
-      resume: a.resume,
-      print: a.print,
-    });
-  } finally {
-    offSignals();
-    await stopServer();
-  }
-}
-
-/** The app a terminal chat runs when none runs: the light one, over the folder the chat works in. */
-export function chatApp(cwd: string): { app: App; projects: Projects } {
-  return compose(chatParts(Secrets.in(home()), cwd), { light: true });
-}
-
-/** All of `stream`, as text. */
-async function readAll(stream: Readable): Promise<string> {
-  let text = "";
-  for await (const chunk of stream.setEncoding("utf-8")) text += chunk;
-  return text;
-}
-
-/** The arguments as `parseArgs` reads them; what it refuses is a usage error. */
-function parse(argv: string[]) {
-  try {
-    return parseArgs({ args: argv, options: OPTIONS, allowPositionals: true });
-  } catch (e) {
-    throw new UsageError(errorText(e));
-  }
-}
-
-/** The home's store, once what older versions kept elsewhere is in it; what the migration reports goes to stderr. */
-async function moved(): Promise<Secrets> {
-  const root = home();
-  const secrets = Secrets.in(root);
-  await migrateSecrets(root, secrets);
-  return secrets;
-}
-
-type Values = ReturnType<typeof parse>["values"];
-
-/** `luxebots chat`: the terminal chat, on this home's app or one it builds. */
-async function chatCommand(values: Values, port: number): Promise<number> {
-  const effort = values.effort;
-  if (effort !== undefined && asEffort(effort) === null) {
-    const choices = EFFORTS.map((e) => `'${e}'`).join(", ");
-    throw new UsageError(`argument --effort: invalid choice: '${effort}' (choose from ${choices})`);
-  }
-  let owned = false;
-  const code = await chat(
-    {
-      port: values.port === undefined ? undefined : port,
-      resume: values.continue,
-      model: values.model,
-      effort,
-      print: values.print ?? (process.stdin.isTTY ? undefined : await readAll(process.stdin)),
-    },
-    {
-      input: process.stdin,
-      output: process.stdout,
-      err: process.stderr,
-      env: process.env,
-      cwd: process.cwd(),
-      build: () => {
-        owned = true;
-        return chatApp(process.cwd()).app;
-      },
-    },
-  );
-  // The app stopped its runs, but a child process of one may outlive that: end the process as
-  // the signal path does, once what was written is out.
-  if (owned) await flushAndExit(code);
-  return code;
-}
-
-/** Brackets raw IPv6 literals when formatting a host into an `http://` URL. */
 export function formatHost(host: string): string {
   return host.includes(":") && !host.startsWith("[") ? `[${host}]` : host;
-}
-
-/**
- * `luxebots` and `luxebots serve`: the app of this home (`build` makes what it is made of, once
- * nobody else serves the home), until a signal ends it. `open`: the page is opened in the
- * browser once it listens, or at once when this home's app already runs.
- */
-async function serve(
-  build: () => Parts,
-  port: number,
-  open: boolean,
-  host = DEFAULT_HOST,
-): Promise<number> {
-  const live = await liveRecord();
-  if (live && open) {
-    openBrowser(`http://127.0.0.1:${live.port}`);
-    return 0;
-  }
-  if (live) {
-    console.error(`luxebots: this home is already served by ${holder(live)}`);
-    return 1;
-  }
-  const sealed = sealHome();
-  if (sealed) console.error(`luxebots: ${sealed}`);
-  const parts = build();
-  const { app } = compose(parts);
-  const root = home();
-  const browserHost = host === "0.0.0.0" || host === "::" ? "127.0.0.1" : host;
-  const shownHost = formatHost(host);
-  console.log(
-    parts.personal
-      ? `repo ${resolveReal(parts.personal.repo)}\nhome ${root}\nhttp://${shownHost}:${port}`
-      : `company server\nhome ${root}\nhttp://${shownHost}:${port}`,
-  );
-  if (parts.personal !== null) {
-    const active = effectiveRemote(
-      new Settings(path.join(root, "settings.json")).remote(),
-      parts.remoteOrigins ?? [],
-    );
-    if (active.on) {
-      console.error(
-        `luxebots: remote mobile access is ON for origins [${active.origins.join(", ")}] ` +
-          "(E2E encrypted on /api/mobile/*; local routes remain loopback-only)",
-      );
-    }
-  }
-  try {
-    await listen(app, port, host);
-  } catch (e) {
-    const taken = (e as NodeJS.ErrnoException).code === "EADDRINUSE";
-    if (!taken && !(e instanceof ClaimError)) throw e;
-    // the port is another program's; or another process claimed the home, or kept taking it, while this one started
-    console.error(
-      `luxebots: ${taken ? `port ${port} is taken by another program: close it, or choose another port with --port` : errorText(e)}`,
-    );
-    return 1;
-  }
-  // the first look at what is new, so the page that opens knows
-  parts.luxebots?.();
-  void parts.auth.cli.view();
-  if (open) openBrowser(`http://${formatHost(browserHost)}:${port}`);
-  return 0;
-}
-
-async function run(argv: string[]): Promise<number> {
-  const { values, positionals } = parse(argv);
-  if (values.help) {
-    console.log(USAGE);
-    return 0;
-  }
-  if (values.version) {
-    console.log(`luxebots ${VERSION}`);
-    return 0;
-  }
-  const [cmd, ...rest] = positionals;
-  if (cmd !== undefined && !["serve", "user", "secret", "chat"].includes(cmd)) {
-    throw new UsageError(
-      `argument cmd: invalid choice: '${cmd}' (choose from 'serve', 'user', 'secret', 'chat')`,
-    );
-  }
-  const port = values.port === undefined ? DEFAULT_PORT : Number(values.port);
-  if (!Number.isInteger(port)) {
-    throw new UsageError(`argument --port: invalid int value: '${values.port}'`);
-  }
-  const rawHost = values.host;
-  if (rawHost !== undefined && rawHost.trim() === "") {
-    throw new UsageError("argument --host: cannot be empty");
-  }
-  const host = rawHost?.trim() ?? DEFAULT_HOST;
-  const remoteOrigins: string[] = [];
-  for (const raw of values.remote ?? []) {
-    const valid = validRemoteOrigin(raw);
-    if (valid === null) {
-      throw new UsageError(
-        `argument --remote: invalid origin '${raw}' (use https://..., http://localhost[:port], http://127.0.0.1[:port], http://[::1][:port], or *)`,
-      );
-    }
-    remoteOrigins.push(valid);
-  }
-
-  // before anything reads a credential, whatever an older luxebots kept elsewhere moves into the store
-  const secrets = cmd === "user" ? null : await moved();
-  if (cmd === "chat") return chatCommand(values, port);
-  const users = new Users(path.join(home(), "users.json"));
-  if (cmd === "user") {
-    console.log(runUser(users, rest[0], rest[1], values.admin));
-    return 0;
-  }
-  if (cmd === "secret" && secrets) {
-    const closed = sealHome();
-    if (closed) console.error(`luxebots: ${closed}`);
-    return runSecret(rest[0], rest[1], values["no-check"], {
-      secrets,
-      input: process.stdin,
-      out: process.stdout,
-      err: process.stderr,
-    });
-  }
-  const store = secrets ?? Secrets.in(home());
-  if (cmd !== "serve")
-    return serve(
-      () => ({ ...personalParts(store), app: values.app, remoteOrigins }),
-      port,
-      values.open,
-      host,
-    );
-  if (users.all().length === 0)
-    throw new UsageError("no users yet: luxebots user add <name> --admin");
-  return serve(() => serverParts(users, store), port, values.open, host);
-}
-
-/** The command line: runs `argv` (without `node` and the script), answers the exit code. */
-export async function main(argv: string[]): Promise<number> {
-  try {
-    return await run(argv);
-  } catch (e) {
-    if (!(e instanceof UsageError)) throw e;
-    console.error(`${USAGE}\nluxebots: error: ${e.message}`);
-    return 2;
-  }
-}
-
-/**
- * Stop listening and drop every connection, then wait for `stop` (the app's background work,
- * which can be a model run of minutes) for `ms` at most: Ctrl+C must end the process.
- */
-export async function shutdown(
-  server: Server,
-  stop: () => Promise<void>,
-  ms = 5000,
-): Promise<void> {
-  server.close();
-  server.closeAllConnections();
-  await timeout(stop(), ms).catch(() => undefined);
 }
 
 const OPTIONS = {
@@ -882,9 +72,778 @@ const OPTIONS = {
   print: { type: "string", short: "p" },
   "no-check": { type: "boolean", default: false },
   open: { type: "boolean", default: false },
-  app: { type: "boolean", default: false }, // the desktop app's own: its window is the interface, a browser a chat channel
   version: { type: "boolean", default: false },
   help: { type: "boolean", short: "h", default: false },
 } as const;
 
+const RIVAL_WAIT_MS: number = 3000;
+const RIVAL_POLL_MS: number = 100;
+const INTERRUPTED_EXIT_CODE: number = 130;
+
+class UsageError extends Error {}
+
+class StartRefused extends Error {}
+
+const START_REFUSED_EXIT_CODE: number = 1;
+
+export function compose(parts: Parts, options: ComposeOptions = {}): Composed {
+  return composition().compose(parts, options);
+}
+
+export function editorToolsOf(value: string | undefined): EditorTools | undefined {
+  if (value === undefined || value === "") return undefined;
+  const mode: EditorTools | undefined = EDITOR_TOOLS.find((known) => known === value);
+  if (mode === undefined) {
+    throw new UsageError(invalidChoice("LUXEBOTS_EDITOR_TOOLS", value, EDITOR_TOOLS));
+  }
+  return mode;
+}
+
+function invalidChoice(argument: string, value: string, choices: readonly string[]): string {
+  const listed: string = choices.map((choice) => `'${choice}'`).join(", ");
+  return `${argument}: invalid choice: '${value}' (choose from ${listed})`;
+}
+
+function chosen<Choice extends string>(
+  argument: string,
+  value: string | undefined,
+  choices: readonly Choice[],
+): Choice {
+  const choice: Choice | undefined = choices.find((known) => known === value);
+  if (choice === undefined) {
+    throw new UsageError(invalidChoice(argument, value ?? "", choices));
+  }
+  return choice;
+}
+
+const editorToolsFromEnv = (): EditorTools | undefined =>
+  editorToolsOf(process.env.LUXEBOTS_EDITOR_TOOLS);
+
+interface UserCommand {
+  readonly action: string | undefined;
+  readonly name: string | undefined;
+  readonly isAdmin: boolean;
+}
+
+function addUser(users: Users, name: string, isAdmin: boolean): string {
+  try {
+    const key: string = users.add(name, { admin: isAdmin });
+    return `${name}: ${key}\nShown once. It goes in \`apiKey\` of their VS Code model.`;
+  } catch (error) {
+    if (error instanceof InvalidValueError) throw new UsageError(error.message);
+    throw error;
+  }
+}
+
+function runUser(users: Users, command: UserCommand): string {
+  const action = chosen("argument action", command.action, ["add", "remove", "list"]);
+  if (action === "list") {
+    return users
+      .all()
+      .map((user) => `${user.name}${user.admin ? " (admin)" : ""}`)
+      .join("\n");
+  }
+  const { name } = command;
+  if (!name) throw new UsageError(`user ${action} needs a name`);
+  if (action === "remove") return users.remove(name) ? "removed" : `no user ${name}`;
+  return addUser(users, name, command.isAdmin);
+}
+
+export interface SecretDeps {
+  secrets: Secrets;
+  input: Readable & Partial<Pick<NodeJS.ReadStream, "isTTY" | "setRawMode">>;
+  output: Writable;
+  errorOutput: Writable;
+}
+
+const CANCEL_KEY: string = "\u0003";
+const ERASE_KEYS: readonly string[] = ["\u007f", "\b"];
+const ENTER_KEYS: readonly string[] = ["\r", "\n"];
+
+function promptHidden(input: SecretDeps["input"], err: Writable, label: string): Promise<string> {
+  const { promise, resolve, reject } = Promise.withResolvers<string>();
+  let value: string = "";
+  err.write(`${label}: `);
+  input.setRawMode?.(true);
+  input.resume();
+  input.setEncoding("utf-8");
+  const finish = (): void => {
+    input.setRawMode?.(false);
+    input.pause();
+    input.off("data", onData);
+    err.write("\n");
+  };
+  const onData = (chunk: string): void => {
+    for (const character of chunk) {
+      if (ENTER_KEYS.includes(character)) {
+        finish();
+        resolve(value);
+        return;
+      }
+      if (character === CANCEL_KEY) {
+        finish();
+        reject(new Error("cancelled"));
+        return;
+      }
+      value = ERASE_KEYS.includes(character) ? value.slice(0, -1) : value + character;
+    }
+  };
+  input.on("data", onData);
+  return promise;
+}
+
+function secretState(row: SecretRow): string {
+  if (row.needsReset) return "needs to be set again";
+  if (!row.set) return "not set";
+  return `set, updated ${row.updatedAt || "-"}, verified ${row.verifiedAt ?? "-"}`;
+}
+
+function listSecrets({ secrets, output }: SecretDeps): number {
+  const rows: SecretRow[] = secrets.list();
+  const width: number = Math.max(...rows.map((row) => row.name.length));
+  for (const row of rows) {
+    output.write(`${row.name.padEnd(width)}  ${row.label}: ${secretState(row)}\n`);
+  }
+  return 0;
+}
+
+function assertKnownSecret(secrets: Secrets, name: string): void {
+  try {
+    secrets.knownOrThrow(name);
+  } catch (error) {
+    throw new UsageError(errorText(error));
+  }
+}
+
+async function setSecret(
+  name: string,
+  options: { isChecked: boolean },
+  dependencies: SecretDeps,
+): Promise<number> {
+  const { secrets, input, output, errorOutput } = dependencies;
+  assertKnownSecret(secrets, name);
+  try {
+    const value: string = input.isTTY
+      ? await promptHidden(input, errorOutput, name)
+      : await readAll(input);
+    await secrets.put(name, value.trim(), { check: options.isChecked });
+  } catch (error) {
+    errorOutput.write(`luxebots: ${errorText(error)}\n`);
+    return 1;
+  }
+  const verified = secrets.list().find((row) => row.name === name)?.verifiedAt;
+  output.write(`${name} set${verified ? " (checked)" : ""}\n`);
+  return 0;
+}
+
+export async function runSecret(
+  action: string | undefined,
+  name: string | undefined,
+  noCheck: boolean,
+  dependencies: SecretDeps,
+): Promise<number> {
+  const command = chosen("argument action", action, ["list", "set", "drop"]);
+  if (command === "list") return listSecrets(dependencies);
+  if (!name) throw new UsageError(`secret ${command} needs a name`);
+  if (command === "set") return setSecret(name, { isChecked: !noCheck }, dependencies);
+  const { secrets, output } = dependencies;
+  output.write(secrets.drop(name) ? `${name} dropped\n` : `${name} was not set\n`);
+  return 0;
+}
+
+async function startOrEnd(app: App, server: Server): Promise<void> {
+  try {
+    await app.start();
+  } catch (error) {
+    await endApp(app, server);
+    throw error;
+  }
+}
+
+async function endApp(app: App, server: Server): Promise<void> {
+  server.close();
+  server.closeAllConnections();
+  await app.stop();
+}
+
+async function listeningServer(
+  app: App,
+  port: number,
+  host: string = DEFAULT_HOST,
+): Promise<Server> {
+  const server: Server = createServer(app.handler);
+  const listening = Promise.withResolvers<void>();
+  server.once("error", listening.reject);
+  server.listen(port, host, listening.resolve);
+  await listening.promise;
+  server.off("error", listening.reject);
+  server.on("error", (error) => console.error(error));
+  return server;
+}
+
+async function bind(
+  app: App,
+  port: number,
+  kind: ServerRecord["kind"],
+  host: string = DEFAULT_HOST,
+): Promise<Server> {
+  const server: Server = await listeningServer(app, port, host);
+  const address = server.address();
+  const { pid } = process;
+  const boundPort: number = typeof address === "object" && address ? address.port : port;
+  try {
+    await claimHome({ pid, port: boundPort, kind });
+  } catch (error) {
+    await endApp(app, server);
+    throw error;
+  }
+  const drop = (): void => dropRecord(pid);
+  process.once("exit", drop);
+  server.once("close", () => {
+    process.off("exit", drop);
+    drop();
+  });
+  await startOrEnd(app, server);
+  return server;
+}
+
+async function flushAndExit(code: number): Promise<never> {
+  for (const out of [process.stdout, process.stderr]) {
+    const flushed = Promise.withResolvers<void>();
+    out.write("", () => flushed.resolve());
+    await flushed.promise;
+  }
+  return process.exit(code);
+}
+
+function onSignals(stop: () => Promise<void>, code: number): () => void {
+  let isLeaving: boolean = false;
+  const leave = (): void => {
+    if (isLeaving) return;
+    isLeaving = true;
+    void stop().then(() => process.exit(code));
+  };
+  const names = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
+  for (const name of names) process.on(name, leave);
+  return (): void => {
+    for (const name of names) process.off(name, leave);
+  };
+}
+
+async function listen(app: App, port: number, host: string = DEFAULT_HOST): Promise<Server> {
+  const server: Server = await bind(app, port, "server", host);
+  onSignals(async () => {
+    await shutdown(server, () => app.stop());
+    dropRecord(process.pid);
+  }, 0);
+  return server;
+}
+
+export interface ChatDeps {
+  input: TerminalInput;
+  output: Terminal;
+  errorOutput: Writable;
+  env: NodeJS.ProcessEnv;
+  cwd: string;
+  build: () => App | Promise<App>;
+  accessKey: () => string | Promise<string>;
+  fallbackPort?: number;
+}
+
+export interface ChatArgs {
+  port?: number;
+  resume: boolean;
+  model?: string;
+  effort?: string;
+  print?: string;
+}
+
+type Probe =
+  | { readonly found: "luxebots" }
+  | { readonly found: "other"; readonly error: ApiError }
+  | { readonly found: "nothing"; readonly error: unknown };
+
+interface Target {
+  readonly port: number;
+  readonly repo: string;
+  readonly key: string;
+}
+
+async function probeServer({ port, repo, key }: Target): Promise<Probe> {
+  const { ApiError: ServerError, Client } = await import("./server/tui/client.ts");
+  try {
+    if (!(await holdsKey({ port, key }))) {
+      return { found: "other", error: new ServerError(0, "it does not hold this home's key") };
+    }
+    const status = await new Client(`http://127.0.0.1:${port}`, repo, { key }).status();
+    return typeof status?.project === "string"
+      ? { found: "luxebots" }
+      : { found: "other", error: new ServerError(0, "not luxebots") };
+  } catch (error) {
+    return error instanceof ServerError ? { found: "other", error } : { found: "nothing", error };
+  }
+}
+
+async function rivalPort(
+  target: Target,
+  options: { isPortNamed: boolean },
+): Promise<number | null> {
+  const end: number = Date.now() + RIVAL_WAIT_MS;
+  do {
+    const live: ServerRecord | null = options.isPortNamed ? null : await liveRecord();
+    if (live) return live.port;
+    const probe: Probe = await probeServer(target);
+    if (probe.found === "luxebots") return target.port;
+    if (probe.found === "other") return null;
+    await sleep(RIVAL_POLL_MS);
+  } while (Date.now() < end);
+  return null;
+}
+
+interface OwnApp {
+  readonly app: App;
+  readonly server: Server;
+}
+
+interface Joined {
+  readonly port: number;
+  readonly own: OwnApp | null;
+  readonly key: string;
+}
+
+interface Attempt {
+  readonly port: number;
+  readonly own: OwnApp | null;
+  readonly probe: Probe;
+}
+
+async function startOwnApp(
+  args: ChatArgs,
+  dependencies: ChatDeps,
+  target: Target,
+): Promise<Attempt | null> {
+  const { port } = target;
+  const { errorOutput } = dependencies;
+  const elsewhere: ServerRecord | null = args.port === undefined ? null : await liveRecord();
+  if (elsewhere !== null && elsewhere.port !== args.port) {
+    errorOutput.write(
+      `luxebots chat: this home is served on port ${elsewhere.port}: drop --port\n`,
+    );
+    return null;
+  }
+  await loadComposition();
+  const app: App = await dependencies.build();
+  try {
+    const own: OwnApp = { app, server: await bind(app, port, "chat") };
+    errorOutput.write(`luxebots chat: nothing answered on port ${port}: the app runs here\n`);
+    return { port, own, probe: { found: "luxebots" } };
+  } catch (error) {
+    const other: number | null = await rivalPort(target, { isPortNamed: args.port !== undefined });
+    if (other === null) {
+      errorOutput.write(`luxebots chat: cannot listen on port ${port}: ${errorText(error)}\n`);
+      return null;
+    }
+    return { port: other, own: null, probe: await probeServer({ ...target, port: other }) };
+  }
+}
+
+function unreachableLine(port: number, probe: Exclude<Probe, { found: "luxebots" }>): string {
+  if (probe.found === "nothing") {
+    return `luxebots chat: cannot reach port ${port}: ${errorText(probe.error)}\n`;
+  }
+  return `luxebots chat: port ${port} is not this home's luxebots (${probe.error.message})\n`;
+}
+
+async function joinApp(
+  args: ChatArgs,
+  dependencies: ChatDeps,
+  repo: string,
+): Promise<Joined | null> {
+  const [key, live] = await Promise.all([
+    dependencies.accessKey(),
+    args.port === undefined ? liveRecord() : null,
+  ]);
+  const port: number = args.port ?? live?.port ?? dependencies.fallbackPort ?? DEFAULT_PORT;
+  const target: Target = { port, repo, key };
+  const probe: Probe = await probeServer(target);
+  const attempt: Attempt | null =
+    probe.found === "nothing"
+      ? await startOwnApp(args, dependencies, target)
+      : { port, own: null, probe };
+  if (attempt === null) return null;
+  if (attempt.probe.found !== "luxebots") {
+    dependencies.errorOutput.write(unreachableLine(attempt.port, attempt.probe));
+    return null;
+  }
+  return { port: attempt.port, own: attempt.own, key };
+}
+
+async function stopOwnApp(own: OwnApp | null): Promise<void> {
+  if (!own) return;
+  await shutdown(own.server, () => own.app.stop());
+  dropRecord(process.pid);
+}
+
+export async function chat(args: ChatArgs, dependencies: ChatDeps): Promise<number> {
+  const repo: string = resolveReal(dependencies.cwd);
+  const joined: Joined | null = await joinApp(args, dependencies, repo);
+  if (joined === null) return 1;
+  const stopServer = (): Promise<void> => stopOwnApp(joined.own);
+  const offSignals: () => void = onSignals(stopServer, INTERRUPTED_EXIT_CODE);
+  try {
+    const { Client } = await import("./server/tui/client.ts");
+    const { runChat } = await import("./server/tui/terminal_chat.ts");
+    return await runChat({
+      client: new Client(`http://127.0.0.1:${joined.port}`, repo, { key: joined.key }),
+      input: dependencies.input,
+      output: dependencies.output,
+      errorOutput: dependencies.errorOutput,
+      env: dependencies.env,
+      model: args.model,
+      effort: args.effort,
+      resume: args.resume,
+      print: args.print,
+    });
+  } finally {
+    offSignals();
+    await stopServer();
+  }
+}
+
+export function chatApp(
+  cwd: string,
+  secrets: Secrets = Secrets.inHome(homeDir()),
+  access: LocalAccess = LocalAccess.inStore(secrets),
+): Composed {
+  const parts: Parts = composition().chatParts({
+    secrets,
+    access,
+    repo: cwd,
+    editorTools: editorToolsFromEnv(),
+  });
+  return compose(parts, { light: true });
+}
+
+async function readAll(stream: Readable): Promise<string> {
+  let text: string = "";
+  for await (const chunk of stream.setEncoding("utf-8")) text += chunk;
+  return text;
+}
+
+type ParsedArgs = ReturnType<typeof parseArgs<{ options: typeof OPTIONS; allowPositionals: true }>>;
+type Values = ParsedArgs["values"];
+
+function parse(argv: string[]): ParsedArgs {
+  try {
+    return parseArgs({ args: argv, options: OPTIONS, allowPositionals: true });
+  } catch (error) {
+    throw new UsageError(errorText(error));
+  }
+}
+
+async function refuseBesideAnOlderVersion(root: string): Promise<void> {
+  if (!holdsOlderFieldNames(root)) return;
+  const older: ServerRecord | null = await recordOfOlderVersion();
+  if (older === null) return;
+  throw new StartRefused(
+    `an older luxebots still works in this home: ${holder(older)}. Quit it first, then start again: its data is brought to this version's form at the next start`,
+  );
+}
+
+function openedKey(root: string): Promise<KeyState> {
+  return openSecretKey(root, accountKeyKeeper()).catch((error: unknown): KeyState => {
+    return { key: null, locked: `the kept keys cannot be opened: ${errorText(error)}` };
+  });
+}
+
+async function keyStateFor(root: string, opening: Promise<KeyState>): Promise<KeyState> {
+  const opened: KeyState = await opening;
+  if (opened.locked !== null) console.error(`luxebots: ${opened.locked}`);
+  const isServedUnsealed: boolean =
+    opened.key !== null && (await liveRecord()) !== null && !Secrets.inHome(root).isSealedOnDisk;
+  return isServedUnsealed ? PLAIN_STORE : opened;
+}
+
+async function migratedSecrets(root: string, opening: Promise<KeyState>): Promise<Secrets> {
+  await refuseBesideAnOlderVersion(root);
+  migrateFieldNames(root);
+  const opened: KeyState = await keyStateFor(root, opening);
+  const secrets: Secrets = Secrets.inHome(root, opened);
+  const migrated: Migrated = await migrateSecrets(root, secrets);
+  if (opened.key === null) return secrets;
+  const isNewlySealed: boolean = secrets.sealAtRest();
+  if (!isNewlySealed && migrated.moved.length === 0 && migrated.renamed.length === 0)
+    return secrets;
+  const scrubbed: number = scrubPlainCopies(root, secrets.redactable());
+  if (scrubbed > 0) {
+    console.error(
+      `luxebots: the kept keys are encrypted now, and were taken out of ${scrubbed} older copies in ${root}`,
+    );
+  }
+  return secrets;
+}
+
+type SecretsOnce = () => Promise<Secrets>;
+
+function secretsOnce(root: string): SecretsOnce {
+  const opening: Promise<KeyState> = openedKey(root);
+  let migrated: Promise<Secrets> | null = null;
+  return (): Promise<Secrets> => {
+    migrated ??= migratedSecrets(root, opening);
+    return migrated;
+  };
+}
+
+export type Announce = (accessKey: string) => void;
+
+function announceToNobody(): void {}
+
+interface Invocation {
+  readonly values: Values;
+  readonly rest: readonly string[];
+  readonly port: number;
+  readonly secrets: SecretsOnce;
+  readonly announce: Announce;
+}
+
+async function chatCommand({ values, port, secrets }: Invocation): Promise<number> {
+  const effort: string | undefined = values.effort;
+  if (effort !== undefined && effort !== AUTO && asEffort(effort) === null) {
+    throw new UsageError(invalidChoice("argument --effort", effort, [...EFFORTS, AUTO]));
+  }
+  let isOwned: boolean = false;
+  let opened: Promise<LocalAccess> | null = null;
+  const access = (): Promise<LocalAccess> => {
+    opened ??= secrets().then((store: Secrets): LocalAccess => LocalAccess.inStore(store));
+    return opened;
+  };
+  const code: number = await chat(
+    {
+      port: values.port === undefined ? undefined : port,
+      resume: values.continue,
+      model: values.model,
+      effort,
+      print: values.print ?? (process.stdin.isTTY ? undefined : await readAll(process.stdin)),
+    },
+    {
+      input: process.stdin,
+      output: process.stdout,
+      errorOutput: process.stderr,
+      env: process.env,
+      cwd: process.cwd(),
+      build: async (): Promise<App> => {
+        isOwned = true;
+        return chatApp(process.cwd(), await secrets(), await access()).app;
+      },
+      accessKey: async (): Promise<string> => (await access()).key,
+    },
+  );
+  if (isOwned) await flushAndExit(code);
+  return code;
+}
+
+interface ServeOptions {
+  readonly port: number;
+  readonly host: string;
+  readonly isPageOpened: boolean;
+}
+
+function reportListenFailure(error: unknown, port: number): number {
+  const isPortTaken: boolean = (error as NodeJS.ErrnoException).code === "EADDRINUSE";
+  if (!isPortTaken && !(error instanceof ClaimError)) throw error;
+  const why: string = isPortTaken
+    ? `port ${port} is taken by another program: close it, or choose another port with --port`
+    : errorText(error);
+  console.error(`luxebots: ${why}`);
+  return 1;
+}
+
+function joinRunning(live: ServerRecord, { isPageOpened }: ServeOptions): number {
+  if (isPageOpened) {
+    openBrowser(`http://127.0.0.1:${live.port}`);
+    return 0;
+  }
+  console.error(`luxebots: this home is already served by ${holder(live)}`);
+  return 1;
+}
+
+interface Served {
+  readonly secrets: SecretsOnce;
+  readonly parts: (secrets: Secrets) => Parts;
+}
+
+async function serve(served: Served, options: ServeOptions): Promise<number> {
+  const { port, host, isPageOpened } = options;
+  const live: ServerRecord | null = await liveRecord();
+  if (live) return joinRunning(live, options);
+  const [secrets] = await Promise.all([served.secrets(), loadComposition()]);
+  const parts: Parts = served.parts(secrets);
+  const { app } = compose(parts);
+  const shownHost: string = formatHost(host);
+  const browserHost: string = host === "0.0.0.0" || host === "::" ? DEFAULT_HOST : host;
+  const what: string = parts.personal
+    ? `repo ${resolveReal(parts.personal.repo)}`
+    : "company server";
+  console.log(`${what}\nhome ${homeDir()}\nhttp://${shownHost}:${port}`);
+  if (parts.personal !== null) {
+    const active = composition().effectiveRemote(
+      new Settings(path.join(homeDir(), "settings.json")).remote(),
+      parts.remoteOrigins ?? [],
+    );
+    if (active.on) {
+      console.error(
+        `luxebots: remote mobile access is ON for origins [${active.origins.join(", ")}] ` +
+          "(E2E encrypted on /api/mobile/*; local routes remain loopback-only)",
+      );
+    }
+  }
+  try {
+    await listen(app, port, host);
+  } catch (error) {
+    return reportListenFailure(error, port);
+  }
+  parts.luxebots?.();
+  void parts.auth.cli.view();
+  void parts.auth.loggedIn().catch((error: unknown) => console.error(error));
+  if (isPageOpened) openBrowser(`http://${formatHost(browserHost)}:${port}`);
+  return 0;
+}
+
+function hostOf(value: string | undefined): string {
+  if (value === undefined) return DEFAULT_HOST;
+  const trimmed: string = value.trim();
+  if (trimmed === "") throw new UsageError("argument --host: cannot be empty");
+  return trimmed;
+}
+
+function remoteOriginsOf(rawOrigins: readonly string[] | undefined): string[] {
+  const origins: string[] = [];
+  for (const raw of rawOrigins ?? []) {
+    const valid: string | null = validRemoteOrigin(raw);
+    if (valid === null) {
+      throw new UsageError(
+        `argument --remote: invalid origin '${raw}' (use https://..., http://localhost[:port], http://127.0.0.1[:port], http://[::1][:port], or *)`,
+      );
+    }
+    origins.push(valid);
+  }
+  return origins;
+}
+
+const serveOptionsOf = ({ port, values }: Invocation): ServeOptions => ({
+  port,
+  host: hostOf(values.host),
+  isPageOpened: values.open,
+});
+
+function servePersonal(invocation: Invocation): Promise<number> {
+  const { secrets, values, announce } = invocation;
+  if (values.open) {
+    throw new UsageError(
+      "--open is for luxebots serve: on this computer luxebots opens in its app",
+    );
+  }
+  const remoteOrigins: string[] = remoteOriginsOf(values.remote);
+  const parts = (opened: Secrets): Parts => {
+    const access: LocalAccess = LocalAccess.inStore(opened);
+    announce(access.key);
+    return { ...composition().personalParts(opened, editorToolsFromEnv()), access, remoteOrigins };
+  };
+  return serve({ secrets, parts }, serveOptionsOf(invocation));
+}
+
+function serveCompany(invocation: Invocation): Promise<number> {
+  const users: Users = usersOfHome();
+  if (users.all().length === 0) {
+    throw new UsageError("no users yet: luxebots user add <name> --admin");
+  }
+  const parts = (opened: Secrets): Parts =>
+    composition().serverParts(users, opened, editorToolsFromEnv());
+  return serve({ secrets: invocation.secrets, parts }, serveOptionsOf(invocation));
+}
+
+async function secretCommand({ rest, values, secrets }: Invocation): Promise<number> {
+  return runSecret(rest[0], rest[1], values["no-check"], {
+    secrets: await secrets(),
+    input: process.stdin,
+    output: process.stdout,
+    errorOutput: process.stderr,
+  });
+}
+
+const usersOfHome = (): Users => new Users(path.join(homeDir(), "users.json"));
+
+const SUBCOMMANDS = ["serve", "user", "secret", "chat"] as const;
+type Subcommand = (typeof SUBCOMMANDS)[number];
+
+const RUNNERS: Record<Exclude<Subcommand, "user">, (invocation: Invocation) => Promise<number>> = {
+  serve: serveCompany,
+  secret: secretCommand,
+  chat: chatCommand,
+};
+
+function portOf(value: string | undefined): number {
+  const port: number = value === undefined ? DEFAULT_PORT : Number(value);
+  if (!Number.isInteger(port)) {
+    throw new UsageError(`argument --port: invalid int value: '${value}'`);
+  }
+  return port;
+}
+
+async function run(argv: string[], announce: Announce): Promise<number> {
+  const { values, positionals } = parse(argv);
+  if (values.help) {
+    console.log(USAGE);
+    return 0;
+  }
+  if (values.version) {
+    console.log(`luxebots ${VERSION}`);
+    return 0;
+  }
+  const [name, ...rest] = positionals;
+  const command: Subcommand | null =
+    name === undefined ? null : chosen("argument cmd", name, SUBCOMMANDS);
+  const port: number = portOf(values.port);
+  const sealed: string | null = sealHome();
+  if (sealed) console.error(`luxebots: ${sealed}`);
+  if (command === "user") {
+    const user: UserCommand = { action: rest[0], name: rest[1], isAdmin: values.admin };
+    console.log(runUser(usersOfHome(), user));
+    return 0;
+  }
+  const runner = command === null ? servePersonal : RUNNERS[command];
+  return runner({ values, rest, port, secrets: secretsOnce(homeDir()), announce });
+}
+
+export async function main(argv: string[], announce: Announce = announceToNobody): Promise<number> {
+  process.env.NoDefaultCurrentDirectoryInExePath = "1";
+  try {
+    return await run(argv, announce);
+  } catch (error) {
+    if (error instanceof StartRefused) {
+      console.error(`luxebots: ${error.message}`);
+      return START_REFUSED_EXIT_CODE;
+    }
+    if (!(error instanceof UsageError)) throw error;
+    console.error(`${USAGE}\nluxebots: error: ${error.message}`);
+    return 2;
+  }
+}
+
+function reportStopFailure(error: unknown): void {
+  if (error instanceof Error && error.name === "TimeoutError") return;
+  console.error(error);
+}
+
+export async function shutdown(
+  server: Server,
+  stop: () => Promise<void>,
+  timeoutMs: number = CORE_STOP_MS,
+): Promise<void> {
+  server.close();
+  server.closeAllConnections();
+  await withTimeout(stop(), timeoutMs).catch(reportStopFailure);
+}
+
 if (import.meta.main) process.exitCode = await main(process.argv.slice(2));
+else await loadComposition();

@@ -1,34 +1,29 @@
-/**
- * Live state controller for an open `(machine, repo)` project session: exhaustive pure stream
- * reducer, `Latest`-guarded list/chat loaders, exponential reconnect backoff, and repo-scoped
- * actions over `MachineTransport`. Zero DOM globals so Node tests and browser builds share it.
- */
-
 import type {
   ChangeBody,
   ChangeDiffBody,
-  ChannelMsg,
-  Chat,
+  ChannelMessage,
+  ChatListing,
   CopyTo,
   FeatureSummary,
   JobMsg,
   JobsBody,
-  QueuedMsg,
+  Mode,
+  QueuedMessage,
   QueueView,
   SettingsStatus,
-  SlipMsg,
+  SlipMessage,
   SlipsBody,
   StatusBody,
   StopBody,
   WithdrawBody,
 } from "../../src/core/wire.ts";
-import { type Called, Latest, lobbyBody } from "../../ui/src/api.ts";
-import type { Pic } from "../../ui/src/compose.ts";
+import { type CallResult, Latest, lobbyBody } from "../../ui/src/api.ts";
+import type { Pic } from "../../ui/src/composer.ts";
 import { applyQueue, mergeQueues } from "../../ui/src/dock.ts";
-import { applyBatch, merge, ownedFeatures } from "../../ui/src/feed.ts";
-import { applySlips } from "../../ui/src/slips.ts";
-import { type Marks, markBack, markRead, NO_MARKS, unsteered } from "../../ui/src/steer.ts";
-import { FEEDS, type Mode, type Place } from "../../ui/src/types.ts";
+import { mergeLiveBatch, ownedFeatures } from "../../ui/src/feed.ts";
+import { applySlips, slipId } from "../../ui/src/slips.ts";
+import { type Marks, markBack, markRead, NO_MARKS, unsteered } from "../../ui/src/steer_marks.ts";
+import { FEEDS, type TaskLocation } from "../../ui/src/types.ts";
 import type { MachineTransport } from "./transport.ts";
 
 const BACKOFF_BASE_MS = 1000;
@@ -42,15 +37,15 @@ export interface SessionState {
   readonly streamState: StreamState;
   readonly status: StatusBody | null;
   readonly settings: SettingsStatus | null;
-  readonly chats: readonly Chat[];
-  readonly slips: readonly SlipMsg[];
+  readonly chats: readonly ChatListing[];
+  readonly slips: readonly SlipMessage[];
   readonly features: readonly FeatureSummary[];
   readonly queues: Readonly<Record<string, QueueView>>;
   readonly jobs: readonly JobMsg[];
   readonly running: ReadonlySet<string>;
   readonly marks: Marks;
   readonly activeChat: string | null;
-  readonly log: readonly ChannelMsg[];
+  readonly log: readonly ChannelMessage[];
   readonly change: ChangeBody["change"];
   readonly error: string | null;
 }
@@ -84,20 +79,19 @@ export interface SendInput {
   readonly model?: string;
   readonly effort?: string;
   readonly mode?: Mode;
-  readonly place?: Place;
-  readonly images?: readonly Pick<Pic, "media_type" | "data">[];
+  readonly place?: TaskLocation;
+  readonly images?: readonly Pick<Pic, "mediaType" | "data">[];
   readonly kind?: "steer" | "follow_up";
   readonly id?: string;
 }
 
 export type FeatureAction = "retry" | "fix" | "cancel";
 
-const defaultSchedule: ScheduleFn = (fn, ms) => {
-  const handle = globalThis.setTimeout(fn, ms);
-  return () => globalThis.clearTimeout(handle);
+const defaultSchedule: ScheduleFn = (task: () => void, ms: number): (() => void) => {
+  const handle = globalThis.setTimeout(task, ms);
+  return (): void => globalThis.clearTimeout(handle);
 };
 
-/** Create an empty initial `SessionState` for `(machineId, repo)`. */
 export function createSessionState(machineId: string, repo: string): SessionState {
   return {
     machineId,
@@ -119,10 +113,6 @@ export function createSessionState(machineId: string, repo: string): SessionStat
   };
 }
 
-/**
- * Exponential reconnect backoff in milliseconds for a 0-based attempt index:
- * `1000, 2000, 4000, 8000, 15000` (capped at `15000`).
- */
 export function nextBackoffMs(attempt: number): number {
   const step = Number.isFinite(attempt) ? Math.max(0, Math.floor(attempt)) : 0;
   if (step >= 4) return BACKOFF_MAX_MS;
@@ -132,7 +122,9 @@ export function nextBackoffMs(attempt: number): number {
 function belongsToActiveLog(state: SessionState, channel: string): boolean {
   if (state.activeChat === null) return false;
   if (channel === state.activeChat) return true;
-  return state.features.some((f) => f.id === channel && f.chat === state.activeChat);
+  return state.features.some(
+    (feature) => feature.id === channel && feature.chat === state.activeChat,
+  );
 }
 
 function jobKey(job: Pick<JobMsg, "channel" | "job">): string {
@@ -141,12 +133,12 @@ function jobKey(job: Pick<JobMsg, "channel" | "job">): string {
 
 function upsertJob(jobs: readonly JobMsg[], msg: JobMsg): readonly JobMsg[] {
   const key = jobKey(msg);
-  const idx = jobs.findIndex((j) => jobKey(j) === key);
+  const idx = jobs.findIndex((item) => jobKey(item) === key);
   if (idx < 0) return [...jobs, msg];
   return [...jobs.slice(0, idx), msg, ...jobs.slice(idx + 1)];
 }
 
-function isTranscriptLogMsg(msg: ChannelMsg): boolean {
+function isTranscriptLogMsg(msg: ChannelMessage): boolean {
   switch (msg.type) {
     case "human":
     case "notify":
@@ -162,45 +154,72 @@ function isTranscriptLogMsg(msg: ChannelMsg): boolean {
   }
 }
 
+function isListOnlyMsg(message: ChannelMessage): boolean {
+  return message.type === "reset" || message.type === "state" || message.type === "decision";
+}
+
+function appendLogMessages(
+  previous: readonly ChannelMessage[],
+  incoming: readonly ChannelMessage[],
+): ChannelMessage[] {
+  const kept = incoming.filter((message): boolean => {
+    if (isListOnlyMsg(message)) return false;
+    if (message.type !== "ask") return true;
+    if (message.kind === "tool") return false;
+    if (message.kind !== "change") return true;
+    return !previous.some(
+      (line) =>
+        line.type === "ask" && slipId(line) === slipId(message) && line.text === message.text,
+    );
+  });
+  return kept.length > 0 ? mergeLiveBatch([...previous], kept) : [...previous];
+}
+
 type StreamHandlerMap = {
-  [K in ChannelMsg["type"]]: (
+  [K in ChannelMessage["type"]]: (
     state: SessionState,
-    msg: Extract<ChannelMsg, { type: K }>,
+    msg: Extract<ChannelMessage, { type: K }>,
   ) => StreamUpdate;
 };
 
 const STREAM_HANDLERS: StreamHandlerMap = {
-  human(state, msg) {
+  human(state: SessionState, msg: Extract<ChannelMessage, { type: "human" }>): StreamUpdate {
     const alone = unsteered(msg);
     const marks = alone ? markRead(state.marks, alone) : state.marks;
     const log = belongsToActiveLog(state, msg.channel)
-      ? applyBatch([...state.log], [msg])
+      ? appendLogMessages(state.log, [msg])
       : state.log;
-    const existing = state.chats.find((c) => c.id === msg.channel);
+    const existing = state.chats.find((chat) => chat.id === msg.channel);
     const refreshLists = existing === undefined || existing.title === "";
     const next = marks === state.marks && log === state.log ? state : { ...state, marks, log };
     return refreshLists ? { state: next, refreshLists: true } : { state: next };
   },
 
-  trace(state, msg) {
+  trace(state: SessionState, msg: Extract<ChannelMessage, { type: "trace" }>): StreamUpdate {
     if (msg.kind === "rate_limit") {
       if (state.status === null) return { state };
-      return { state: { ...state, status: { ...state.status, rate_limit: msg.input } } };
+      return { state: { ...state, status: { ...state.status, rateLimit: msg.input } } };
     }
-    const log = belongsToActiveLog(state, msg.channel) ? merge([...state.log], [msg]) : state.log;
+    const log = belongsToActiveLog(state, msg.channel)
+      ? mergeLiveBatch([...state.log], [msg])
+      : state.log;
     const next = log === state.log ? state : { ...state, log };
     const refreshChange =
       msg.channel === state.activeChat && (msg.kind === "diff" || msg.kind === "result");
     return refreshChange ? { state: next, refreshChange: true } : { state: next };
   },
 
-  turn(state, msg) {
+  turn(state: SessionState, msg: Extract<ChannelMessage, { type: "turn" }>): StreamUpdate {
     const running = new Set(state.running);
     if (msg.running) running.add(msg.channel);
     else running.delete(msg.channel);
 
-    const chats = state.chats.some((c) => c.id === msg.channel && c.running !== msg.running)
-      ? state.chats.map((c) => (c.id === msg.channel ? { ...c, running: msg.running } : c))
+    const chats = state.chats.some(
+      (chat) => chat.id === msg.channel && chat.running !== msg.running,
+    )
+      ? state.chats.map((chat) =>
+          chat.id === msg.channel ? { ...chat, running: msg.running } : chat,
+        )
       : state.chats;
 
     const next: SessionState = { ...state, running, chats };
@@ -212,17 +231,17 @@ const STREAM_HANDLERS: StreamHandlerMap = {
     };
   },
 
-  ask(state, msg) {
+  ask(state: SessionState, msg: Extract<ChannelMessage, { type: "ask" }>): StreamUpdate {
     const slips = applySlips(state.slips, [msg]);
     const log = belongsToActiveLog(state, msg.channel)
-      ? applyBatch([...state.log], [msg])
+      ? appendLogMessages(state.log, [msg])
       : state.log;
     const next: SessionState = { ...state, slips, log };
     const refreshChange = msg.kind === "change" && msg.channel === state.activeChat;
     return refreshChange ? { state: next, refreshChange: true } : { state: next };
   },
 
-  decision(state, msg) {
+  decision(state: SessionState, msg: Extract<ChannelMessage, { type: "decision" }>): StreamUpdate {
     const slips = applySlips(state.slips, [msg]);
     const next: SessionState = { ...state, slips };
     const refreshLists = msg.kind === "gate";
@@ -234,120 +253,183 @@ const STREAM_HANDLERS: StreamHandlerMap = {
     };
   },
 
-  state(state, msg) {
-    const hasMatch = state.features.some((f) => f.id === msg.channel);
+  state(state: SessionState, msg: Extract<ChannelMessage, { type: "state" }>): StreamUpdate {
+    const hasMatch = state.features.some((feature) => feature.id === msg.channel);
     const features = hasMatch
-      ? state.features.map((f) =>
-          f.id === msg.channel
-            ? { ...f, state: msg.state, cost_usd: msg.cost_usd, chat: msg.chat }
-            : f,
+      ? state.features.map((feature) =>
+          feature.id === msg.channel
+            ? { ...feature, state: msg.state, costUsd: msg.costUsd, chat: msg.chat }
+            : feature,
         )
       : state.features;
     const next = features === state.features ? state : { ...state, features };
     return { state: next, refreshLists: true };
   },
 
-  reset(state, msg) {
+  reset(state: SessionState, msg: Extract<ChannelMessage, { type: "reset" }>): StreamUpdate {
     const slips = applySlips(state.slips, [msg]);
-    const log = state.log.some((m) => m.channel === msg.channel)
-      ? state.log.filter((m) => m.channel !== msg.channel)
+    const log = state.log.some((line) => line.channel === msg.channel)
+      ? state.log.filter((line) => line.channel !== msg.channel)
       : state.log;
     const change = msg.channel === state.activeChat ? null : state.change;
     return { state: { ...state, slips, log, change }, refreshLists: true };
   },
 
-  notify(state, msg) {
+  notify(state: SessionState, msg: Extract<ChannelMessage, { type: "notify" }>): StreamUpdate {
     const log = belongsToActiveLog(state, msg.channel)
-      ? applyBatch([...state.log], [msg])
+      ? appendLogMessages(state.log, [msg])
       : state.log;
     const next = log === state.log ? state : { ...state, log };
     return FEEDS.includes(msg.channel) ? { state: next, refreshLists: true } : { state: next };
   },
 
-  fork(state, msg) {
+  fork(state: SessionState, msg: Extract<ChannelMessage, { type: "fork" }>): StreamUpdate {
     const log = belongsToActiveLog(state, msg.channel)
-      ? applyBatch([...state.log], [msg])
+      ? appendLogMessages(state.log, [msg])
       : state.log;
     const next = log === state.log ? state : { ...state, log };
     return { state: next, refreshLists: true };
   },
 
-  delivered(state, msg) {
+  delivered(
+    state: SessionState,
+    msg: Extract<ChannelMessage, { type: "delivered" }>,
+  ): StreamUpdate {
     const marks = markRead(state.marks, msg.client);
     return { state: marks === state.marks ? state : { ...state, marks } };
   },
 
-  queue(state, msg) {
+  queue(state: SessionState, msg: Extract<ChannelMessage, { type: "queue" }>): StreamUpdate {
     return { state: { ...state, queues: applyQueue(state.queues, msg) } };
   },
 
-  job(state, msg) {
+  job(state: SessionState, msg: Extract<ChannelMessage, { type: "job" }>): StreamUpdate {
     return { state: { ...state, jobs: upsertJob(state.jobs, msg) } };
   },
 
-  // Mobile sessions pin their repo per request via x-luxebots-repo; ignore desktop repo switches.
-  project(state) {
+  project(state: SessionState): StreamUpdate {
     return { state };
   },
 
-  // Mobile PWA does not expose the desktop bot-connections admin panel.
-  connections(state) {
+  connections(state: SessionState): StreamUpdate {
     return { state };
   },
 };
 
-/**
- * Pure reducer applying one `ChannelMsg` to `SessionState` via an exhaustive handler map.
- * Never mutates `state`; returns the next immutable state plus optional refresh hints.
- */
-export function applyStreamMessage(state: SessionState, msg: ChannelMsg): StreamUpdate {
+export function applyStreamMessage(state: SessionState, msg: ChannelMessage): StreamUpdate {
   if (!Object.hasOwn(STREAM_HANDLERS, msg.type)) return { state };
   const handler = STREAM_HANDLERS[msg.type] as (
     current: SessionState,
-    message: ChannelMsg,
+    message: ChannelMessage,
   ) => StreamUpdate;
   if (typeof handler !== "function") return { state };
   return handler(state, msg);
 }
 
 function mergeLoadedHistory(
-  loadedHist: readonly ChannelMsg[],
-  buffered: readonly ChannelMsg[],
-): ChannelMsg[] {
+  loadedHist: readonly ChannelMessage[],
+  buffered: readonly ChannelMessage[],
+): ChannelMessage[] {
   if (buffered.length === 0) return [...loadedHist];
 
   const resetChannels = new Set<string>();
-  let collapsed: ChannelMsg[] = [];
-  for (const m of buffered) {
-    if (!isTranscriptLogMsg(m)) continue;
-    if (m.type === "reset") {
-      resetChannels.add(m.channel);
-      collapsed = collapsed.filter((x) => x.channel !== m.channel);
+  let collapsed: ChannelMessage[] = [];
+  for (const line of buffered) {
+    if (!isTranscriptLogMsg(line)) continue;
+    if (line.type === "reset") {
+      resetChannels.add(line.channel);
+      collapsed = collapsed.filter((item) => item.channel !== line.channel);
       continue;
     }
-    collapsed = applyBatch(collapsed, [m]);
+    collapsed = appendLogMessages(collapsed, [line]);
   }
 
   const base =
     resetChannels.size > 0
-      ? loadedHist.filter((m) => !resetChannels.has(m.channel))
+      ? loadedHist.filter((line) => !resetChannels.has(line.channel))
       : [...loadedHist];
-
   if (collapsed.length === 0) return base;
 
   const seenIds = new Set<number>();
-  for (const m of base) {
-    if (m.id !== undefined) seenIds.add(m.id);
+  for (const line of base) {
+    if (line.id !== undefined) seenIds.add(line.id);
   }
-  const unseen = collapsed.filter((m) => m.id === undefined || !seenIds.has(m.id));
-  return unseen.length > 0 ? applyBatch(base, unseen) : base;
+  const unseen = collapsed.filter((line) => line.id === undefined || !seenIds.has(line.id));
+  return unseen.length > 0 ? appendLogMessages(base, unseen) : base;
 }
 
-/**
- * Live controller for one opened `(machine, repo)` project session.
- * Guards concurrent list/chat/change loads with `Latest` gates and automatically reconnects
- * its SSE stream with capped exponential backoff (`1s -> 2s -> 4s -> 8s -> 15s`).
- */
+interface RefreshReplies {
+  readonly statusRes: CallResult<StatusBody>;
+  readonly settingsRes: CallResult<SettingsStatus>;
+  readonly chatsRes: CallResult<ChatListing[]>;
+  readonly slipsRes: CallResult<SlipsBody>;
+  readonly featuresRes: CallResult<FeatureSummary[]>;
+  readonly queuesRes: CallResult<Record<string, QueueView>>;
+  readonly jobsRes: CallResult<JobsBody>;
+}
+
+interface RefreshClocks {
+  readonly turnSince: number;
+  readonly queueSince: number;
+  readonly jobSince: number;
+}
+
+function mergeChatRunningState(
+  chatsRes: CallResult<ChatListing[]>,
+  prev: SessionState,
+  turnUpdatedAt: ReadonlyMap<string, number>,
+  turnSince: number,
+): { readonly chats: readonly ChatListing[]; readonly running: ReadonlySet<string> } {
+  if (!chatsRes.ok || !Array.isArray(chatsRes.body)) {
+    return { chats: prev.chats, running: prev.running };
+  }
+  const nextRunning = new Set<string>(
+    chatsRes.body.filter((chat) => chat.running).map((chat) => chat.id),
+  );
+  for (const [chatId, when] of turnUpdatedAt) {
+    if (when <= turnSince) continue;
+    if (prev.running.has(chatId)) nextRunning.add(chatId);
+    else nextRunning.delete(chatId);
+  }
+  const chats = chatsRes.body.map((chat) => {
+    const liveRunning = nextRunning.has(chat.id);
+    return chat.running === liveRunning ? chat : { ...chat, running: liveRunning };
+  });
+  return { chats, running: nextRunning };
+}
+
+function mergeJobLists(
+  jobsRes: CallResult<JobsBody>,
+  prevJobs: readonly JobMsg[],
+  jobUpdatedAt: ReadonlyMap<string, number>,
+  jobSince: number,
+): readonly JobMsg[] {
+  if (!jobsRes.ok || !Array.isArray(jobsRes.body.jobs)) return prevJobs;
+  const mergedJobs = new Map<string, JobMsg>();
+  for (const job of jobsRes.body.jobs) mergedJobs.set(jobKey(job), job);
+  for (const job of prevJobs) {
+    const key = jobKey(job);
+    const when = jobUpdatedAt.get(key);
+    if (when !== undefined && when > jobSince) mergedJobs.set(key, job);
+  }
+  return [...mergedJobs.values()];
+}
+
+function resolveRefreshError(replies: RefreshReplies, prev: SessionState): string | null {
+  const coreResults = [
+    replies.statusRes,
+    replies.chatsRes,
+    replies.slipsRes,
+    replies.featuresRes,
+    replies.queuesRes,
+  ];
+  const coreFailure =
+    coreResults.find((result) => !result.ok) ??
+    (!replies.jobsRes.ok && replies.jobsRes.status !== 404 ? replies.jobsRes : null);
+  if (coreFailure && !coreFailure.ok) return coreFailure.error;
+  return prev.streamState === "reconnecting" ? prev.error : null;
+}
+
 export class ProjectSession {
   private readonly transport: MachineTransport;
   private readonly repo: string;
@@ -361,7 +443,7 @@ export class ProjectSession {
   private readonly turnUpdatedAt = new Map<string, number>();
   private readonly queueUpdatedAt = new Map<string, number>();
   private readonly jobUpdatedAt = new Map<string, number>();
-  private readonly slipReplay = new Set<ChannelMsg[]>();
+  private readonly slipReplay = new Set<ChannelMessage[]>();
   private readonly loadedFeatureLogs = new Set<string>();
 
   private state: SessionState;
@@ -376,7 +458,7 @@ export class ProjectSession {
   private queueClock = 0;
   private jobClock = 0;
   private chatEpoch = 0;
-  private chatLoadBuffer: ChannelMsg[] | null = null;
+  private chatLoadBuffer: ChannelMessage[] | null = null;
 
   constructor(options: ProjectSessionOptions) {
     this.transport = options.transport;
@@ -423,133 +505,19 @@ export class ProjectSession {
   async refreshLists(): Promise<void> {
     if (this.closed) return;
     const live = this.listGate.start();
-    const turnSince = ++this.turnClock;
-    const queueSince = ++this.queueClock;
-    const jobSince = ++this.jobClock;
-    const slipEvents: ChannelMsg[] = [];
+    const clocks: RefreshClocks = {
+      turnSince: ++this.turnClock,
+      queueSince: ++this.queueClock,
+      jobSince: ++this.jobClock,
+    };
+    const slipEvents: ChannelMessage[] = [];
     this.slipReplay.add(slipEvents);
 
     try {
-      const [statusRes, settingsRes, chatsRes, slipsRes, featuresRes, queuesRes, jobsRes] =
-        await Promise.all([
-          this.transport.request<StatusBody>({
-            method: "GET",
-            path: "/api/status",
-            repo: this.repo,
-          }),
-          this.transport.request<SettingsStatus>({
-            method: "GET",
-            path: "/api/settings",
-          }),
-          this.transport.request<Chat[]>({
-            method: "GET",
-            path: "/api/chats",
-            repo: this.repo,
-          }),
-          this.transport.request<SlipsBody>({
-            method: "GET",
-            path: "/api/slips",
-            repo: this.repo,
-          }),
-          this.transport.request<FeatureSummary[]>({
-            method: "GET",
-            path: "/api/features",
-            repo: this.repo,
-          }),
-          this.transport.request<Record<string, QueueView>>({
-            method: "GET",
-            path: "/api/queues",
-            repo: this.repo,
-          }),
-          this.transport.request<JobsBody>({
-            method: "GET",
-            path: "/api/jobs",
-            repo: this.repo,
-          }),
-        ]);
-
+      const replies = await this.fetchLists();
       if (!live() || this.closed) return;
-
-      const prev = this.state;
-      const status = statusRes.ok ? statusRes.body : prev.status;
-      const settings = settingsRes.ok ? settingsRes.body : prev.settings;
-
-      let chats = prev.chats;
-      let running = prev.running;
-      if (chatsRes.ok && Array.isArray(chatsRes.body)) {
-        const nextRunning = new Set<string>(
-          chatsRes.body.filter((c) => c.running).map((c) => c.id),
-        );
-        for (const [chatId, when] of this.turnUpdatedAt) {
-          if (when <= turnSince) continue;
-          if (prev.running.has(chatId)) nextRunning.add(chatId);
-          else nextRunning.delete(chatId);
-        }
-        running = nextRunning;
-        chats = chatsRes.body.map((c) => {
-          const liveRunning = nextRunning.has(c.id);
-          return c.running === liveRunning ? c : { ...c, running: liveRunning };
-        });
-      }
-
-      const slips =
-        slipsRes.ok && Array.isArray(slipsRes.body.slips)
-          ? slipEvents.length > 0
-            ? applySlips(slipsRes.body.slips, slipEvents)
-            : slipsRes.body.slips
-          : prev.slips;
-
-      const features =
-        featuresRes.ok && Array.isArray(featuresRes.body) ? featuresRes.body : prev.features;
-
-      let queues = prev.queues;
-      if (queuesRes.ok && queuesRes.body && typeof queuesRes.body === "object") {
-        const newerQueues = new Set<string>();
-        for (const [chatId, when] of this.queueUpdatedAt) {
-          if (when > queueSince) newerQueues.add(chatId);
-        }
-        queues = mergeQueues(queuesRes.body, prev.queues, newerQueues);
-      }
-
-      let jobs = prev.jobs;
-      if (jobsRes.ok && Array.isArray(jobsRes.body.jobs)) {
-        const mergedJobs = new Map<string, JobMsg>();
-        for (const job of jobsRes.body.jobs) {
-          mergedJobs.set(jobKey(job), job);
-        }
-        for (const job of prev.jobs) {
-          const key = jobKey(job);
-          const when = this.jobUpdatedAt.get(key);
-          if (when !== undefined && when > jobSince) {
-            mergedJobs.set(key, job);
-          }
-        }
-        jobs = [...mergedJobs.values()];
-      }
-
-      const coreResults = [statusRes, chatsRes, slipsRes, featuresRes, queuesRes];
-      const coreFailure =
-        coreResults.find((r) => !r.ok) ?? (!jobsRes.ok && jobsRes.status !== 404 ? jobsRes : null);
-      const error = coreFailure
-        ? coreFailure.error
-        : prev.streamState === "reconnecting"
-          ? prev.error
-          : null;
-
-      this.setState({
-        ...prev,
-        status,
-        settings,
-        chats,
-        running,
-        slips,
-        features,
-        queues,
-        jobs,
-        error,
-      });
-
-      if (this.state.activeChat !== null && featuresRes.ok) {
+      this.applyRefreshReplies(replies, clocks, slipEvents);
+      if (this.state.activeChat !== null && replies.featuresRes.ok) {
         void this.loadMissingFeatureLogs(this.state.activeChat);
       }
     } finally {
@@ -566,12 +534,10 @@ export class ProjectSession {
       repo: this.repo,
     });
     if (!live() || this.closed || this.state.activeChat !== chatId) return;
-    if (res.ok) {
-      this.setState({ ...this.state, change: res.body.change });
-    }
+    if (res.ok) this.setState({ ...this.state, change: res.body.change });
   }
 
-  loadDiff(chatId: string, file: string): Promise<Called<ChangeDiffBody>> {
+  loadDiff(chatId: string, file: string): Promise<CallResult<ChangeDiffBody>> {
     return this.transport.request<ChangeDiffBody>({
       method: "GET",
       path: `/api/changes/diff?chat=${encodeURIComponent(chatId)}&file=${encodeURIComponent(file)}`,
@@ -579,7 +545,7 @@ export class ProjectSession {
     });
   }
 
-  loadShot(fid: string, name: string, signal?: AbortSignal): Promise<Called<Blob>> {
+  loadShot(fid: string, name: string, signal?: AbortSignal): Promise<CallResult<Blob>> {
     return this.transport.blob(
       `/api/features/${encodeURIComponent(fid)}/shots/${encodeURIComponent(name)}`,
       this.repo,
@@ -588,9 +554,9 @@ export class ProjectSession {
   }
 
   async answerSlip(
-    slip: Pick<SlipMsg, "channel" | "key">,
+    slip: Pick<SlipMessage, "channel" | "key">,
     answer: SlipAnswerInput,
-  ): Promise<Called<{ note: string }>> {
+  ): Promise<CallResult<{ note: string }>> {
     const res = await this.transport.request<{ note: string }>({
       method: "POST",
       path: "/api/slips/answer",
@@ -606,25 +572,23 @@ export class ProjectSession {
       },
     });
     if (res.ok && !this.closed) {
-      const settled: ChannelMsg = {
+      const settled: ChannelMessage = {
         type: "decision",
         kind: "change",
         key: slip.key,
         channel: slip.channel,
         gate: null,
-        task_id: null,
+        taskId: null,
         approved: answer.approved,
       };
       this.recordSlipEvent(settled);
       const slips = applySlips(this.state.slips, [settled]);
-      if (slips.length !== this.state.slips.length) {
-        this.setState({ ...this.state, slips });
-      }
+      if (slips.length !== this.state.slips.length) this.setState({ ...this.state, slips });
     }
     return res;
   }
 
-  async actCopy(chatId: string, to: CopyTo | "discard"): Promise<Called<{ note: string }>> {
+  async actCopy(chatId: string, to: CopyTo | "discard"): Promise<CallResult<{ note: string }>> {
     const res = await this.transport.request<{ note: string }>({
       method: "POST",
       path: "/api/copy",
@@ -642,20 +606,18 @@ export class ProjectSession {
     fid: string,
     action: FeatureAction,
     reason?: string,
-  ): Promise<Called<{ ok: true }>> {
+  ): Promise<CallResult<{ ok: true }>> {
     const res = await this.transport.request<{ ok: true }>({
       method: "POST",
       path: `/api/features/${encodeURIComponent(fid)}/${action}`,
       repo: this.repo,
       body: reason ? { reason } : {},
     });
-    if (res.ok && !this.closed) {
-      void this.refreshLists();
-    }
+    if (res.ok && !this.closed) void this.refreshLists();
     return res;
   }
 
-  async send(input: SendInput): Promise<Called<{ ok: true }>> {
+  async send(input: SendInput): Promise<CallResult<{ ok: true }>> {
     const isCommand = input.text.trim().startsWith("/");
     const optimisticStart =
       !this.closed &&
@@ -667,10 +629,14 @@ export class ProjectSession {
     if (optimisticStart) {
       optimisticClock = ++this.turnClock;
       this.turnUpdatedAt.set(input.chat, optimisticClock);
-      const running = new Set(this.state.running).add(input.chat);
-      this.setState({ ...this.state, running });
+      this.setState({ ...this.state, running: new Set(this.state.running).add(input.chat) });
     }
 
+    const images: Pic[] = (input.images ?? []).map((image) => ({
+      mediaType: image.mediaType,
+      data: image.data,
+      name: "image",
+    }));
     const body = lobbyBody(
       input.text,
       input.chat,
@@ -680,9 +646,9 @@ export class ProjectSession {
         ...(input.mode !== undefined ? { mode: input.mode } : {}),
         ...(input.place !== undefined ? { place: input.place } : {}),
       },
-      input.images ?? [],
+      images,
       {
-        ...(input.kind !== undefined ? { kind: input.kind } : {}),
+        ...(input.kind !== undefined ? { mode: input.kind } : {}),
         ...(input.id !== undefined ? { id: input.id } : {}),
       },
     );
@@ -704,11 +670,10 @@ export class ProjectSession {
       running.delete(input.chat);
       this.setState({ ...this.state, running });
     }
-
     return res;
   }
 
-  async stop(chatId: string): Promise<Called<StopBody>> {
+  async stop(chatId: string): Promise<CallResult<StopBody>> {
     const res = await this.transport.request<StopBody>({
       method: "POST",
       path: "/api/lobby/stop",
@@ -718,14 +683,14 @@ export class ProjectSession {
     if (res.ok && !this.closed && res.body.back.length > 0) {
       const marks = markBack(
         this.state.marks,
-        res.body.back.map((b) => b.id),
+        res.body.back.map((item) => item.id),
       );
       this.setState({ ...this.state, marks });
     }
     return res;
   }
 
-  async withdrawSteer(chatId: string, id: string): Promise<Called<WithdrawBody>> {
+  async withdrawSteer(chatId: string, id: string): Promise<CallResult<WithdrawBody>> {
     const res = await this.transport.request<WithdrawBody>({
       method: "POST",
       path: "/api/lobby/withdraw",
@@ -738,7 +703,7 @@ export class ProjectSession {
     return res;
   }
 
-  stopAgent(channel: string, id: string): Promise<Called<{ ok: true; note: string }>> {
+  stopAgent(channel: string, id: string): Promise<CallResult<{ ok: true; note: string }>> {
     return this.transport.request<{ ok: true; note: string }>({
       method: "POST",
       path: "/api/agents/stop",
@@ -747,8 +712,8 @@ export class ProjectSession {
     });
   }
 
-  takeQueueItem(chatId: string, id: string): Promise<Called<{ item: QueuedMsg | null }>> {
-    return this.transport.request<{ item: QueuedMsg | null }>({
+  takeQueueItem(chatId: string, id: string): Promise<CallResult<{ item: QueuedMessage | null }>> {
+    return this.transport.request<{ item: QueuedMessage | null }>({
       method: "POST",
       path: "/api/queue/take",
       repo: this.repo,
@@ -756,7 +721,7 @@ export class ProjectSession {
     });
   }
 
-  resumeQueue(chatId: string): Promise<Called<{ ok: true }>> {
+  resumeQueue(chatId: string): Promise<CallResult<{ ok: true }>> {
     return this.transport.request<{ ok: true }>({
       method: "POST",
       path: "/api/queue/next",
@@ -788,16 +753,100 @@ export class ProjectSession {
     this.onState(this.state);
   }
 
+  private async fetchLists(): Promise<RefreshReplies> {
+    const [statusRes, settingsRes, chatsRes, slipsRes, featuresRes, queuesRes, jobsRes] =
+      await Promise.all([
+        this.transport.request<StatusBody>({ method: "GET", path: "/api/status", repo: this.repo }),
+        this.transport.request<SettingsStatus>({ method: "GET", path: "/api/settings" }),
+        this.transport.request<ChatListing[]>({
+          method: "GET",
+          path: "/api/chats",
+          repo: this.repo,
+        }),
+        this.transport.request<SlipsBody>({ method: "GET", path: "/api/slips", repo: this.repo }),
+        this.transport.request<FeatureSummary[]>({
+          method: "GET",
+          path: "/api/features",
+          repo: this.repo,
+        }),
+        this.transport.request<Record<string, QueueView>>({
+          method: "GET",
+          path: "/api/queues",
+          repo: this.repo,
+        }),
+        this.transport.request<JobsBody>({ method: "GET", path: "/api/jobs", repo: this.repo }),
+      ]);
+    return { statusRes, settingsRes, chatsRes, slipsRes, featuresRes, queuesRes, jobsRes };
+  }
+
+  private applyRefreshReplies(
+    replies: RefreshReplies,
+    clocks: RefreshClocks,
+    slipEvents: readonly ChannelMessage[],
+  ): void {
+    const prev = this.state;
+    const status = replies.statusRes.ok ? replies.statusRes.body : prev.status;
+    const settings = replies.settingsRes.ok ? replies.settingsRes.body : prev.settings;
+    const { chats, running } = mergeChatRunningState(
+      replies.chatsRes,
+      prev,
+      this.turnUpdatedAt,
+      clocks.turnSince,
+    );
+    const slips = this.mergeSlips(replies.slipsRes, prev.slips, slipEvents);
+    const features =
+      replies.featuresRes.ok && Array.isArray(replies.featuresRes.body)
+        ? replies.featuresRes.body
+        : prev.features;
+    const queues = this.mergeQueueViews(replies.queuesRes, prev.queues, clocks.queueSince);
+    const jobs = mergeJobLists(replies.jobsRes, prev.jobs, this.jobUpdatedAt, clocks.jobSince);
+    const error = resolveRefreshError(replies, prev);
+    this.setState({
+      ...prev,
+      status,
+      settings,
+      chats,
+      running,
+      slips,
+      features,
+      queues,
+      jobs,
+      error,
+    });
+  }
+
+  private mergeSlips(
+    slipsRes: CallResult<SlipsBody>,
+    prevSlips: readonly SlipMessage[],
+    slipEvents: readonly ChannelMessage[],
+  ): readonly SlipMessage[] {
+    if (!slipsRes.ok || !Array.isArray(slipsRes.body.slips)) return prevSlips;
+    return slipEvents.length > 0
+      ? applySlips(slipsRes.body.slips, slipEvents)
+      : slipsRes.body.slips;
+  }
+
+  private mergeQueueViews(
+    queuesRes: CallResult<Record<string, QueueView>>,
+    prevQueues: Readonly<Record<string, QueueView>>,
+    queueSince: number,
+  ): Readonly<Record<string, QueueView>> {
+    if (!queuesRes.ok || !queuesRes.body || typeof queuesRes.body !== "object") return prevQueues;
+    const newerQueues = new Set<string>();
+    for (const [chatId, when] of this.queueUpdatedAt) {
+      if (when > queueSince) newerQueues.add(chatId);
+    }
+    return mergeQueues(queuesRes.body, prevQueues, newerQueues);
+  }
+
   private setState(next: SessionState): void {
     if (this.closed) return;
     this.state = next;
     this.onState(this.state);
   }
 
-  private recordSlipEvent(msg: ChannelMsg): void {
-    for (const bucket of this.slipReplay) {
-      bucket.push(msg);
-    }
+  private recordSlipEvent(msg: ChannelMessage): void {
+    for (const bucket of this.slipReplay) bucket.push(msg);
   }
 
   private cancelPendingReconnect(): void {
@@ -825,21 +874,19 @@ export class ProjectSession {
     let active = true;
 
     const close = this.transport.stream(this.repo, {
-      onOpen: () => {
+      onOpen: (): void => {
         if (this.closed || gen !== this.streamGen) return;
         const shouldResync = this.needsResync;
         this.needsResync = false;
         this.reconnectAttempt = 0;
         this.setState({ ...this.state, streamState: "live", error: null });
-        if (shouldResync) {
-          this.resyncAfterReconnect();
-        }
+        if (shouldResync) this.resyncAfterReconnect();
       },
-      onMessage: (msg) => {
+      onMessage: (msg: ChannelMessage): void => {
         if (this.closed || gen !== this.streamGen) return;
         this.handleStreamMessage(msg);
       },
-      onError: (err) => {
+      onError: (err: string): void => {
         if (this.closed || gen !== this.streamGen) return;
         active = false;
         this.streamGen++;
@@ -854,21 +901,17 @@ export class ProjectSession {
       },
     });
 
-    if (active && !this.closed && gen === this.streamGen) {
-      this.streamClose = close;
-    } else {
-      close();
-    }
+    if (active && !this.closed && gen === this.streamGen) this.streamClose = close;
+    else close();
   }
 
   private scheduleReconnect(): void {
     if (this.closed) return;
     this.cancelPendingReconnect();
     const delay = nextBackoffMs(this.reconnectAttempt++);
-    this.cancelReconnect = this.schedule(() => {
+    this.cancelReconnect = this.schedule((): void => {
       this.cancelReconnect = null;
-      if (this.closed) return;
-      this.connectStream();
+      if (!this.closed) this.connectStream();
     }, delay);
   }
 
@@ -883,14 +926,11 @@ export class ProjectSession {
     }
   }
 
-  private handleStreamMessage(msg: ChannelMsg): void {
-    if (msg.type === "turn") {
-      this.turnUpdatedAt.set(msg.channel, ++this.turnClock);
-    } else if (msg.type === "queue") {
-      this.queueUpdatedAt.set(msg.channel, ++this.queueClock);
-    } else if (msg.type === "job") {
-      this.jobUpdatedAt.set(jobKey(msg), ++this.jobClock);
-    } else if (msg.type === "ask" || msg.type === "decision" || msg.type === "reset") {
+  private handleStreamMessage(msg: ChannelMessage): void {
+    if (msg.type === "turn") this.turnUpdatedAt.set(msg.channel, ++this.turnClock);
+    else if (msg.type === "queue") this.queueUpdatedAt.set(msg.channel, ++this.queueClock);
+    else if (msg.type === "job") this.jobUpdatedAt.set(jobKey(msg), ++this.jobClock);
+    else if (msg.type === "ask" || msg.type === "decision" || msg.type === "reset") {
       this.recordSlipEvent(msg);
     }
 
@@ -903,12 +943,8 @@ export class ProjectSession {
     }
 
     const { state: next, refreshLists, refreshChange } = applyStreamMessage(this.state, msg);
-    if (next !== this.state) {
-      this.setState(next);
-    }
-    if (refreshLists) {
-      void this.refreshLists();
-    }
+    if (next !== this.state) this.setState(next);
+    if (refreshLists) void this.refreshLists();
     if (refreshChange && this.state.activeChat !== null) {
       void this.refreshChange(this.state.activeChat);
     }
@@ -919,14 +955,14 @@ export class ProjectSession {
     live: () => boolean,
     changeLive: () => boolean,
   ): Promise<void> {
-    const buffered: ChannelMsg[] = [];
+    const buffered: ChannelMessage[] = [];
     this.chatLoadBuffer = buffered;
 
     const featureIds = ownedFeatures(this.state.features, chatId);
     for (const fid of featureIds) this.loadedFeatureLogs.add(fid);
 
     const [logRes, changeRes, ...featureLogRes] = await Promise.all([
-      this.transport.request<ChannelMsg[]>({
+      this.transport.request<ChannelMessage[]>({
         method: "GET",
         path: `/api/log?channel=${encodeURIComponent(chatId)}`,
         repo: this.repo,
@@ -937,7 +973,7 @@ export class ProjectSession {
         repo: this.repo,
       }),
       ...featureIds.map((fid) =>
-        this.transport.request<ChannelMsg[]>({
+        this.transport.request<ChannelMessage[]>({
           method: "GET",
           path: `/api/log?channel=${encodeURIComponent(fid)}`,
           repo: this.repo,
@@ -949,28 +985,38 @@ export class ProjectSession {
     if (this.chatLoadBuffer === buffered) this.chatLoadBuffer = null;
 
     const prev = this.state;
-    let log = prev.log;
-    let error = prev.error;
-
-    if (logRes.ok && Array.isArray(logRes.body)) {
-      const combined: ChannelMsg[] = [...logRes.body];
-      for (let i = 0; i < featureIds.length; i++) {
-        const fRes = featureLogRes[i];
-        if (fRes?.ok && Array.isArray(fRes.body)) {
-          combined.push(...fRes.body);
-        } else {
-          this.loadedFeatureLogs.delete(featureIds[i]);
-        }
-      }
-      log = mergeLoadedHistory(combined, buffered);
-      if (prev.streamState !== "reconnecting") error = null;
-    } else {
-      for (const fid of featureIds) this.loadedFeatureLogs.delete(fid);
-      if (!logRes.ok) error = logRes.error;
-    }
-
+    const { log, error } = this.mergeChatLoadResult(
+      prev,
+      logRes,
+      featureIds,
+      featureLogRes,
+      buffered,
+    );
     const change = changeLive() && changeRes.ok ? changeRes.body.change : prev.change;
     this.setState({ ...prev, log, change, error });
+  }
+
+  private mergeChatLoadResult(
+    prev: SessionState,
+    logRes: CallResult<ChannelMessage[]>,
+    featureIds: readonly string[],
+    featureLogRes: readonly CallResult<ChannelMessage[]>[],
+    buffered: readonly ChannelMessage[],
+  ): { readonly log: readonly ChannelMessage[]; readonly error: string | null } {
+    if (!logRes.ok || !Array.isArray(logRes.body)) {
+      for (const fid of featureIds) this.loadedFeatureLogs.delete(fid);
+      return { log: prev.log, error: logRes.ok ? prev.error : logRes.error };
+    }
+    const combined: ChannelMessage[] = [...logRes.body];
+    for (let i = 0; i < featureIds.length; i++) {
+      const fRes = featureLogRes[i];
+      if (fRes?.ok && Array.isArray(fRes.body)) combined.push(...fRes.body);
+      else this.loadedFeatureLogs.delete(featureIds[i]);
+    }
+    return {
+      log: mergeLoadedHistory(combined, buffered),
+      error: prev.streamState === "reconnecting" ? prev.error : null,
+    };
   }
 
   private async loadMissingFeatureLogs(chatId: string): Promise<void> {
@@ -983,7 +1029,7 @@ export class ProjectSession {
 
     const results = await Promise.all(
       missing.map((fid) =>
-        this.transport.request<ChannelMsg[]>({
+        this.transport.request<ChannelMessage[]>({
           method: "GET",
           path: `/api/log?channel=${encodeURIComponent(fid)}`,
           repo: this.repo,
@@ -992,27 +1038,22 @@ export class ProjectSession {
     );
     if (this.closed || epoch !== this.chatEpoch || this.state.activeChat !== chatId) return;
 
-    const extra: ChannelMsg[] = [];
+    const extra: ChannelMessage[] = [];
     for (let i = 0; i < missing.length; i++) {
       const res = results[i];
-      if (res?.ok && Array.isArray(res.body)) {
-        extra.push(...res.body);
-      } else {
-        this.loadedFeatureLogs.delete(missing[i]);
-      }
+      if (res?.ok && Array.isArray(res.body)) extra.push(...res.body);
+      else this.loadedFeatureLogs.delete(missing[i]);
     }
     if (extra.length === 0) return;
 
     const seenIds = new Set<number>();
-    for (const m of this.state.log) {
-      if (m.id !== undefined) seenIds.add(m.id);
+    for (const line of this.state.log) {
+      if (line.id !== undefined) seenIds.add(line.id);
     }
-    const fresh = extra.filter((m) => m.id === undefined || !seenIds.has(m.id));
+    const fresh = extra.filter((line) => line.id === undefined || !seenIds.has(line.id));
     if (fresh.length === 0) return;
 
-    if (this.chatLoadBuffer !== null) {
-      this.chatLoadBuffer.unshift(...fresh);
-    }
+    if (this.chatLoadBuffer !== null) this.chatLoadBuffer.unshift(...fresh);
     this.setState({ ...this.state, log: [...fresh, ...this.state.log] });
   }
 }

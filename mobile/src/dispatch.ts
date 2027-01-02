@@ -1,19 +1,14 @@
-/**
- * Pure QuickDispatch helpers for mobile: chat ID generation, per-project pick persistence,
- * capability clamping against `StatusBody`, and 1-tap rejection reason presets.
- */
-
-import type { StatusBody } from "../../src/core/wire.ts";
+import type { Mode, StatusBody } from "../../src/core/wire.ts";
 import { lobbyBody } from "../../ui/src/api.ts";
-import type { Pic } from "../../ui/src/compose.ts";
-import type { Mode, Place } from "../../ui/src/types.ts";
+import type { Pic } from "../../ui/src/composer.ts";
+import type { TaskLocation } from "../../ui/src/types.ts";
 import type { KeyValueStore } from "./machines.ts";
 
 export const DISPATCH_DEFAULTS_KEY = "luxebots.mobile.dispatch.v1";
 
 export interface DispatchPick {
   readonly mode: Mode;
-  readonly place: Place;
+  readonly place: TaskLocation;
   readonly model: string;
   readonly effort: string;
 }
@@ -35,10 +30,9 @@ export const REJECT_PRESETS: readonly string[] = [
 function defaultRandomHex(): string {
   const bytes = new Uint8Array(4);
   globalThis.crypto.getRandomValues(bytes);
-  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
-/** Generate a mobile chat id (`web:<8hex>`) matching desktop `UiLog.chats()` requirements. */
 export function newMobileChatId(randomHex: () => string = defaultRandomHex): string {
   const raw = randomHex()
     .toLowerCase()
@@ -51,16 +45,16 @@ function normalizePick(raw: unknown): DispatchPick {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
     return { ...DEFAULT_DISPATCH_PICK };
   }
-  const rec = raw as Record<string, unknown>;
-  const mode: Mode = rec.mode === "team" ? "team" : "one";
-  const place: Place = rec.place === "folder" ? "folder" : "copy";
+  const record = raw as Record<string, unknown>;
+  const mode: Mode = record.mode === "team" ? "team" : "one";
+  const place: TaskLocation = record.place === "folder" ? "folder" : "copy";
   const model =
-    typeof rec.model === "string" && rec.model.trim() !== ""
-      ? rec.model.trim()
+    typeof record.model === "string" && record.model.trim() !== ""
+      ? record.model.trim()
       : DEFAULT_DISPATCH_PICK.model;
   const effort =
-    typeof rec.effort === "string" && rec.effort.trim() !== ""
-      ? rec.effort.trim()
+    typeof record.effort === "string" && record.effort.trim() !== ""
+      ? record.effort.trim()
       : DEFAULT_DISPATCH_PICK.effort;
   return { mode, place, model, effort };
 }
@@ -69,7 +63,6 @@ function projectKey(machineId: string, repo: string): string {
   return JSON.stringify([machineId, repo]);
 }
 
-/** Persistent per-(machine, repo) task dispatch defaults backed by a `KeyValueStore`. */
 export class DispatchDefaults {
   private readonly store: KeyValueStore;
 
@@ -104,19 +97,19 @@ export class DispatchDefaults {
   }
 }
 
-/**
- * Validate draft input, clamp `mode`/`place` against server capabilities (`flows`/`copies`),
- * and build the `POST /api/lobby` JSON body using `lobbyBody`.
- */
 export function buildDispatchPayload(input: {
   text: string;
   chat: string;
   pick: DispatchPick;
-  status: Pick<StatusBody, "flows" | "copies"> | null;
-  images?: readonly Pick<Pic, "media_type" | "data">[];
+  status: Pick<StatusBody, "isTeamEnabled" | "canUseCopies"> | null;
+  images?: readonly Pick<Pic, "mediaType" | "data">[];
 }): { ok: true; body: ReturnType<typeof lobbyBody> } | { ok: false; error: string } {
   const text = input.text.trim();
-  const images = input.images ?? [];
+  const images: Pic[] = (input.images ?? []).map((image) => ({
+    mediaType: image.mediaType,
+    data: image.data,
+    name: "image",
+  }));
 
   if (text === "" && images.length === 0) {
     return { ok: false, error: "Enter a task or attach an image." };
@@ -125,8 +118,8 @@ export function buildDispatchPayload(input: {
     return { ok: false, error: "Commands cannot include images." };
   }
 
-  const mode: Mode = input.status?.flows === false ? "one" : input.pick.mode;
-  const place: Place = input.status?.copies === false ? "folder" : input.pick.place;
+  const mode: Mode = input.status?.isTeamEnabled === false ? "one" : input.pick.mode;
+  const place: TaskLocation = input.status?.canUseCopies === false ? "folder" : input.pick.place;
 
   return {
     ok: true,

@@ -1,31 +1,38 @@
-import { IMAGE_LIMITS } from "../compose.ts";
+import type { ReactNode } from "react";
+import { ATTACH_LIMITS } from "../composer.ts";
 
-/** The notes under the composer: why no agent can run (`setup`), why an image was refused (an alert), else the image limits once one is attached, and
- *  what a waiting tool call asks (`slip`; `denying`: Enter denies it and sends the text). */
-export default function ComposerNotes(p: {
+type ComposerNotesProps = {
   setup: string | null;
   note: string;
   hasImages: boolean;
   slip: { tool: string } | null;
   denying: boolean;
-}) {
+};
+
+export default function ComposerNotes({
+  setup,
+  note,
+  hasImages,
+  slip,
+  denying,
+}: ComposerNotesProps): ReactNode {
   return (
     <>
-      {p.setup && (
+      {setup && (
         <p className="note" role="alert">
-          {p.setup}
+          {setup}
         </p>
       )}
-      {(p.note || p.hasImages) && (
-        <p className="note" role={p.note ? "alert" : undefined}>
-          {p.note || IMAGE_LIMITS}
+      {(note || hasImages) && (
+        <p className="note" role={note ? "alert" : undefined}>
+          {note || ATTACH_LIMITS}
         </p>
       )}
-      {p.slip && (
+      {slip && (
         <p className="note">
-          {p.denying
+          {denying
             ? "Enter: Deny and send message"
-            : `Waiting for your approval of ${p.slip.tool}: Ctrl+Enter approves, Esc denies`}
+            : `Waiting for your approval of ${slip.tool}: Ctrl+Enter approves, Esc denies`}
         </p>
       )}
     </>

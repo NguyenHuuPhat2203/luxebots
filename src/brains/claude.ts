@@ -1,9 +1,3 @@
-/**
- * Claude as a model provider: an adapter over @anthropic-ai/claude-agent-sdk. It builds a run's
- * options and reads its messages; the hooks (`claude_hooks.ts`), the in-process MCP server
- * (`claude_sdk.ts`), the prompt (`claude_prompt.ts`) and the trace lines (`claude_trace.ts`) are
- * modules of their own.
- */
 import { existsSync, readdirSync } from "node:fs";
 import path from "node:path";
 import type {
@@ -14,391 +8,514 @@ import type {
   SDKUserMessage,
 } from "@anthropic-ai/claude-agent-sdk";
 import { query as sdkQuery } from "@anthropic-ai/claude-agent-sdk";
-import type { BrainRequest, BrainResult, Trace, Ttl } from "../core/domain.ts";
-import { needsApproval } from "../core/domain.ts";
+import {
+  type BrainRequest,
+  type BrainResult,
+  BUILTIN_WRITERS,
+  type CacheTtl,
+  needsApproval,
+  type RequestAccess,
+  type TraceListener,
+} from "../core/domain.ts";
 import { memoryDir } from "../core/home.ts";
 import { type McpConfig, RESERVED } from "../core/mcp.ts";
 import { abortError } from "../std/aio.ts";
-import { errorText, readJson, writeJson } from "../std/compat.ts";
-import { Brain, BrainError, Unsupported } from "./brain.ts";
-import type { ClaudeCli } from "./claude_cli.ts";
-import { Budget, Crew, claudeHooks, lentWriters, permit, sealed } from "./claude_hooks.ts";
+import { errorText } from "../std/errors.ts";
+import { readJson, writeJson } from "../std/files.ts";
+import { Brain, BrainError, UnsupportedRequestError } from "./brain.ts";
+import { type ClaudeCli, hostEnv } from "./claude_cli.ts";
+import {
+  Budget,
+  Crew,
+  claudeHooks,
+  lentWriterNames,
+  permissionHandler,
+  type RunCounters,
+  sealedStateRules,
+} from "./claude_hooks.ts";
 import { FollowUps } from "./claude_prompt.ts";
 import { sdkServer } from "./claude_sdk.ts";
-import { newRunTrace, traceMessage } from "./claude_trace.ts";
-import { MCP_PREFIX, promptTokens, since, truthy, usage } from "./claude_values.ts";
+import { RunTrace, traceMessage } from "./claude_trace.ts";
+import {
+  holdsAnything,
+  MCP_PREFIX,
+  objectOf,
+  promptTokens,
+  runCostSince,
+  SHELL_TOOL,
+  usageOf,
+} from "./claude_values.ts";
 
-/** The SDK's entry point (`query`): tests hand in a fake one. */
-export type QueryFn = (params: {
-  prompt: string | AsyncIterable<SDKUserMessage>;
-  options: Options;
-}) => AsyncIterable<SDKMessage> & {
+type QueryStream = AsyncIterable<SDKMessage> & {
   close?(): void;
-  /** stops one subagent task; the SDK's `Query` has it, a test's fake need not */
   stopTask?(taskId: string): Promise<void>;
 };
+
+export type QueryFunction = (params: {
+  prompt: string | AsyncIterable<SDKUserMessage>;
+  options: Options;
+}) => QueryStream;
 
 interface ClaudeBrainOptions {
   sandbox?: boolean;
   env?: () => Record<string, string>;
   disk?: boolean;
   ledger?: string | null;
-  query?: QueryFn;
+  query?: QueryFunction;
   mcp?: McpConfig;
   cli?: ClaudeCli;
 }
 
-/**
- * What each Claude Code session has cost so far, in a file (or this process only).
- * Claude Code counts a session's cost since it began: resumed, a run's `total_cost_usd` and
- * its `max_budget_usd` include every run before it (measured 2026-11-15, CLI 2.1.322). So a
- * session id maps to its total, to tell a run from its past.
- * ponytail: whole-file rewrite by one process; a table when servers share a home.
- */
-class Ledger {
+export const MAX_LEDGER_SESSIONS: number = 2000;
+
+class CostLedger {
   private readonly file: string | null;
-  private readonly totals: Record<string, number>;
+  private readonly totals: Map<string, number>;
 
   constructor(file: string | null) {
     this.file = file;
-    this.totals = file === null ? {} : readJson<Record<string, number>>(file, {});
+    const kept = file === null ? {} : objectOf(readJson<unknown>(file, {}));
+    this.totals = new Map(
+      Object.entries(kept).filter(
+        (entry): entry is [string, number] => typeof entry[1] === "number",
+      ),
+    );
   }
 
-  /** What the session had cost; 0 for one older than the ledger (its first run here is charged its whole past). */
-  get(session: string | null): number {
-    return this.totals[session ?? ""] ?? 0;
+  spentBy(sessionId: string | null): number {
+    return this.totals.get(sessionId ?? "") ?? 0;
   }
 
-  set(session: string, total: number): void {
-    this.totals[session] = total;
-    if (this.file === null) return;
-    writeJson(this.file, this.totals);
+  record(sessionId: string, totalUsd: number): void {
+    this.totals.delete(sessionId);
+    this.totals.set(sessionId, totalUsd);
+    for (const leastRecent of this.totals.keys()) {
+      if (this.totals.size <= MAX_LEDGER_SESSIONS) break;
+      this.totals.delete(leastRecent);
+    }
+    if (this.file !== null) writeJson(this.file, Object.fromEntries(this.totals));
   }
 }
 
-/**
- * Adapter over @anthropic-ai/claude-agent-sdk.
- *
- * The unmodified `claude` binary owns the OAuth token; this class never touches
- * credentials (see docs/research/2026-11-05-ai-brain-subscription.md).
- */
+const SIGNED_OUT_MESSAGE: string =
+  "Claude did not accept the sign-in luxebots uses (it ran out, or the API key is wrong): sign in again in Settings, Account, or with /login";
+
+const MACHINE_TOOLS: readonly string[] = [
+  "Read",
+  ...BUILTIN_WRITERS,
+  "Glob",
+  "Grep",
+  SHELL_TOOL,
+  "WebFetch",
+];
+const SPAWN_LIMIT_ENV: Readonly<Record<string, string>> = {
+  CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH: "1",
+};
+const CREDENTIAL_SCRUB_ENV: Readonly<Record<string, string>> = {
+  CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: "1",
+};
+const SECRETS_OFF_ARGV: NonNullable<Options["mcpServersDelivery"]> = "initialize";
+const HARD_STOP_EXTRA_SHARE: number = 0.5;
+const STRUCTURED_ANSWER_EXTRA_TURNS: number = 2;
+const LOADABLE_SKILL_NAME: RegExp = /^[\p{L}\p{N}_.-]+$/u;
+
+interface RunSetup {
+  readonly trace: TraceListener | undefined;
+  readonly spentBeforeUsd: number;
+  readonly counters: RunCounters;
+  readonly controller: AbortController;
+}
+
+interface ToolAccess {
+  readonly ask: RequestAccess["canUseTool"];
+  readonly writers: ReadonlySet<string>;
+  readonly servers: readonly string[];
+}
+
 export class ClaudeBrain extends Brain {
   private readonly sandbox: boolean;
   private readonly env: () => Record<string, string>;
-  private readonly denied: readonly string[];
-  private readonly ledger: Ledger;
-  private readonly query: QueryFn;
+  private readonly deniedMachineTools: readonly string[];
+  private readonly ledger: CostLedger;
+  private readonly query: QueryFunction;
   private readonly mcp: McpConfig | null;
   private readonly cli: ClaudeCli | null;
 
-  /**
-   * `sandbox: false` while testing features on native Windows (Claude Code's
-   * sandbox needs bubblewrap/seatbelt). Flip to true on the Linux/WSL2 host.
-   * `env` is merged into the `claude` subprocess env, e.g. `CLAUDE_CONFIG_DIR`. Called at each run: `ClaudeAuth.runEnv`
-   * changes (API key set/cleared) apply to the next run.
-   * `disk: false` (company server): no run, whatever it asks for, gets a tool that reads,
-   * writes or runs on this machine; agents work through the tools an editor lends.
-   * `ledger`: file keeping what each session has cost so far (null: this process only).
-   * `query`: the SDK's `query`; a test passes its own. `mcp`: the owner's MCP servers, handed
-   * to the runs that ask for them (`BrainRequest.mcp`); never on a company server.
-   * `cli`: the machine's Claude Code, which every run is started with; none in a test that
-   * passes its own `query`.
-   */
-  constructor(init: ClaudeBrainOptions = {}) {
+  constructor(options: ClaudeBrainOptions = {}) {
     super();
-    this.sandbox = init.sandbox ?? false;
-    this.env = init.env ?? (() => ({}));
-    this.denied = init.disk === false ? DISK : [];
-    this.ledger = new Ledger(init.ledger ?? null);
-    this.query = init.query ?? sdkQuery;
-    this.mcp = init.disk === false ? null : (init.mcp ?? null);
-    this.cli = init.cli ?? null;
+    this.sandbox = options.sandbox ?? false;
+    this.env = options.env ?? ((): Record<string, string> => ({}));
+    this.deniedMachineTools = options.disk === false ? MACHINE_TOOLS : [];
+    this.ledger = new CostLedger(options.ledger ?? null);
+    this.query = options.query ?? sdkQuery;
+    this.mcp = options.disk === false ? null : (options.mcp ?? null);
+    this.cli = options.cli ?? null;
   }
 
-  /** The environment of the `claude` process: the host's, then ours (blanks kept). */
   private processEnv(request: BrainRequest): Record<string, string | undefined> {
-    const { CLAUDECODE: _nested, ...host } = process.env; // a run inside Claude Code is not nested
-    return { ...host, ...this.env(), ...LIMITS, ...ttl(request.cache_ttl) };
+    return {
+      ...hostEnv(),
+      ...this.env(),
+      ...SPAWN_LIMIT_ENV,
+      ...CREDENTIAL_SCRUB_ENV,
+      ...cacheTtlEnv(request.session.cacheTtl),
+    };
   }
 
-  private options(
-    request: BrainRequest,
-    trace: Trace | undefined,
-    spent: number,
-    around: Pick<Parameters<typeof claudeHooks>[1], "budget" | "crew">,
-    controller: AbortController,
-  ): Options {
-    const cc = request.claude_code;
-    // the owner's MCP servers of this run: their tools execute, as `isOwnerMcp` says
-    const owned = request.mcp !== null && this.mcp !== null ? this.mcp.forRun(request.mcp) : {};
-    const servers = Object.keys(owned);
-    // What the repo itself says (CLAUDE.md, `.claude/` settings, hooks, agents, skills) counts
-    // only in a repo its human trusts.
-    const own = cc && request.trusted;
-    const skills = own ? repoSkills(request.cwd) : []; // [] hides the CLI's bundled ones
-    // Claude Code's auto memory is the notes of the owner's own turns: a turn someone else
-    // asked for (`read_root`) neither reads nor writes them.
-    const notes = cc && request.read_root === null ? memoryDir(request.cwd) : null;
+  private options(request: BrainRequest, setup: RunSetup): Options {
+    const ownerServers =
+      request.access.mcp !== null && this.mcp !== null ? this.mcp.forRun(request.access.mcp) : {};
+    const access: ToolAccess = {
+      ask: request.access.approval !== "yolo" ? request.access.canUseTool : null,
+      writers: lentWriterNames(request, request.access.canUseTool),
+      servers: Object.keys(ownerServers),
+    };
+    const repo = repoOptions(request);
     const subagents = sdkAgents(request);
-    const hooks = claudeHooks(request, { ...around, notes, servers });
-    // Asked calls are the ones the mode does not allow ahead of time: they reach `canUseTool`.
-    // `always-ask` also leaves file edits to it (`default` mode); `exec` keeps `acceptEdits`.
-    const ask = request.approval !== "yolo" ? request.can_use_tool : null;
-    const writers = lentWriters(request, ask);
+    const hooks = claudeHooks(request, {
+      ...setup.counters,
+      notes: repo.notes,
+      servers: access.servers,
+    });
+    const hasTools =
+      request.access.tools.length > 0 ||
+      request.access.functions.length > 0 ||
+      access.servers.length > 0;
     return {
-      pathToClaudeCodeExecutable: this.cli?.bin(),
+      ...repo.options,
+      ...limitOptions(request, setup),
+      ...this.permissionOptions(request, access, repo.notes),
+      ...mcpOptions(request, ownerServers),
+      pathToClaudeCodeExecutable: this.cli?.programPath(),
       env: this.processEnv(request),
-      // Claude Code's own prompt (tool use, scope, verifying work) with ours after it.
-      systemPrompt: cc
-        ? { type: "preset", preset: "claude_code", append: request.system_prompt }
-        : request.system_prompt,
       cwd: request.cwd,
-      resume: request.session_id ?? undefined,
-      ...(copies(request)
-        ? { forkSession: true, resumeSessionAt: request.fork?.at ?? undefined }
+      resume: request.session.sessionId ?? undefined,
+      persistSession: !request.session.stateless,
+      ...(resumesACopy(request)
+        ? { forkSession: true, resumeSessionAt: request.session.fork?.messageId ?? undefined }
         : {}),
-      tools: [...request.tools, ...(skills.length > 0 ? ["Skill"] : [])],
-      allowedTools: allowed(request, ask !== null, writers, servers),
       agents: Object.keys(subagents).length > 0 ? subagents : undefined,
-      mcpServers: {
-        ...owned,
-        ...(request.functions.length > 0
-          ? {
-              [RESERVED]: sdkServer(
-                request.functions,
-                request.before_write,
-                request.watch_shell,
-                request.can_use_tool,
-              ),
-            }
-          : {}),
-      },
-      // env and headers stay off the command line, where other accounts could read them
-      mcpServersDelivery: servers.length > 0 ? "initialize" : undefined,
-      permissionMode: ask !== null && request.approval === "always-ask" ? "default" : "acceptEdits",
-      canUseTool: ask === null ? undefined : permit(ask, request.watch_shell, writers),
-      maxTurns: request.max_calls + Math.floor(request.max_calls / 2), // hard stop: 1.5x the budget
-      hooks:
-        request.tools.length > 0 || request.functions.length > 0 || servers.length > 0
-          ? hooks
-          : undefined,
-      includePartialMessages: trace !== undefined,
-      maxBudgetUsd: spent + request.max_budget_usd,
-      outputFormat:
-        request.output_schema !== null && truthy(request.output_schema)
-          ? { type: "json_schema", schema: request.output_schema }
-          : undefined,
+      hooks: hasTools ? hooks : undefined,
       model: request.model,
       effort: request.effort,
-      // The repo's CLAUDE.md and .claude/ (rules, hooks, agents, skills); never the
-      // user's own ~/.claude (the isolated CLAUDE_CONFIG_DIR is luxebots's).
-      settingSources: own ? ["project"] : [],
-      skills,
-      settings: settingsOf(cc, notes),
-      disallowedTools: [
-        ...request.sandbox.denied_commands,
-        ...this.denied,
-        ...(request.read_root !== null ? sealed(request.cwd) : []),
-      ],
-      sandbox: this.sandbox ? sandboxOf(request, ask !== null) : undefined,
-      abortController: controller,
+      abortController: setup.controller,
     };
+  }
+
+  private permissionOptions(
+    request: BrainRequest,
+    access: ToolAccess,
+    notes: string | null,
+  ): Partial<Options> {
+    const { ask, writers } = access;
+    const isAsking = ask !== null;
+    return {
+      allowedTools: preallowedTools(request, access),
+      permissionMode:
+        isAsking && request.access.approval === "always-ask" ? "default" : "acceptEdits",
+      canUseTool:
+        ask === null
+          ? undefined
+          : permissionHandler({ ask, watch: request.hooks.watchShell, lentWriters: writers }),
+      disallowedTools: [
+        ...request.access.sandbox.deniedCommands,
+        ...this.deniedMachineTools,
+        ...sealedStateRules(request.cwd, notes),
+      ],
+      sandbox: this.sandbox ? sandboxOf(request, isAsking) : undefined,
+    };
+  }
+
+  private async requireClaudeCode(): Promise<void> {
+    const problem = this.cli && (await this.cli.problem());
+    if (problem) throw new UnsupportedRequestError(problem.reason, problem.text);
   }
 
   override async run(
     request: BrainRequest,
-    trace?: Trace,
+    trace?: TraceListener,
     signal?: AbortSignal,
   ): Promise<BrainResult> {
-    const problem = this.cli && (await this.cli.problem());
-    if (problem) throw new Unsupported(problem.reason, problem.text);
-    const budget = new Budget(request.max_calls);
-    const crew = new Crew(request.after_edits);
-    // a copy is a session of its own: Claude Code counts its cost from nothing (unlike a resumed one)
-    const start = copies(request) ? 0 : this.ledger.get(request.session_id);
-    let spent = start;
+    await this.requireClaudeCode();
+    const spentBeforeUsd = resumesACopy(request)
+      ? 0
+      : this.ledger.spentBy(request.session.sessionId);
+    const reading = new RunReading(request, trace, { ledger: this.ledger, spentBeforeUsd });
     const controller = new AbortController();
-    const abort = () => controller.abort();
+    const abort = (): void => controller.abort();
     if (signal?.aborted) throw abortError(signal);
     signal?.addEventListener("abort", abort, { once: true });
-    const followUps = new FollowUps();
-    let result: BrainResult | null = null;
-    let context = 0; // input tokens of the latest top-level model call = the context in use
-    let tail: string | null = null; // the main conversation's last message: where a copy of the session can be taken
-    const calls = newRunTrace(); // what the trace remembers between this run's messages
     const stream = this.query({
-      prompt: followUps.prompt(request),
-      options: this.options(request, trace, spent, { budget, crew }, controller),
+      prompt: reading.followUps.prompt(request),
+      options: this.options(request, {
+        trace,
+        spentBeforeUsd,
+        counters: reading.counters,
+        controller,
+      }),
     });
-    // the caller may stop one subagent while the run is live; a fake query without it refuses
-    request.on_control?.({
-      stopTask: async (id) => {
-        if (stream.stopTask === undefined) throw new BrainError("this query cannot stop a task");
-        await stream.stopTask(id);
-      },
-    });
+    lendControl(request, stream);
     try {
-      // Drain the stream: returning mid-iteration leaves the SDK generator un-closed.
-      const messages = stream[Symbol.asyncIterator]();
-      while (true) {
-        let next: IteratorResult<SDKMessage>;
-        try {
-          next = await messages.next();
-        } catch (e) {
-          if (signal?.aborted) throw abortError(signal); // the SDK's own abort error is not ours
-          // Claude Code exiting mid-run is the provider failing, like Codex: a run the caller may retry.
-          throw e instanceof BrainError ? e : new BrainError(errorText(e), { cause: e });
-        }
-        if (next.done) break;
-        // what follows is ours, not the provider's: a failed trace sink or ledger write must not
-        // read as a provider failure, or a finished (and paid) run would be retried
-        const message = next.value;
-        budget.count(message);
-        if (message.type === "stream_event" && !message.parent_tool_use_id) {
-          const event = message.event;
-          if (event.type === "message_start") context = promptTokens(event.message.usage);
-        }
-        if (trace) traceMessage(message, trace, context, spent, calls);
-        if (message.type === "assistant") {
-          if (message.parent_tool_use_id === null && message.error === undefined)
-            tail = message.uuid;
-          followUps.seen(message, request);
-        }
-        if (message.type === "result") {
-          followUps.end();
-          result = { ...toResult(message, start, context), tail };
-          spent = message.total_cost_usd;
-          this.ledger.set(message.session_id, spent);
-        }
-      }
+      await drain(stream, reading, signal);
     } finally {
-      followUps.end(); // the follow-up stream ends with the run
-      request.on_control?.(null);
+      reading.followUps.end();
+      request.live.onControl?.(null);
       signal?.removeEventListener("abort", abort);
       stream.close?.();
     }
     if (signal?.aborted) throw abortError(signal);
-    if (result === null) throw new BrainError("claude exited without a ResultMessage");
-    return result;
+    if (reading.result === null) throw new BrainError("claude exited without a ResultMessage");
+    return reading.result;
   }
 }
 
-/** What a run may use without being asked: its tools the mode does not hold back, the lent tools that do not write, the owner's MCP servers when nobody is asked. */
-function allowed(
+interface SessionCosts {
+  readonly ledger: CostLedger;
+  readonly spentBeforeUsd: number;
+}
+
+class RunReading {
+  readonly counters: RunCounters;
+  readonly followUps: FollowUps = new FollowUps();
+  result: BrainResult | null = null;
+  private readonly request: BrainRequest;
+  private readonly trace: TraceListener | undefined;
+  private readonly costs: SessionCosts;
+  private readonly runTrace: RunTrace = new RunTrace();
+  private sessionTotalUsd: number;
+  private contextTokens: number = 0;
+  private tail: string | null = null;
+
+  constructor(request: BrainRequest, trace: TraceListener | undefined, costs: SessionCosts) {
+    this.request = request;
+    this.trace = trace;
+    this.costs = costs;
+    this.sessionTotalUsd = costs.spentBeforeUsd;
+    this.counters = {
+      budget: new Budget(request.limits.maxCalls),
+      crew: new Crew(request.hooks.afterEdits),
+    };
+  }
+
+  read(message: SDKMessage): void {
+    if (message.type === "assistant" && message.error === "authentication_failed") {
+      throw new BrainError(SIGNED_OUT_MESSAGE);
+    }
+    this.counters.budget.count(message);
+    if (message.type === "stream_event" && !message.parent_tool_use_id) {
+      const event = message.event;
+      if (event.type === "message_start") this.contextTokens = promptTokens(event.message.usage);
+    }
+    if (this.trace) {
+      const totals = {
+        contextTokens: this.contextTokens,
+        spentBeforeUsd: this.sessionTotalUsd,
+      };
+      traceMessage(message, this.trace, { totals, run: this.runTrace });
+    }
+    if (message.type === "assistant") {
+      if (message.parent_tool_use_id === null && message.error === undefined) {
+        this.tail = message.uuid;
+      }
+      this.followUps.markRead(message, this.request);
+    }
+    if (message.type === "result") this.finish(message);
+  }
+
+  private finish(message: SDKResultMessage): void {
+    this.followUps.end();
+    const { spentBeforeUsd, ledger } = this.costs;
+    this.result = {
+      ...toResult(message, spentBeforeUsd, this.contextTokens),
+      tail: this.tail,
+    };
+    this.sessionTotalUsd = message.total_cost_usd;
+    if (!this.request.session.stateless) ledger.record(message.session_id, this.sessionTotalUsd);
+  }
+}
+
+async function nextMessage(
+  messages: AsyncIterator<SDKMessage>,
+  signal: AbortSignal | undefined,
+): Promise<IteratorResult<SDKMessage>> {
+  try {
+    return await messages.next();
+  } catch (error) {
+    if (signal?.aborted) throw abortError(signal);
+    if (error instanceof BrainError) throw error;
+    throw new BrainError(errorText(error), { cause: error });
+  }
+}
+
+async function drain(
+  stream: QueryStream,
+  reading: RunReading,
+  signal: AbortSignal | undefined,
+): Promise<void> {
+  const messages = stream[Symbol.asyncIterator]();
+  while (true) {
+    const next = await nextMessage(messages, signal);
+    if (next.done) return;
+    reading.read(next.value);
+  }
+}
+
+function lendControl(request: BrainRequest, stream: QueryStream): void {
+  request.live.onControl?.({
+    stopTask: async (taskId: string): Promise<void> => {
+      if (stream.stopTask === undefined) throw new BrainError("this query cannot stop a task");
+      await stream.stopTask(taskId);
+    },
+  });
+}
+
+interface RepoSetup {
+  readonly notes: string | null;
+  readonly options: Partial<Options>;
+}
+
+function repoOptions(request: BrainRequest): RepoSetup {
+  const isClaudeCode = request.claudeCode;
+  const isRepoTrusted = isClaudeCode && request.access.trusted;
+  const skills = isRepoTrusted ? repoSkills(request.cwd) : [];
+  const isOwnersTurn = request.access.readRoot === null;
+  const notes = isClaudeCode && isOwnersTurn ? memoryDir(request.cwd) : null;
+  return {
+    notes,
+    options: {
+      systemPrompt: isClaudeCode
+        ? { type: "preset", preset: "claude_code", append: request.systemPrompt }
+        : request.systemPrompt,
+      tools: [...request.access.tools, ...(skills.length > 0 ? ["Skill"] : [])],
+      settingSources: isRepoTrusted ? ["project"] : [],
+      skills,
+      settings: settingsOf(isClaudeCode, notes),
+    },
+  };
+}
+
+function limitOptions(request: BrainRequest, setup: RunSetup): Partial<Options> {
+  const schema = request.outputSchema;
+  const structured = schema !== null && holdsAnything(schema) ? schema : null;
+  return {
+    maxTurns:
+      request.limits.maxCalls +
+      Math.floor(request.limits.maxCalls * HARD_STOP_EXTRA_SHARE) +
+      (structured === null ? 0 : STRUCTURED_ANSWER_EXTRA_TURNS),
+    includePartialMessages: request.live.liveText,
+    maxBudgetUsd: setup.spentBeforeUsd + request.limits.maxBudgetUsd,
+    outputFormat: structured === null ? undefined : { type: "json_schema", schema: structured },
+  };
+}
+
+function mcpOptions(
   request: BrainRequest,
-  asking: boolean,
-  writers: ReadonlySet<string>,
-  servers: readonly string[],
-): string[] {
+  ownerServers: NonNullable<Options["mcpServers"]>,
+): Partial<Options> {
+  const lentServer: NonNullable<Options["mcpServers"]> =
+    request.access.functions.length > 0
+      ? {
+          [RESERVED]: sdkServer(request.access.functions, {
+            beforeWrite: request.hooks.beforeWrite,
+            watch: request.hooks.watchShell,
+            ask: request.access.canUseTool,
+          }),
+        }
+      : {};
+  return {
+    mcpServers: { ...ownerServers, ...lentServer },
+    mcpServersDelivery: Object.keys(ownerServers).length > 0 ? SECRETS_OFF_ARGV : undefined,
+  };
+}
+
+function preallowedTools(request: BrainRequest, access: ToolAccess): string[] {
+  const { ask, writers, servers } = access;
+  const isAsking = ask !== null;
   return [
-    ...request.tools.filter((t) => !asking || !needsApproval(request.approval, t)),
-    ...request.functions.map((f) => `${MCP_PREFIX}${f.name}`).filter((t) => !writers.has(t)),
-    // asked ones reach `canUseTool`; without it nothing could allow them
-    ...(asking ? [] : servers.map((n) => `mcp__${n}`)),
+    ...request.access.tools.filter(
+      (tool) => !isAsking || !needsApproval(request.access.approval, tool),
+    ),
+    ...request.access.functions
+      .map((tool) => `${MCP_PREFIX}${tool.name}`)
+      .filter((tool) => !writers.has(tool)),
+    ...(isAsking ? [] : servers.map((server) => `mcp__${server}`)),
   ];
 }
 
-/**
- * Agents never commit: Claude Code's commit/PR instructions and git snapshot are out. Their auto
- * memory goes to the project's state folder, where the human reads it (`notes`; none: off). The
- * login's claude.ai connectors (its meetings, docs, stores) never reach an agent: it has only the
- * tools it is given, and a guest in a chat app is a stranger.
- */
-function settingsOf(claudeCode: boolean, notes: string | null): Options["settings"] {
+function settingsOf(isClaudeCode: boolean, notes: string | null): Options["settings"] {
   return {
     disableClaudeAiConnectors: true,
-    ...(claudeCode ? { includeGitInstructions: false } : {}),
+    showThinkingSummaries: true,
+    ...(isClaudeCode ? { includeGitInstructions: false } : {}),
     ...(notes !== null ? { autoMemoryDirectory: notes } : { autoMemoryEnabled: false }),
   };
 }
 
-/** Claude Code's sandbox for a run; `asking`: a command is not allowed ahead of the human by the sandbox. */
-function sandboxOf(request: BrainRequest, asking: boolean): Options["sandbox"] {
+function sandboxOf(request: BrainRequest, isAsking: boolean): Options["sandbox"] {
   return {
     enabled: true,
-    failIfUnavailable: true, // never silently fall back to unsandboxed
-    allowUnsandboxedCommands: false, // no dangerouslyDisableSandbox retry
-    autoAllowBashIfSandboxed: !asking,
-    network: { allowedDomains: [...request.sandbox.allowed_domains] },
+    failIfUnavailable: true,
+    allowUnsandboxedCommands: false,
+    autoAllowBashIfSandboxed: !isAsking,
+    network: { allowedDomains: [...request.access.sandbox.allowedDomains] },
   };
 }
 
-/** The request's subagents as the SDK defines them; a lent tool is named as the MCP server names it. */
 function sdkAgents(request: BrainRequest): Record<string, AgentDefinition> {
-  const fns = new Set(request.functions.map((f) => f.name));
-  const out: Record<string, AgentDefinition> = {};
-  for (const s of request.subagents) {
-    out[s.name] = {
-      description: s.description,
-      prompt: s.prompt,
-      ...(s.model !== null ? { model: s.model } : {}),
-      ...(s.effort !== null ? { effort: s.effort } : {}),
-      tools: s.tools.map((t) => (fns.has(t) ? `${MCP_PREFIX}${t}` : t)),
+  const lentToolNames = new Set(request.access.functions.map((tool) => tool.name));
+  const agents: Record<string, AgentDefinition> = {};
+  for (const subagent of request.access.subagents) {
+    agents[subagent.name] = {
+      description: subagent.description,
+      prompt: subagent.prompt,
+      ...(subagent.model !== null ? { model: subagent.model } : {}),
+      ...(subagent.effort !== null ? { effort: subagent.effort } : {}),
+      tools: subagent.tools.map((tool) =>
+        lentToolNames.has(tool) ? `${MCP_PREFIX}${tool}` : tool,
+      ),
     };
   }
-  return out;
+  return agents;
 }
 
-/** The request resumes a copy of its session (`BrainRequest.fork`): it needs a session to copy. */
-function copies(request: BrainRequest): boolean {
-  return request.fork !== null && request.session_id !== null;
+function resumesACopy(request: BrainRequest): boolean {
+  return request.session.fork !== null && request.session.sessionId !== null;
 }
 
 function toResult(
   message: SDKResultMessage,
-  spent: number,
-  context: number,
+  spentBeforeUsd: number,
+  contextTokens: number,
 ): Omit<BrainResult, "tail"> {
-  const success = message.subtype === "success" ? message : null; // only it has a text and a structured output
+  const success = message.subtype === "success" ? message : null;
   const text = success?.result ?? "";
   const errors = message.subtype === "success" ? "" : message.errors.join("; ");
   return {
-    session_id: message.session_id,
+    sessionId: message.session_id,
     text,
     structured: success?.structured_output ?? null,
-    cost_usd: since(message.total_cost_usd, spent),
-    is_error: message.is_error,
+    costUsd: runCostSince(message.total_cost_usd, spentBeforeUsd),
+    isError: message.is_error,
     error: message.is_error ? errors || text || message.subtype : null,
-    usage: usage(message.usage, context),
+    usage: usageOf(message.usage, contextTokens),
   };
 }
 
-/** The conversation's cache lifetime, for Claude Code (2.1.242 and later). */
-function ttl(value: Ttl | null): Record<string, string> {
-  return value ? { CLAUDE_CODE_PROMPT_CACHE_TTL: value } : {};
+function cacheTtlEnv(cacheTtl: CacheTtl | null): Record<string, string> {
+  return cacheTtl ? { CLAUDE_CODE_PROMPT_CACHE_TTL: cacheTtl } : {};
 }
 
-// Claude Code's built-ins that touch the machine it runs on (`ClaudeBrain({disk: false})`); a
-// page WebFetch opens is fetched from it too (WebSearch runs at the model's provider).
-const DISK = [
-  "Read",
-  "Write",
-  "Edit",
-  "MultiEdit",
-  "NotebookEdit",
-  "Glob",
-  "Grep",
-  "Bash",
-  "WebFetch",
-];
-// Limits on what a run may spawn. Subagents never spawn their own (Claude Code's default nests 3 deep).
-const LIMITS = { CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH: "1" };
-
-const SKILL_NAME = /^[\p{L}\p{N}_.-]+$/u; // names the SDK accepts in its allow rules
-
-/**
- * The repo's own skills (`.claude/skills/<name>/SKILL.md`). Claude Code's bundled
- * ones stay hidden: some edit settings (update-config) or schedule work (loop).
- */
 function repoSkills(cwd: string): string[] {
-  const dir = path.join(cwd, ".claude", "skills");
+  const folder = path.join(cwd, ".claude", "skills");
   let names: string[];
   try {
-    names = readdirSync(dir);
+    names = readdirSync(folder);
   } catch {
     return [];
   }
   return names
-    .filter((n) => existsSync(path.join(dir, n, "SKILL.md")) && SKILL_NAME.test(n))
+    .filter(
+      (name) => existsSync(path.join(folder, name, "SKILL.md")) && LOADABLE_SKILL_NAME.test(name),
+    )
     .sort();
 }

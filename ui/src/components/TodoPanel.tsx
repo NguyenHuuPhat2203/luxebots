@@ -1,36 +1,37 @@
-import { useState } from "react";
-import type { Todo } from "../blocks";
-import { todosDone } from "../dock";
-import Icon, { type IconName } from "./Icon";
+import { type ReactNode, useState } from "react";
+import type { Todo } from "../blocks.ts";
+import { todosDone } from "../dock.ts";
+import Icon, { type IconName } from "./Icon.tsx";
 
-const ICON: Record<Todo["status"], IconName> = {
+const STATUS_ICON: Record<Todo["status"], IconName> = {
   pending: "circle",
   in_progress: "loader-circle",
   completed: "circle-check",
 };
 
-/** The agent's checklist (its latest `TodoWrite`): `Progress 2/4`, and open, each item with its state. It starts shut
- *  above the composer and `startOpen` in the Team pane, which has the room. */
-export default function TodoPanel(p: { todos: readonly Todo[]; startOpen?: boolean }) {
-  const [open, setOpen] = useState(p.startOpen ?? false);
+type TodoPanelProps = { todos: readonly Todo[]; startOpen?: boolean };
+
+export default function TodoPanel({ todos, startOpen }: TodoPanelProps): ReactNode {
+  const [isOpen, setOpen] = useState(startOpen ?? false);
   return (
     <section className="progress">
-      <button type="button" aria-expanded={open} onClick={() => setOpen(!open)}>
+      <button type="button" aria-expanded={isOpen} onClick={(): void => setOpen(!isOpen)}>
         <Icon name="list-checks" />
         <span>
-          Progress {todosDone(p.todos)}/{p.todos.length}
+          Progress {todosDone(todos)}/{todos.length}
         </span>
-        <Icon name={open ? "chevron-down" : "chevron-right"} />
+        <Icon name={isOpen ? "chevron-down" : "chevron-right"} />
       </button>
-      {open && (
+      {isOpen && (
         <ul>
-          {p.todos.map((t, i) => (
-            // biome-ignore lint/suspicious/noArrayIndexKey: a checklist is rewritten whole; its items have no id
-            <li key={i} className={t.status}>
-              <Icon name={ICON[t.status]} />
-              <span>{t.status === "in_progress" ? t.activeForm : t.content}</span>
-            </li>
-          ))}
+          {todos.map(
+            (todo: Todo, index: number): ReactNode => (
+              <li key={index} className={todo.status}>
+                <Icon name={STATUS_ICON[todo.status]} />
+                <span>{todo.status === "in_progress" ? todo.activeForm : todo.content}</span>
+              </li>
+            ),
+          )}
         </ul>
       )}
     </section>

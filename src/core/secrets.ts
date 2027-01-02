@@ -1,179 +1,295 @@
-/**
- * Every credential luxebots keeps, in one file: `<home>/secrets.json`, plain JSON written with
- * mode 0600 inside the home that `sealHome` closes to other accounts (luxebots' file tools deny
- * agents the home). Nothing here is encrypted.
- *
- * The one exception is a Claude *subscription* login: Claude Code keeps that in its own config
- * dir (`<home>/claude`), and the account card lists it read-only.
- *
- * A name is `<area>.<key>` in lower case, plus `:<scope>` for the few that exist once per
- * something (`routines.slack_webhook:<project>:<routine>`). `KNOWN` is the one table of the
- * names: its label, where a human sets it, and how a value is checked. `get` answers from a
- * cache that is dropped when the file's mtime or size changes; `refresh` is what the server calls
- * on its clock to tell the `on` listeners about every name whose value changed, whoever wrote it.
- * It imports `std/compat` and node builtins only, so every other consumer may use it.
- */
-import { readFileSync, statSync } from "node:fs";
+import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
+import { copyFileSync, existsSync, linkSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { writeJson } from "../std/compat.ts";
+import { errorText } from "../std/errors.ts";
+import { fileStamp, writeJson } from "../std/files.ts";
+import type { KeyKeeper } from "../std/seal.ts";
+import { isRecord, isStringMap } from "../std/values.ts";
+import type { SecretRow } from "./wire.ts";
 
-/** What `<home>/secrets.json` is called. */
-export const SECRETS_FILE = "secrets.json";
+export const SECRETS_FILE: string = "secrets.json";
 
-/** A name that is not known, a value that is refused, or a file that is broken. */
+export const SECRET_KEY_FILE: string = "secrets.key";
+
+const PLAIN_FORMAT: number = 1;
+const SEALED_FORMAT: number = 2;
+const CIPHER: "aes-256-gcm" = "aes-256-gcm";
+const DATA_KEY_BYTES: number = 32;
+const NONCE_BYTES: number = 12;
+const TAG_BYTES: number = 16;
+const OWNER_ONLY_FILE_MODE: number = 0o600;
+const PROBE_TIMEOUT_MS: number = 20_000;
+
 export class SecretError extends Error {}
 
-/** Checks a value before it is kept; throws a `SecretError` that says why it is refused. */
+const timeTag = (): string => new Date().toISOString().replace(/[:.]/g, "-");
+
+function sealValue(key: Buffer, name: string, value: string): string {
+  const nonce: Buffer = randomBytes(NONCE_BYTES);
+  const cipher = createCipheriv(CIPHER, key, nonce);
+  cipher.setAAD(Buffer.from(name, "utf-8"));
+  const sealed: Buffer = Buffer.concat([cipher.update(value, "utf-8"), cipher.final()]);
+  return Buffer.concat([nonce, cipher.getAuthTag(), sealed]).toString("base64");
+}
+
+function openValue(key: Buffer, name: string, sealed: string): string | null {
+  const bytes: Buffer = Buffer.from(sealed, "base64");
+  if (bytes.length < NONCE_BYTES + TAG_BYTES) return null;
+  try {
+    const decipher = createDecipheriv(CIPHER, key, bytes.subarray(0, NONCE_BYTES));
+    decipher.setAAD(Buffer.from(name, "utf-8"));
+    decipher.setAuthTag(bytes.subarray(NONCE_BYTES, NONCE_BYTES + TAG_BYTES));
+    const opened: Buffer = Buffer.concat([
+      decipher.update(bytes.subarray(NONCE_BYTES + TAG_BYTES)),
+      decipher.final(),
+    ]);
+    return opened.toString("utf-8");
+  } catch {
+    return null;
+  }
+}
+
+export interface KeyState {
+  readonly key: Buffer | null;
+  readonly locked: string | null;
+}
+
+export const PLAIN_STORE: KeyState = { key: null, locked: null };
+
+async function keptKey(file: string, keeper: KeyKeeper): Promise<KeyState | null> {
+  if (!existsSync(file)) return null;
+  try {
+    const sealed: Buffer = Buffer.from(readFileSync(file, "utf-8").trim(), "base64");
+    const key: Buffer = await keeper.unseal(sealed);
+    if (key.length !== DATA_KEY_BYTES) throw new Error("it does not hold a key");
+    return { key, locked: null };
+  } catch (error) {
+    return {
+      key: null,
+      locked:
+        `the kept keys do not open: ${file} is not for this account on this machine, or the system would not read it now (${errorText(error)}). ` +
+        "Nothing was changed. If this folder came from another computer or account, remove that file and set the keys again.",
+    };
+  }
+}
+
+const isAlreadyThere = (error: unknown): boolean =>
+  error instanceof Error && "code" in error && error.code === "EEXIST";
+
+function publishedAsNew(file: string, text: string): boolean {
+  const temporary: string = `${file}.${randomBytes(4).toString("hex")}.tmp`;
+  writeFileSync(temporary, text, { mode: OWNER_ONLY_FILE_MODE });
+  try {
+    try {
+      linkSync(temporary, file);
+    } catch (error) {
+      if (isAlreadyThere(error)) return false;
+      writeFileSync(file, text, { flag: "wx", mode: OWNER_ONLY_FILE_MODE });
+    }
+    return true;
+  } catch (error) {
+    if (isAlreadyThere(error)) return false;
+    throw error;
+  } finally {
+    rmSync(temporary, { force: true });
+  }
+}
+
+export async function openSecretKey(dir: string, keeper: KeyKeeper): Promise<KeyState> {
+  const file: string = path.join(dir, SECRET_KEY_FILE);
+  const kept: KeyState | null = await keptKey(file, keeper);
+  if (kept !== null) return kept;
+  const key: Buffer = randomBytes(DATA_KEY_BYTES);
+  try {
+    const sealed: Buffer = await keeper.seal(key);
+    if (publishedAsNew(file, `${sealed.toString("base64")}\n`)) return { key, locked: null };
+    return (await keptKey(file, keeper)) ?? PLAIN_STORE;
+  } catch (error) {
+    console.error(
+      `secrets: the values in ${dir} stay unencrypted, because this system would not keep their key (${errorText(error)})`,
+    );
+    return PLAIN_STORE;
+  }
+}
+
 export type SecretCheck = (value: string, fetchFn: typeof fetch) => Promise<void>;
 
 export interface KnownSecret {
-  /** what a screen calls it */
   readonly label: string;
-  /** the command that sets it when it has a flow of its own; null: the Keys & tokens card (or `luxebots secret set`) does */
   readonly where: string | null;
-  /** it exists once for each scope (`<name>:<scope>`) */
   readonly scoped?: boolean;
   readonly check?: SecretCheck;
-  /** `check` asks the provider, so a value that passes it is `verified`; else it only looks at the value's shape */
   readonly remote?: boolean;
 }
 
-/** One cheap authenticated call; never echoes the key. */
-async function call(
-  url: string,
-  headers: Record<string, string>,
-  whose: string,
-  fetchFn: typeof fetch,
-): Promise<void> {
-  const res = await fetchFn(url, {
-    headers,
-    redirect: "error",
-    signal: AbortSignal.timeout(20_000),
-  });
-  await res.body?.cancel();
-  if (!res.ok) throw new SecretError(`${whose} rejected the key (HTTP ${res.status})`);
+interface KeyProbe {
+  readonly url: string;
+  readonly headers: Record<string, string>;
+  readonly provider: string;
 }
 
-const oneLine = (value: string): void => {
+async function probeKey(
+  { url, headers, provider }: KeyProbe,
+  fetchFn: typeof fetch,
+): Promise<void> {
+  const response = await fetchFn(url, {
+    headers,
+    redirect: "error",
+    signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
+  });
+  await response.body?.cancel();
+  if (!response.ok) {
+    throw new SecretError(`${provider} rejected the key (HTTP ${response.status})`);
+  }
+}
+
+function requireOneWord(value: string): void {
   if (value === "" || /\s/.test(value)) {
     throw new SecretError("a value without whitespace is expected");
   }
-};
+}
 
-const anthropic: SecretCheck = async (value, fetchFn) => {
+const checkAnthropicKey: SecretCheck = async (
+  value: string,
+  fetchFn: typeof fetch,
+): Promise<void> => {
   if (!value.startsWith("sk-ant-")) {
     throw new SecretError("not an Anthropic API key (expected sk-ant-…)");
   }
-  await call(
-    "https://api.anthropic.com/v1/models?limit=1",
-    { "x-api-key": value, "anthropic-version": "2023-06-01" },
-    "Anthropic",
+  await probeKey(
+    {
+      url: "https://api.anthropic.com/v1/models?limit=1",
+      headers: { "x-api-key": value, "anthropic-version": "2023-06-01" },
+      provider: "Anthropic",
+    },
     fetchFn,
   );
 };
 
-const google: SecretCheck = async (value, fetchFn) => {
-  oneLine(value);
-  await call(
-    "https://generativelanguage.googleapis.com/v1beta/models?pageSize=1",
-    { "x-goog-api-key": value },
-    "Google",
+const checkGoogleKey: SecretCheck = async (value: string, fetchFn: typeof fetch): Promise<void> => {
+  requireOneWord(value);
+  await probeKey(
+    {
+      url: "https://generativelanguage.googleapis.com/v1beta/models?pageSize=1",
+      headers: { "x-goog-api-key": value },
+      provider: "Google",
+    },
     fetchFn,
   );
 };
 
-const openai: SecretCheck = async (value, fetchFn) => {
-  oneLine(value);
+const checkOpenaiKey: SecretCheck = async (value: string, fetchFn: typeof fetch): Promise<void> => {
+  requireOneWord(value);
   if (!value.startsWith("sk-")) throw new SecretError("not an OpenAI API key (expected sk-…)");
-  await call(
-    "https://api.openai.com/v1/models",
-    { authorization: `Bearer ${value}` },
-    "OpenAI",
+  await probeKey(
+    {
+      url: "https://api.openai.com/v1/models",
+      headers: { authorization: `Bearer ${value}` },
+      provider: "OpenAI",
+    },
     fetchFn,
   );
 };
 
-/** A JSON object whose values are strings (MCP headers, an MCP server's environment). */
-const stringMap: SecretCheck = async (value) => {
-  let parsed: unknown;
+function parsedJson(value: string, refusal: string): unknown {
   try {
-    parsed = JSON.parse(value);
+    return JSON.parse(value);
   } catch {
-    throw new SecretError(
-      'a JSON object of strings is expected, like {"Authorization": "Bearer …"}',
-    );
+    throw new SecretError(refusal);
   }
-  const ok =
-    typeof parsed === "object" &&
-    parsed !== null &&
-    !Array.isArray(parsed) &&
-    Object.values(parsed).every((v) => typeof v === "string");
-  if (!ok) throw new SecretError("a JSON object whose values are all strings is expected");
+}
+
+const checkStringMap: SecretCheck = async (value: string): Promise<void> => {
+  const parsed = parsedJson(
+    value,
+    'a JSON object of strings is expected, like {"Authorization": "Bearer …"}',
+  );
+  if (!isStringMap(parsed)) {
+    throw new SecretError("a JSON object whose values are all strings is expected");
+  }
 };
 
-/** A sign-in's token cache: a JSON object with a refresh token. */
-const tokenCache: SecretCheck = async (value) => {
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(value);
-  } catch {
-    throw new SecretError("a token cache (JSON) is expected");
-  }
-  const refresh =
-    typeof parsed === "object" && parsed !== null && "refresh_token" in parsed
-      ? parsed.refresh_token
-      : undefined;
-  if (typeof refresh !== "string") {
+const checkTokenCache: SecretCheck = async (value: string): Promise<void> => {
+  const parsed = parsedJson(value, "a token cache (JSON) is expected");
+  if (!isRecord(parsed) || typeof parsed.refresh_token !== "string") {
     throw new SecretError("a token cache with a refresh_token is expected");
   }
 };
 
 const prefixed =
-  (start: string, what: string): SecretCheck =>
-  async (value) => {
-    oneLine(value);
-    if (!value.startsWith(start)) throw new SecretError(`not ${what} (expected ${start}…)`);
+  (prefix: string, kind: string): SecretCheck =>
+  async (value: string): Promise<void> => {
+    requireOneWord(value);
+    if (!value.startsWith(prefix)) throw new SecretError(`not ${kind} (expected ${prefix}…)`);
   };
 
-const plain: SecretCheck = async (value) => oneLine(value);
+const checkOneWord: SecretCheck = async (value: string): Promise<void> => requireOneWord(value);
 
-const BASE64URL_32 = /^[A-Za-z0-9_-]{43}$/;
+const ACCESS_KEY_MIN_CHARACTERS: number = 32;
 
-/** A canonical unpadded base64url-encoded 32-byte key (AES-256 mobile device key). */
-const base64url32: SecretCheck = async (value) => {
+const checkAccessKey: SecretCheck = async (value: string): Promise<void> => {
+  requireOneWord(value);
+  if (value.length < ACCESS_KEY_MIN_CHARACTERS) {
+    throw new SecretError(`a key of ${ACCESS_KEY_MIN_CHARACTERS} characters or more is expected`);
+  }
+};
+
+const checkSlackWebhook: SecretCheck = prefixed(
+  "https://hooks.slack.com/services/",
+  "a Slack incoming webhook",
+);
+
+const BASE64URL_32: RegExp = /^[A-Za-z0-9_-]{43}$/;
+
+const checkBase64url32: SecretCheck = async (value: string): Promise<void> => {
   if (!BASE64URL_32.test(value)) {
     throw new SecretError("a base64url-encoded 32-byte key is expected");
   }
-  const decoded = Buffer.from(value, "base64url");
-  if (decoded.byteLength !== 32 || decoded.toString("base64url") !== value) {
+  const decoded: Buffer = Buffer.from(value, "base64url");
+  if (decoded.byteLength !== DATA_KEY_BYTES || decoded.toString("base64url") !== value) {
     throw new SecretError("a base64url-encoded 32-byte key is expected");
   }
 };
 
-/** Every name luxebots keeps, by name without its scope. */
 export const KNOWN: Readonly<Record<string, KnownSecret>> = {
   "anthropic.api_key": {
     label: "Anthropic API key",
     where: "/login anthropic api-key <key>",
-    check: anthropic,
+    check: checkAnthropicKey,
     remote: true,
   },
   "openai.api_key": {
     label: "OpenAI API key",
     where: "/login openai api-key <key>",
-    check: openai,
+    check: checkOpenaiKey,
     remote: true,
   },
   "google.api_key": {
     label: "Google API key (Gemini)",
     where: "/login google api-key <key>",
-    check: google,
+    check: checkGoogleKey,
     remote: true,
   },
-  "github.token": { label: "GitHub token", where: "/git github <token> [url]", check: plain },
-  "gitlab.token": { label: "GitLab token", where: "/git gitlab <token> [url]", check: plain },
-  "telegram.token": { label: "Telegram bot token", where: "/telegram token <token>", check: plain },
-  "discord.token": { label: "Discord bot token", where: "/discord token <token>", check: plain },
+  "github.token": {
+    label: "GitHub token",
+    where: "/git github <token> [url]",
+    check: checkOneWord,
+  },
+  "gitlab.token": {
+    label: "GitLab token",
+    where: "/git gitlab <token> [url]",
+    check: checkOneWord,
+  },
+  "telegram.token": {
+    label: "Telegram bot token",
+    where: "/telegram token <token>",
+    check: checkOneWord,
+  },
+  "discord.token": {
+    label: "Discord bot token",
+    where: "/discord token <token>",
+    check: checkOneWord,
+  },
   "slack.bot_token": {
     label: "Slack bot token",
     where: "/slack token <xapp-…> <xoxb-…>",
@@ -187,319 +303,324 @@ export const KNOWN: Readonly<Record<string, KnownSecret>> = {
   "gmail.client_secret": {
     label: "Gmail client secret",
     where: "/inbox gmail <client-id> <client-secret>",
-    check: plain,
+    check: checkOneWord,
   },
   "inbox.slack_webhook": {
     label: "Slack webhook of the inbox digest",
     where: "/inbox slack <webhook url>",
-    check: prefixed("https://hooks.slack.com/services/", "a Slack incoming webhook"),
+    check: checkSlackWebhook,
   },
   "inbox.mcp_headers": {
     label: "Headers of the inbox's MCP server",
     where: null,
-    check: stringMap,
+    check: checkStringMap,
   },
   "inbox.mcp_env": {
     label: "Environment of the inbox's MCP server",
     where: null,
-    check: stringMap,
+    check: checkStringMap,
   },
   "mcp.headers": {
     label: "Headers of an MCP server",
     where: null,
     scoped: true,
-    check: stringMap,
+    check: checkStringMap,
   },
   "mcp.env": {
     label: "Environment of an MCP server",
     where: null,
     scoped: true,
-    check: stringMap,
+    check: checkStringMap,
   },
   "outlook.oauth": {
     label: "Outlook sign-in (token cache)",
     where: "/inbox login outlook",
-    check: tokenCache,
+    check: checkTokenCache,
   },
   "gmail.oauth": {
     label: "Gmail sign-in (token cache)",
     where: "/inbox login gmail",
-    check: tokenCache,
+    check: checkTokenCache,
   },
   "routines.slack_webhook": {
     label: "Slack webhook of a routine",
     where: "/routine slack <id> <webhook url>",
     scoped: true,
-    check: prefixed("https://hooks.slack.com/services/", "a Slack incoming webhook"),
+    check: checkSlackWebhook,
+  },
+  "local.access_key": {
+    label: "This computer's key",
+    where: "luxebots, at its first start",
+    check: checkAccessKey,
   },
   "mobile.device_key": {
     label: "Mobile device E2E key",
     where: "/mobile pair",
     scoped: true,
-    check: base64url32,
+    check: checkBase64url32,
   },
 };
 
-const SHAPE = /^[a-z][a-z0-9_]*\.[a-z0-9_]+(?::[^\s:][^\s]*)?$/;
+const NAME_PATTERN: RegExp = /^[a-z][a-z0-9_]*\.[a-z0-9_]+(?::[^\s:][^\s]*)?$/;
 
-/** `name` without its `:<scope>`. */
-const baseOf = (name: string): string => name.split(":", 1)[0];
+const unscopedName = (name: string): string => name.split(":", 1)[0];
 
-/** The names a human may type, for an error: the scoped ones show their scope. */
 export const knownNames = (): string[] =>
-  Object.entries(KNOWN).map(([n, k]) => (k.scoped ? `${n}:<scope>` : n));
-
-/** One name of `list`; never a value. */
-export interface SecretInfo {
-  name: string;
-  label: string;
-  set: boolean;
-  updated_at: string | null;
-  verified_at: string | null;
-  /** the command that sets it, or null: the card does */
-  where: string | null;
-  /** a value existed but could not be moved here (see `markUnreadable`): it has to be set again */
-  needs_reset: boolean;
-}
+  Object.entries(KNOWN).map(([name, known]) => (known.scoped ? `${name}:<scope>` : name));
 
 interface Entry {
-  value: string;
-  updated_at: string;
-  verified_at: string | null;
+  readonly value: string;
+  readonly updatedAt: string;
+  readonly verifiedAt: string | null;
 }
 
-/** The file as it is read: the secrets, and the names whose old value could not be read. */
-interface Data {
-  secrets: Map<string, Entry>;
-  unreadable: Map<string, string>;
+interface SecretsData {
+  readonly secrets: Map<string, Entry>;
+  readonly unreadable: Map<string, string>;
+  readonly format: number;
+  readonly holdsUnopened: boolean;
+}
+
+const emptyData = (): SecretsData => ({
+  secrets: new Map(),
+  unreadable: new Map(),
+  format: PLAIN_FORMAT,
+  holdsUnopened: false,
+});
+
+interface SetOptions {
+  readonly verified?: boolean;
 }
 
 type Listener = (name: string, value: string | null) => void;
 
-/** mtime and size of a file: when either differs from the last read, the file was changed. */
-const stamp = (file: string): string | null => {
+function savedValue(
+  name: string,
+  saved: Record<string, unknown>,
+  key: Buffer | null,
+): string | null {
+  if (typeof saved.value === "string") return saved.value;
+  return typeof saved.sealed === "string" && key !== null
+    ? openValue(key, name, saved.sealed)
+    : null;
+}
+
+function entriesOf(section: unknown): [string, unknown][] {
+  return isRecord(section) ? Object.entries(section) : [];
+}
+
+function parsedContents(file: string): Record<string, unknown> {
+  let contents: unknown;
   try {
-    const s = statSync(file, { bigint: true });
-    return `${s.mtimeNs}:${s.size}`;
+    contents = JSON.parse(readFileSync(file, "utf-8"));
   } catch {
-    return null;
+    throw new SecretError(`${file} is not readable JSON: fix or remove it`);
   }
-};
+  const isKnownFormat: boolean =
+    isRecord(contents) && (contents.version === PLAIN_FORMAT || contents.version === SEALED_FORMAT);
+  if (!isRecord(contents) || !isKnownFormat) {
+    throw new SecretError(`${file}: expected {"version": 1 or 2, "secrets": {…}}`);
+  }
+  return contents;
+}
+
+interface SavedSecrets {
+  readonly secrets: Map<string, Entry>;
+  readonly unopened: string[];
+}
+
+function savedSecrets(section: unknown, key: Buffer | null): SavedSecrets {
+  const secrets: Map<string, Entry> = new Map();
+  const unopened: string[] = [];
+  for (const [name, saved] of entriesOf(section)) {
+    if (!isRecord(saved)) continue;
+    const value: string | null = savedValue(name, saved, key);
+    if (value === null) {
+      if (typeof saved.sealed === "string") unopened.push(name);
+      continue;
+    }
+    secrets.set(name, {
+      value,
+      updatedAt: typeof saved.updatedAt === "string" ? saved.updatedAt : "",
+      verifiedAt: typeof saved.verifiedAt === "string" ? saved.verifiedAt : null,
+    });
+  }
+  return { secrets, unopened };
+}
+
+function parseData(file: string, key: Buffer | null): SecretsData {
+  const contents: Record<string, unknown> = parsedContents(file);
+  const { secrets, unopened }: SavedSecrets = savedSecrets(contents.secrets, key);
+  const unreadable: Map<string, string> = new Map();
+  for (const [name, markedAt] of entriesOf(contents.unreadable)) {
+    if (typeof markedAt === "string") unreadable.set(name, markedAt);
+  }
+  const foundAt: string = new Date().toISOString();
+  for (const name of unopened) {
+    if (!unreadable.has(name)) unreadable.set(name, foundAt);
+  }
+  return {
+    secrets,
+    unreadable,
+    format: contents.version === SEALED_FORMAT ? SEALED_FORMAT : PLAIN_FORMAT,
+    holdsUnopened: unopened.length > 0,
+  };
+}
+
+function notify(listeners: Iterable<Listener>, name: string, value: string | null): void {
+  for (const listener of [...listeners]) {
+    try {
+      listener(name, value);
+    } catch (error) {
+      console.error(`secrets: a listener of ${name} failed: ${errorText(error)}`);
+    }
+  }
+}
+
+function rowOf(name: string, data: SecretsData): SecretRow {
+  const entry = data.secrets.get(name);
+  const known: KnownSecret | undefined = KNOWN[unscopedName(name)];
+  const scope = name.includes(":") ? name.slice(name.indexOf(":")) : "";
+  return {
+    name,
+    label: known ? `${known.label}${scope}` : name,
+    set: entry !== undefined,
+    updatedAt: entry?.updatedAt || null,
+    verifiedAt: entry?.verifiedAt ?? null,
+    where: known?.where ?? null,
+    needsReset: data.unreadable.has(name),
+  };
+}
 
 export class Secrets {
   readonly file: string;
-  private data: Data = { secrets: new Map(), unreadable: new Map() };
-  /** the stamp of the file `data` was read from; null: there was none */
-  private seen: string | null = null;
-  /** the values the listeners were last told about */
-  private told = new Map<string, string>();
-  private readonly listeners = new Map<string, Set<Listener>>();
+  private readonly key: Buffer | null;
+  private readonly locked: string | null;
+  private data: SecretsData = emptyData();
+  private readStamp: string | null = null;
+  private announced: Map<string, string> = new Map();
+  private readonly listeners: Map<string, Set<Listener>> = new Map();
 
-  constructor(file: string) {
+  constructor(file: string, opened: KeyState = PLAIN_STORE) {
     this.file = file;
+    this.key = opened.key;
+    this.locked = opened.locked;
     this.read();
-    this.told = this.values();
+    this.announced = this.values();
   }
 
-  /** The store of the home `dir`. */
-  static in(dir: string): Secrets {
-    return new Secrets(path.join(dir, SECRETS_FILE));
+  static inHome(dir: string, opened: KeyState = PLAIN_STORE): Secrets {
+    return new Secrets(path.join(dir, SECRETS_FILE), opened);
   }
 
-  private values(): Map<string, string> {
-    return new Map([...this.data.secrets].map(([n, e]) => [n, e.value]));
+  get isSealedOnDisk(): boolean {
+    this.sync();
+    return this.readStamp !== null && this.data.format === SEALED_FORMAT;
   }
 
-  private read(): void {
-    this.seen = stamp(this.file);
-    const data: Data = { secrets: new Map(), unreadable: new Map() };
-    if (this.seen !== null) {
-      let raw: unknown;
-      try {
-        raw = JSON.parse(readFileSync(this.file, "utf-8"));
-      } catch (e) {
-        throw new SecretError(
-          `${this.file} is not readable JSON (${(e as Error).message}): fix or remove it`,
-        );
-      }
-      const root = raw as { version?: unknown; secrets?: unknown; unreadable?: unknown } | null;
-      if (typeof root !== "object" || root === null || root.version !== 1) {
-        throw new SecretError(`${this.file}: expected {"version": 1, "secrets": {…}}`);
-      }
-      const secrets = (root.secrets ?? {}) as Record<string, Partial<Entry>>;
-      for (const [name, e] of Object.entries(secrets)) {
-        if (typeof e?.value !== "string") continue;
-        data.secrets.set(name, {
-          value: e.value,
-          updated_at: typeof e.updated_at === "string" ? e.updated_at : "",
-          verified_at: typeof e.verified_at === "string" ? e.verified_at : null,
-        });
-      }
-      const unreadable = (root.unreadable ?? {}) as Record<string, unknown>;
-      for (const [name, at] of Object.entries(unreadable)) {
-        if (typeof at === "string") data.unreadable.set(name, at);
-      }
-    }
-    this.data = data;
+  sealAtRest(): boolean {
+    this.sync();
+    const isPlainOnDisk: boolean = this.readStamp !== null && this.data.format === PLAIN_FORMAT;
+    if (this.key === null || !isPlainOnDisk) return false;
+    this.write();
+    return true;
   }
 
-  /** Reads the file again when it changed since the last read. */
-  private sync(): void {
-    if (stamp(this.file) !== this.seen) this.read();
-  }
-
-  /** Atomic: written beside the file, then moved over it; a reader never finds half a file. */
-  private write(): void {
-    const body = {
-      version: 1,
-      secrets: Object.fromEntries(this.data.secrets),
-      ...(this.data.unreadable.size > 0
-        ? { unreadable: Object.fromEntries(this.data.unreadable) }
-        : {}),
-    };
-    writeJson(this.file, body, { mode: 0o600 });
-    this.seen = stamp(this.file);
-  }
-
-  /** Tells the listeners of every name whose value is not what they were last told. */
-  private announce(): void {
-    const before = this.told;
-    const now = this.values();
-    this.told = now;
-    for (const name of new Set([...before.keys(), ...now.keys()])) {
-      const value = now.get(name) ?? null;
-      if (value === (before.get(name) ?? null)) continue;
-      for (const key of [name, "*"]) {
-        for (const cb of [...(this.listeners.get(key) ?? [])]) {
-          try {
-            cb(name, value);
-          } catch (e) {
-            // a listener that fails must not stop the write or the listeners after it; its error is not a secret
-            console.error(`secrets: a listener of ${name} failed: ${(e as Error).message}`);
-          }
-        }
-      }
-    }
-  }
-
-  /** What the table says of `name`; a `SecretError` listing the known names when it is none (or its scope does not fit). */
-  known(name: string): KnownSecret {
-    const base = baseOf(name);
-    const known = KNOWN[base];
-    if (!SHAPE.test(name) || known === undefined || Boolean(known.scoped) !== name.includes(":")) {
+  knownOrThrow(name: string): KnownSecret {
+    const known: KnownSecret | undefined = KNOWN[unscopedName(name)];
+    if (
+      !NAME_PATTERN.test(name) ||
+      known === undefined ||
+      Boolean(known.scoped) !== name.includes(":")
+    ) {
       throw new SecretError(`unknown secret ${name}; known: ${knownNames().join(", ")}`);
     }
     return known;
   }
 
-  /** Whether `name` is kept: for a presence check, which has no need of the value. */
   has(name: string): boolean {
     this.sync();
     return this.data.secrets.has(name);
   }
 
-  /** The value of `name`, or null. Read where it is used, never kept in a field. */
   get(name: string): string | null {
     this.sync();
     return this.data.secrets.get(name)?.value ?? null;
   }
 
-  /**
-   * Every kept value by name: the export `Redactor`'s one bulk read (it must see the values to
-   * find and number them in text that leaves the machine); never for display, never kept.
-   */
   redactable(): Record<string, string> {
     this.sync();
-    return Object.fromEntries([...this.data.secrets].map(([name, e]) => [name, e.value]));
+    return Object.fromEntries(this.values());
   }
 
-  /**
-   * Keeps `values` in one write. Another process may have written since the last read: the file
-   * is read again first and the merge is written, and the changes of both are told.
-   * ponytail: no lock between processes (the server and `luxebots secret`): two writes in the
-   * same instant lose one; a lock file if that ever shows.
-   */
-  setAll(values: Readonly<Record<string, string>>, opts: { verified?: boolean } = {}): void {
+  setAll(values: Readonly<Record<string, string>>, options: SetOptions = {}): void {
     for (const [name, value] of Object.entries(values)) {
-      this.known(name);
-      if (value === "")
+      this.knownOrThrow(name);
+      if (value === "") {
         throw new SecretError(`${name}: an empty value is no secret (drop it instead)`);
+      }
     }
-    this.sync();
-    const at = new Date().toISOString();
+    this.syncToWrite();
+    const updatedAt = new Date().toISOString();
+    const verifiedAt = options.verified ? updatedAt : null;
     for (const [name, value] of Object.entries(values)) {
-      this.data.secrets.set(name, {
-        value,
-        updated_at: at,
-        verified_at: opts.verified ? at : null,
-      });
+      this.data.secrets.set(name, { value, updatedAt, verifiedAt });
       this.data.unreadable.delete(name);
     }
     this.write();
     this.announce();
   }
 
-  /** Keeps `value` as `name`; `verified`: its provider took it just now. */
-  set(name: string, value: string, opts: { verified?: boolean } = {}): void {
-    this.setAll({ [name]: value }, opts);
+  set(name: string, value: string, options: SetOptions = {}): void {
+    this.setAll({ [name]: value }, options);
   }
 
-  /** Checks `value` the way the table says (nothing to check: nothing happens); whether its provider took it. */
   async validate(name: string, value: string, fetchFn: typeof fetch = fetch): Promise<boolean> {
-    const { check, remote } = this.known(name);
+    const { check, remote } = this.knownOrThrow(name);
     await check?.(value, fetchFn);
     return check !== undefined && remote === true;
   }
 
-  /** `validate`, then `set`: what a human's `secret set` and the card do. `check: false` keeps it unchecked. */
   async put(
     name: string,
     value: string,
-    opts: { check?: boolean; fetchFn?: typeof fetch } = {},
+    options: { check?: boolean; fetchFn?: typeof fetch } = {},
   ): Promise<void> {
-    const checked = opts.check === false ? false : await this.validate(name, value, opts.fetchFn);
-    this.set(name, value, { verified: checked });
+    const verified =
+      options.check === false ? false : await this.validate(name, value, options.fetchFn);
+    this.set(name, value, { verified });
   }
 
-  /** Forgets `name`; whether there was one. */
   drop(name: string): boolean {
-    this.sync();
+    this.syncToWrite();
     if (!this.data.secrets.delete(name)) return false;
     this.write();
     this.announce();
     return true;
   }
 
-  /**
-   * `name` was kept somewhere older but could not be read there (another user's sealed value):
-   * the card says it has to be set again, until it is set.
-   */
-  markUnreadable(name: string, at = new Date().toISOString()): void {
-    this.known(name);
-    this.sync();
-    this.data.unreadable.set(name, at);
+  markUnreadable(name: string, markedAt: string = new Date().toISOString()): void {
+    this.knownOrThrow(name);
+    this.syncToWrite();
+    this.data.unreadable.set(name, markedAt);
     this.write();
   }
 
-  /** Whether `markUnreadable` named `name` and no `set` has followed. */
   needsReset(name: string): boolean {
     this.sync();
     return this.data.unreadable.has(name);
   }
 
-  /**
-   * Moves the value kept as `from` (a name of an older luxebots) to `to`, with its dates; a
-   * value already kept as `to` wins and `from` is dropped. Whether `from` was kept.
-   */
-  rename(from: string, to: string): boolean {
-    this.known(to);
-    this.sync();
-    const e = this.data.secrets.get(from);
-    const unreadable = this.data.unreadable.get(from);
-    if (e === undefined && unreadable === undefined) return false;
-    if (e !== undefined && !this.data.secrets.has(to)) this.data.secrets.set(to, e);
-    if (unreadable !== undefined && !this.data.secrets.has(to))
-      this.data.unreadable.set(to, unreadable);
+  rename(from: string, newName: string): boolean {
+    this.knownOrThrow(newName);
+    this.syncToWrite();
+    const entry = this.data.secrets.get(from);
+    const markedAt = this.data.unreadable.get(from);
+    if (entry === undefined && markedAt === undefined) return false;
+    if (!this.data.secrets.has(newName)) {
+      if (entry !== undefined) this.data.secrets.set(newName, entry);
+      if (markedAt !== undefined) this.data.unreadable.set(newName, markedAt);
+    }
     this.data.secrets.delete(from);
     this.data.unreadable.delete(from);
     this.write();
@@ -507,48 +628,91 @@ export class Secrets {
     return true;
   }
 
-  /** The names that are kept for a known `base` with a scope: `routines.slack_webhook` -> its scopes. */
   scopes(base: string): string[] {
     this.sync();
     return [...this.data.secrets.keys()]
-      .filter((n) => baseOf(n) === base && n.includes(":"))
-      .map((n) => n.slice(base.length + 1));
+      .filter((name) => unscopedName(name) === base && name.includes(":"))
+      .map((name) => name.slice(base.length + 1));
   }
 
-  /** Every known name, and every other that is kept; what each is, never its value. */
-  list(): SecretInfo[] {
+  list(): SecretRow[] {
     this.sync();
-    const names = new Set<string>();
-    for (const [base, k] of Object.entries(KNOWN)) if (!k.scoped) names.add(base);
-    for (const n of this.data.secrets.keys()) names.add(n);
-    for (const n of this.data.unreadable.keys()) names.add(n);
-    return [...names].map((name) => {
-      const e = this.data.secrets.get(name);
-      const known = KNOWN[baseOf(name)];
-      const scope = name.includes(":") ? name.slice(name.indexOf(":")) : "";
-      return {
-        name,
-        label: known ? `${known.label}${scope}` : name,
-        set: e !== undefined,
-        updated_at: e?.updated_at || null,
-        verified_at: e?.verified_at ?? null,
-        where: known?.where ?? null,
-        needs_reset: this.data.unreadable.has(name),
-      };
-    });
+    const unscoped = Object.entries(KNOWN)
+      .filter(([, known]) => !known.scoped)
+      .map(([name]) => name);
+    const names = new Set([
+      ...unscoped,
+      ...this.data.secrets.keys(),
+      ...this.data.unreadable.keys(),
+    ]);
+    return [...names].map((name) => rowOf(name, this.data));
   }
 
-  /** Looks at the file: re-reads it when it changed and tells the listeners what changed in it. */
   refresh(): void {
     this.sync();
     this.announce();
   }
 
-  /** `cb(name, value)` when `name` (or any name, with `"*"`) is added, changed (value) or dropped (null); answers how to stop. */
-  on(name: string, cb: Listener): () => void {
-    const set = this.listeners.get(name) ?? new Set<Listener>();
-    set.add(cb);
-    this.listeners.set(name, set);
-    return () => void set.delete(cb);
+  onChange(name: string, listener: Listener): () => void {
+    const registered = this.listeners.get(name) ?? new Set<Listener>();
+    registered.add(listener);
+    this.listeners.set(name, registered);
+    return (): void => void registered.delete(listener);
+  }
+
+  private values(): Map<string, string> {
+    return new Map([...this.data.secrets].map(([name, entry]) => [name, entry.value]));
+  }
+
+  private read(): void {
+    this.readStamp = fileStamp(this.file);
+    this.data = this.readStamp === null ? emptyData() : parseData(this.file, this.key);
+  }
+
+  private syncToWrite(): void {
+    if (this.locked !== null) throw new SecretError(this.locked);
+    this.sync();
+  }
+
+  private sync(): void {
+    if (fileStamp(this.file) !== this.readStamp) this.read();
+  }
+
+  private savedEntry(name: string, entry: Entry): Record<string, string | null> {
+    if (this.key === null) return { ...entry };
+    return {
+      sealed: sealValue(this.key, name, entry.value),
+      updatedAt: entry.updatedAt,
+      verifiedAt: entry.verifiedAt,
+    };
+  }
+
+  private write(): void {
+    if (this.data.holdsUnopened) copyFileSync(this.file, `${this.file}.unopened-${timeTag()}`);
+    const format: number = this.key === null ? PLAIN_FORMAT : SEALED_FORMAT;
+    const body = {
+      version: format,
+      secrets: Object.fromEntries(
+        [...this.data.secrets].map(([name, entry]) => [name, this.savedEntry(name, entry)]),
+      ),
+      ...(this.data.unreadable.size > 0
+        ? { unreadable: Object.fromEntries(this.data.unreadable) }
+        : {}),
+    };
+    writeJson(this.file, body, { mode: OWNER_ONLY_FILE_MODE });
+    this.data = { ...this.data, format, holdsUnopened: false };
+    this.readStamp = fileStamp(this.file);
+  }
+
+  private announce(): void {
+    const before = this.announced;
+    const now = this.values();
+    this.announced = now;
+    for (const name of new Set([...before.keys(), ...now.keys()])) {
+      const value = now.get(name) ?? null;
+      if (value === (before.get(name) ?? null)) continue;
+      notify(this.listeners.get(name) ?? [], name, value);
+      notify(this.listeners.get("*") ?? [], name, value);
+    }
   }
 }

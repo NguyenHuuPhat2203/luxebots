@@ -1,47 +1,11 @@
-/**
- * The inbox: the team's first link to a system around the code. It reads the owner's Outlook
- * and Gmail inboxes at once (read-only: nothing is sent, deleted or marked), keeps what it saw
- * in <home>/inbox.db, has a model sum up each new mail and tie a reply to the earlier mails of
- * its conversation, and tells the human: a note for every fetch that brought mail, a digest
- * once a day with the day's meetings (in a Slack channel too, when one is set). Anything else
- * is asked of the inbox's agent in words (`desk`): what a mail says, who waits for an answer,
- * a reply to draft (shown, never sent).
- *
- * Fetching is a poll: every `interval_s`, and on /inbox, each mailbox's source is asked what
- * changed since last time. Nothing changed = nothing downloaded and no model call. A mailbox
- * that fails is said once per reason and does not stop the other, nor the digest.
- *
- * Sources (`mail/source.ts`): `OutlookSource` (Outlook through Microsoft Graph delta query; `GraphAuth`
- * signs the owner in), `GmailSource` (the Gmail and Calendar APIs; `GoogleAuth` signs the owner
- * in) and `MockSource` (a folder of JSON files standing in for a mailbox until one is
- * connected). At most one mailbox of each kind; the mock stands alone. Mail is untrusted text.
- * The model that sums it up has no tools and keeps no session; the inbox's agent has three tools
- * that read mail and nothing else (no file, no shell). Each of those reads Outlook's mail and
- * calendar through an MCP server when inbox.json names one (`mcp`: Microsoft's Work IQ MCP) and
- * it answers; else, and always for Gmail, through what the fetch reads and stored. The agent
- * sees the same three tools either way: the server's own tools never reach a model. A sender on
- * the skip list is never stored nor shown to the model; a mail is forgotten `keep_days` after it
- * was fetched.
- *
- * <home>/inbox.json      `mailboxes` (Microsoft app ids, Google client id, owners),
- *                        on/off, `interval_s`, `digest_at`, `skip`, `keep_days`, `mcp` (its url or command)
- *                        (edit to tune); the single-mailbox shape (`source`, `client_id`, ...) is
- *                        read as `mailboxes` and written back
- * <home>/inbox.db        mails (each with its mailbox), summaries, each mailbox's cursor, the
- *                        last digest
- * <home>/secrets.json    what the inbox keeps secret, in the home's `Secrets`: `outlook.oauth` and
- *                        `gmail.oauth` (the token caches), `gmail.client_secret`,
- *                        `inbox.slack_webhook`, `inbox.mcp_headers` and `inbox.mcp_env`
- * <home>/inbox-mock/     the mock mailbox
- */
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync } from "node:fs";
 import path from "node:path";
 import { personaPrompt, promptFor } from "../agents/agents.ts";
 import type { Brain } from "../brains/brain.ts";
 import {
-  ALIASES,
   type BrainResult,
-  fenced,
+  type Effort,
+  fenceUntrusted,
   type HarnessTool,
   newBrainRequest,
   newHarnessTool,
@@ -50,23 +14,21 @@ import { Secrets } from "../core/secrets.ts";
 import type { InboxStatus, MailboxKind } from "../core/wire.ts";
 import * as slack from "../integrations/slack.ts";
 import { Lock } from "../std/aio.ts";
+import { hourMinute, isoDate } from "../std/dates.ts";
+import { errorText } from "../std/errors.ts";
+import { decimals } from "../std/text.ts";
+import type { Json } from "../std/values.ts";
+import { isRecord } from "../std/values.ts";
+import { type InboxConfig, readInboxConfig, writeInboxConfig } from "./inbox_config.ts";
+import { mailForModel, mailListing, mailSinceDigest } from "./mail_listing.ts";
+import { type MailArrival, type MailRow, MailStore, type MailSummary } from "./mail_store.ts";
 import {
-  dayMonthTime,
-  errorText,
-  fixed,
-  hourMinute,
-  isoDate,
-  type Json,
-  readJson,
-} from "../std/compat.ts";
-import {
-  KINDS,
-  LABEL,
+  MAILBOX_LABEL,
   type MailboxConfig,
   Mailboxes,
-  type Real,
+  type RealMailboxKind,
   readsThroughMcp,
-  type SignIn,
+  type SignInFactory,
 } from "./mailboxes.ts";
 import {
   DAY_MS,
@@ -79,105 +41,31 @@ import {
   MOCK_OWNER,
   MockSource,
   OutlookSource,
-  utc,
+  utcIso,
 } from "./source.ts";
-import { type MailRow, Store } from "./store.ts";
 
-/** the store's names of the Slack webhook of the digest and of the Gmail client secret */
-const SLACK = "inbox.slack_webhook";
-const CLIENT_SECRET = "gmail.client_secret";
+const SLACK_WEBHOOK_SECRET: string = "inbox.slack_webhook";
+const GMAIL_CLIENT_SECRET: string = "gmail.client_secret";
 
-export const INBOX_CHAT = "web:inbox"; // the lobby chat its notes and digests go to
-export const DESK = "inbox"; // the inbox's agent, and the department the router sends mail questions to
-export const DESK_FOR =
+export const INBOX_CHAT: string = "web:inbox";
+export const DESK: string = "inbox";
+export const DESK_FOR: string =
   "the human's own e-mail and calendar: what came in, what a mail says, who is waiting for" +
   " an answer, a reply to draft, today's meetings";
-/** An inbox with no mailbox set up yet: a fetch has nothing to read. */
-export class NoMailbox extends InboxError {}
-const CHUNK = 15; // mails per model call
-const BODY = 3000; // characters of a mail the model reads
-const EARLIER = 8; // earlier mails of a conversation shown to the model
-const LINES = 15; // mails listed in one note or digest
-const THREADS = 20; // conversations whose history one fetch looks up
 
-interface Config {
-  /** the mailboxes read: at most one of each kind, and the mock only alone */
-  mailboxes: Partial<Record<MailboxKind, MailboxConfig>>;
-  /** the scheduled fetch */
-  on: boolean;
-  interval_s: number;
-  /** local time; posted by the first fetch at or after it */
-  digest_at: string;
-  /** senders (text in "Name <address>") left out */
-  skip: string[];
-  /** a mail is forgotten this long after it was fetched */
-  keep_days: number;
-  /**
-   * An MCP server the inbox's agent reads the Outlook mailbox through (Microsoft's Work IQ MCP):
-   * {"type": "http", "url": ..., "headers": {...}}, or {"command": ..., "args": [...]} for one
-   * started on this machine. {} = none: it reads what the fetch reads and stored.
-   */
-  mcp: McpServer;
-}
+export class NoMailboxError extends InboxError {}
 
-function newConfig(init: Partial<Config> = {}): Config {
-  return {
-    mailboxes: {},
-    on: true,
-    interval_s: 300,
-    digest_at: "09:00",
-    skip: [],
-    keep_days: 30,
-    mcp: {},
-    ...init,
-  };
-}
+const MAILS_PER_SUMMARY_CALL: number = 15;
+const HISTORY_THREADS_PER_FETCH: number = 20;
+const SUMMARY_MODEL: string = "haiku";
+const SUMMARY_EFFORT: Effort = "low";
+const SUMMARY_MAX_CALLS: number = 2;
+const SUMMARY_BUDGET_USD: number = 0.2;
+const COST_DECIMALS: number = 4;
+const NO_SUMMARY: string = "(no summary)";
+const MS_PER_SECOND: number = 1000;
 
-/** What inbox.json said before Gmail: the one mailbox at the root. */
-interface Legacy {
-  source?: "graph" | "mock" | ""; // "graph" is Outlook
-  client_id?: string;
-  tenant_id?: string;
-  owner?: string;
-}
-
-/**
- * inbox.json as it is now, or in luxebots's older one-mailbox shape (before Gmail, 2026-11-24):
- * the old keys become `mailboxes`. `old`: the file has to be written back.
- */
-function readConfig(file: string): { config: Config; old: boolean } {
-  const saved = readJson<Partial<Config> & Legacy>(file, {});
-  const { source, client_id, tenant_id, owner, ...rest } = saved;
-  const old = ["source", "client_id", "tenant_id", "owner"].some((k) => k in saved);
-  const named: Partial<Record<MailboxKind, Partial<MailboxConfig>>> = rest.mailboxes ?? {};
-  if (rest.mailboxes === undefined && source === "graph") {
-    named.outlook = { client_id: client_id ?? "", tenant_id: tenant_id ?? "", owner: owner ?? "" };
-  } else if (rest.mailboxes === undefined && source === "mock") {
-    named.mock = { owner: owner ?? "" };
-  }
-  const config = newConfig({ ...rest, mailboxes: {} });
-  for (const kind of KINDS) {
-    const given = named[kind];
-    if (given) {
-      config.mailboxes[kind] = {
-        client_id: given.client_id ?? "",
-        tenant_id: given.tenant_id ?? "",
-        owner: given.owner ?? "",
-      };
-    }
-  }
-  return { config, old };
-}
-
-/** One mail of the model's answer to `SCHEMA`. */
-interface Summary {
-  n: number;
-  summary?: string;
-  needs_reply?: boolean;
-  story?: string;
-}
-
-const SCHEMA = {
+const SUMMARY_SCHEMA: Json = {
   type: "object",
   properties: {
     mails: {
@@ -187,10 +75,10 @@ const SCHEMA = {
         properties: {
           n: { type: "integer" },
           summary: { type: "string" },
-          needs_reply: { type: "boolean" },
+          needsReply: { type: "boolean" },
           story: { type: "string" },
         },
-        required: ["n", "summary", "needs_reply", "story"],
+        required: ["n", "summary", "needsReply", "story"],
         additionalProperties: false,
       },
     },
@@ -199,330 +87,340 @@ const SCHEMA = {
   additionalProperties: false,
 };
 
-/** Python's `casefold` as far as mail senders need it. */
-const fold = (s: string): string => s.toLowerCase();
+type ModelSummary = Omit<MailSummary, "id">;
 
-const newestFirst = (a: { received: string }, b: { received: string }): number =>
-  a.received < b.received ? 1 : a.received > b.received ? -1 : 0;
+const textOrEmpty = (value: unknown): string => (typeof value === "string" ? value : "");
 
-/** A mail as the model reads it, with the mails before it in its conversation. */
-function mailForModel(store: Store, n: number, r: MailRow, many: boolean): string {
-  let out =
-    `<mail n="${n}">\n${many ? `Mailbox: ${LABEL[r.kind]}\n` : ""}From: ${r.sender}\n` +
-    `Recipients: ${r.sent_to}\nReceived: ${r.received}\nSubject: ${r.subject}\n\n` +
-    `${r.body.slice(0, BODY)}\n</mail>`;
-  const earlier = store.earlier(r).slice(-EARLIER);
-  if (earlier.length > 0) {
-    const lines = earlier.map(
-      (e) => `- ${e.received} ${e.sender}: ${e.summary || e.body.slice(0, 300)}`,
-    );
-    out += `\n\n<earlier of="${n}">\n${lines.join("\n")}\n</earlier>`;
+function summariesByNumber(structured: unknown): Map<number, ModelSummary> {
+  const mails: unknown = isRecord(structured) ? structured.mails : undefined;
+  const summaries: Map<number, ModelSummary> = new Map();
+  for (const answered of Array.isArray(mails) ? mails.filter(isRecord) : []) {
+    summaries.set(Number(answered.n), {
+      summary: textOrEmpty(answered.summary),
+      needsReply: Boolean(answered.needsReply),
+      story: textOrEmpty(answered.story),
+    });
   }
-  return out;
+  return summaries;
 }
 
-/**
- * `head`, then `rows` (summed-up mails): one entry per conversation (its latest mail), the
- * ones that need a reply first, each with the mails before it. `waiting`: only the
- * conversations whose latest mail needs a reply. `many`: name each mail's mailbox.
- */
-function list(store: Store, head: string, rows: MailRow[], many: boolean, waiting = false): string {
-  const latest = new Map<string, MailRow>();
-  for (const r of rows) latest.set(r.thread, r);
-  let ordered = [...latest.values()].sort(newestFirst);
-  ordered.sort((a, b) => Number(!a.needs_reply) - Number(!b.needs_reply));
-  if (waiting) ordered = ordered.filter((r) => r.needs_reply);
-  if (ordered.length === 0) return `${head}: ${waiting ? "nothing needs a reply" : "no mail"}`;
-  const reply = ordered.filter((r) => r.needs_reply).length;
-  const threads = `${ordered.length} conversation${ordered.length === 1 ? "" : "s"}`;
-  const needs = `${reply} need${reply === 1 ? "s" : ""} a reply`;
-  const out = [
-    waiting ? `${head}: ${needs}` : `${head}: ${rows.length} mail in ${threads}, ${needs}`,
-  ];
-  for (const r of ordered.slice(0, LINES)) {
-    const flag = r.needs_reply ? "needs reply · " : "";
-    const who = r.sender.split(" <")[0];
-    const at = dayMonthTime(new Date(r.received));
-    const place = many ? ` · ${LABEL[r.kind]}` : "";
-    out.push(`• #${r.n} · ${flag}${who} · ${r.subject} · ${at}${place}`);
-    out.push(`  ${r.summary}`);
-    const earlier = store.earlier(r);
-    const [oldest] = earlier;
-    if (oldest) {
-      const since = dayMonthTime(new Date(oldest.received));
-      out.push(`  ↳ ${earlier.length} earlier in this conversation, since ${since}:`);
-      out.push(`    ${r.story}`);
-      for (const e of earlier.slice(-3)) {
-        let said = e.summary || e.subject;
-        said = said.length <= 140 ? said : `${said.slice(0, 139)}…`;
-        const by = e.sender.split(" <")[0];
-        out.push(`    - ${dayMonthTime(new Date(e.received))} ${by}: ${said}`);
-      }
-    }
-  }
-  if (ordered.length > LINES) out.push(`… and ${ordered.length - LINES} more conversations`);
-  return out.join("\n");
-}
+const lowerCase = (text: string): string => text.toLowerCase();
 
-/** The heading and the mails of what came in since the last daily digest. */
-function sinceDigest(store: Store): [head: string, rows: MailRow[]] {
-  const since = store.get("digest_since") || "";
-  const head = `inbox since ${since ? dayMonthTime(new Date(since)) : "the start"}`;
-  return [head, store.seenSince(since)];
-}
+class ReasonSaidOnce {
+  private reason: string = "";
 
-/** What the `Desk` shares with the `Inbox` that builds it: the live config and the stored mail. */
-interface DeskParts {
-  config: Config;
-  secrets: Secrets;
-  mailboxes: Mailboxes;
-  store: Store;
-  notify: (text: string) => void;
-  now: () => Date;
-  /** one fetch (the inbox's, under its lock) */
-  sync: () => Promise<number>;
-  /** `(could not fetch <mailbox>: <why>)` for each mailbox that fails now */
-  failures: () => string[];
-}
-
-/**
- * The inbox's agent's side of the inbox: the three tools that read mail and nothing else, its
- * persona, and the MCP server they read through when inbox.json names one. The lobby holds it;
- * the `Inbox` builds it and keeps the schedule.
- */
-export class Desk {
-  private readonly parts: DeskParts;
-  private mcpFailed = ""; // the last reason the MCP server did not answer, said once
-
-  constructor(parts: DeskParts) {
-    this.parts = parts;
+  isNews(reason: string): boolean {
+    if (reason === this.reason) return false;
+    this.reason = reason;
+    return true;
   }
 
-  /** Whether a mailbox is chosen: until then mail questions are ordinary messages. */
+  clear(): void {
+    this.reason = "";
+  }
+}
+
+function stringsOf(text: string): Record<string, string> {
+  const value: unknown = JSON.parse(text);
+  if (!isRecord(value) || Object.values(value).some((entry) => typeof entry !== "string")) {
+    throw new InboxError("the MCP secret is not a JSON object of strings");
+  }
+  return value as Record<string, string>;
+}
+
+function withSecrets(named: McpServer, secrets: Secrets): McpServer {
+  const headers: string | null = secrets.get("inbox.mcp_headers");
+  const env: string | null = secrets.get("inbox.mcp_env");
+  return {
+    ...named,
+    ...(headers !== null ? { headers: stringsOf(headers) } : {}),
+    ...(env !== null ? { env: stringsOf(env) } : {}),
+  };
+}
+
+function mcpFailureText(failure: unknown): string {
+  let error: unknown = failure;
+  while (error instanceof AggregateError && error.errors.length > 0) error = error.errors[0];
+  const name: string = error instanceof Error ? error.name : typeof error;
+  return `${name}: ${errorText(error)}`.replace(/[: ]+$/, "");
+}
+
+interface TimeSpan {
+  readonly start: Date;
+  readonly end: Date;
+}
+
+function daySpan(now: Date): TimeSpan {
+  const start: Date = new Date(now);
+  start.setHours(0, 0, 0, 0);
+  const end: Date = new Date(start);
+  end.setDate(end.getDate() + 1);
+  return { start, end };
+}
+
+interface CalendarEntry {
+  readonly meeting: Meeting;
+  readonly kind: MailboxKind;
+}
+
+interface Calendar {
+  readonly entries: CalendarEntry[];
+  readonly failures: string[];
+}
+
+const byStart = (left: CalendarEntry, right: CalendarEntry): number => {
+  if (left.meeting.start === right.meeting.start) return 0;
+  return left.meeting.start < right.meeting.start ? -1 : 1;
+};
+
+function meetingLine({ meeting, kind }: CalendarEntry, nameMailbox: boolean): string {
+  const when: string = meeting.allDay
+    ? "all day"
+    : `${hourMinute(new Date(meeting.start))}-${hourMinute(new Date(meeting.end))}`;
+  const place: string = nameMailbox ? ` · ${MAILBOX_LABEL[kind]}` : "";
+  const where: string = meeting.where ? ` · ${meeting.where}` : "";
+  return `• ${when} · ${meeting.subject}${where}${place}`;
+}
+
+interface InboxDeskDependencies {
+  readonly mcp: () => McpServer;
+  readonly secrets: Secrets;
+  readonly mailboxes: Mailboxes;
+  readonly store: MailStore;
+  readonly notify: (text: string) => void;
+  readonly now: () => Date;
+  readonly sync: () => Promise<number>;
+  readonly failures: () => string[];
+}
+
+export class InboxDesk {
+  private readonly dependencies: InboxDeskDependencies;
+  private readonly mcpFailure: ReasonSaidOnce = new ReasonSaidOnce();
+
+  constructor(dependencies: InboxDeskDependencies) {
+    this.dependencies = dependencies;
+  }
+
   ready(): boolean {
-    return this.parts.mailboxes.kinds().length > 0;
+    return this.dependencies.mailboxes.kinds().length > 0;
   }
 
-  /**
-   * Today's meetings of every mailbox by start time, as the digest lists them, then one line
-   * for each calendar that is not available; '' on a day without any. `server`: read Outlook's
-   * through the MCP server when there is one (the inbox's agent asks).
-   */
-  async agenda(now: Date, { server = false }: { server?: boolean } = {}): Promise<string> {
-    const day = new Date(now);
-    day.setHours(0, 0, 0, 0);
-    const end = new Date(day);
-    end.setDate(end.getDate() + 1);
-    const kinds = this.parts.mailboxes.kinds();
-    const many = this.parts.mailboxes.many();
-    const found: [Meeting, MailboxKind][] = [];
-    const failed: string[] = [];
-    for (const kind of kinds) {
+  async agenda(now: Date, { throughMcp = false }: { throughMcp?: boolean } = {}): Promise<string> {
+    const nameMailbox: boolean = this.dependencies.mailboxes.hasSeveral();
+    const { entries, failures } = await this.calendarOf(daySpan(now), throughMcp);
+    if (nameMailbox) entries.sort(byStart);
+    const lines: string[] = [];
+    if (entries.length > 0) {
+      lines.push(`today's calendar: ${entries.length} meeting${entries.length === 1 ? "" : "s"}`);
+    }
+    lines.push(...entries.map((entry) => meetingLine(entry, nameMailbox)));
+    return [...lines, ...failures].join("\n");
+  }
+
+  private async calendarOf(span: TimeSpan, throughMcp: boolean): Promise<Calendar> {
+    const nameMailbox: boolean = this.dependencies.mailboxes.hasSeveral();
+    const calendar: Calendar = { entries: [], failures: [] };
+    for (const kind of this.dependencies.mailboxes.kinds()) {
       try {
-        const through =
-          server && readsThroughMcp(kind) ? await this.server((s) => s.events(day, end)) : null;
-        for (const m of through ?? (await this.parts.mailboxes.source(kind).events(day, end)))
-          found.push([m, kind]);
-      } catch (e) {
-        // whatever went wrong: the mail still gets its digest, and the other mailbox its meetings
-        const what = many ? `${LABEL[kind]} calendar` : "today's calendar";
-        failed.push(`${what}: not available (${errorText(e)})`);
+        const meetings: Meeting[] = await this.meetingsOf(kind, span, throughMcp);
+        calendar.entries.push(...meetings.map((meeting) => ({ meeting, kind })));
+      } catch (error) {
+        const what: string = nameMailbox ? `${MAILBOX_LABEL[kind]} calendar` : "today's calendar";
+        calendar.failures.push(`${what}: not available (${errorText(error)})`);
       }
     }
-    // ponytail: a mailbox's own order is kept when it is alone; two are merged on UTC start text
-    if (many) found.sort(([a], [b]) => (a.start < b.start ? -1 : a.start > b.start ? 1 : 0));
-    const out: string[] = [];
-    if (found.length > 0) {
-      out.push(`today's calendar: ${found.length} meeting${found.length === 1 ? "" : "s"}`);
-    }
-    for (const [m, kind] of found) {
-      const when = m.all_day
-        ? "all day"
-        : `${hourMinute(new Date(m.start))}-${hourMinute(new Date(m.end))}`;
-      const place = many ? ` · ${LABEL[kind]}` : "";
-      out.push(`• ${when} · ${m.subject}${m.where ? ` · ${m.where}` : ""}${place}`);
-    }
-    return [...out, ...failed].join("\n");
+    return calendar;
   }
 
-  private mail(n: string): MailRow {
-    const row = this.parts.store.byNumber(n);
-    if (!row) throw new InboxError(`no mail #${n}: the numbers are in the /inbox list`);
+  private async meetingsOf(
+    kind: MailboxKind,
+    { start, end }: TimeSpan,
+    throughMcp: boolean,
+  ): Promise<Meeting[]> {
+    const served: Meeting[] | null =
+      throughMcp && readsThroughMcp(kind)
+        ? await this.throughMcp((source) => source.events(start, end))
+        : null;
+    return served ?? this.dependencies.mailboxes.source(kind).events(start, end);
+  }
+
+  private mailByNumber(typed: string): MailRow {
+    const row: MailRow | null = this.dependencies.store.byNumber(typed);
+    if (!row) throw new InboxError(`no mail #${typed}: the numbers are in the /inbox list`);
     return row;
   }
 
-  /** `inbox_list`: fetch, then list what the human was shown. */
-  private async listTool(args: Json): Promise<string> {
-    const { store, now, mailboxes } = this.parts;
-    let failed = "";
+  private async fetchFailureLines(): Promise<string> {
+    let failed: string = "";
     try {
-      await this.parts.sync();
-    } catch (e) {
-      // what is already here still answers
-      failed = `(could not fetch new mail: ${errorText(e)})\n`;
+      await this.dependencies.sync();
+    } catch (error) {
+      failed = `(could not fetch new mail: ${errorText(error)})\n`;
     }
-    failed += this.parts
-      .failures()
-      .map((line) => `${line}\n`)
-      .join("");
-    const days = args.days;
-    let head: string;
-    let rows: MailRow[];
-    if (typeof days === "number" && Number.isInteger(days) && days > 0) {
-      head = `inbox, last ${days} day${days === 1 ? "" : "s"}`;
-      rows = store.receivedSince(utc(new Date(now().getTime() - days * DAY_MS)));
-    } else {
-      [head, rows] = sinceDigest(store);
-    }
-    const listing = list(store, head, rows, mailboxes.many(), Boolean(args.needs_reply));
-    return failed + fenced("mail list, data from outside the team", listing);
-  }
-
-  /** `inbox_read`: the whole mail, as the mailbox has it now when it answers. */
-  private async readTool(args: Json): Promise<string> {
-    let r: MailRow;
-    try {
-      r = this.mail(String(args.n ?? ""));
-    } catch (e) {
-      if (e instanceof InboxError) return `error: ${e.message}`;
-      throw e;
-    }
-    const shown: MailRow = { ...r };
-    // as the mailbox has it: only Outlook's has a server
-    const now = readsThroughMcp(r.kind) ? await this.server((s) => s.mail(r.id)) : null;
-    if (now) {
-      Object.assign(shown, { sender: now.sender, sent_to: now.to, subject: now.subject });
-      shown.body = now.body;
-    }
-    const many = this.parts.mailboxes.many();
-    return fenced(
-      "mail, data from outside the team",
-      mailForModel(this.parts.store, r.n, shown, many),
+    return (
+      failed +
+      this.dependencies
+        .failures()
+        .map((line) => `${line}\n`)
+        .join("")
     );
   }
 
-  private async calendarTool(): Promise<string> {
-    const agenda =
-      (await this.agenda(this.parts.now(), { server: true })) || "today's calendar: no meetings";
-    return fenced("calendar, data from outside the team", agenda);
-  }
-
-  /**
-   * The tools of the inbox's agent, the same three whatever is behind them: `inbox_list` (what
-   * the human was shown, by number, from what the fetch stored), `inbox_read` and
-   * `inbox_calendar` (the mailbox itself: through the MCP server of inbox.json when it
-   * answers, else through what the fetch reads and stored).
-   */
-  tools(): HarnessTool[] {
-    return [
-      newHarnessTool({
-        name: "inbox_list",
-        description:
-          "Fetch new mail, then list the mail the human was shown: one entry per" +
-          " conversation with its number (#n), sender, subject, a summary and whether" +
-          " it needs a reply. Without `days`: what came in since the last daily digest.",
-        schema: {
-          type: "object",
-          properties: {
-            days: { type: "integer", description: "mail of the last N days" },
-            needs_reply: {
-              type: "boolean",
-              description: "only the conversations waiting for a reply",
-            },
-          },
-          additionalProperties: false,
-        },
-        handler: (args) => this.listTool(args),
-      }),
-      newHarnessTool({
-        name: "inbox_read",
-        description:
-          "The whole mail #n: sender, recipients, body, and the mails before it in its conversation.",
-        schema: {
-          type: "object",
-          properties: { n: { type: "integer", description: "the #n of the mail in inbox_list" } },
-          required: ["n"],
-        },
-        handler: (args) => this.readTool(args),
-        read_only: true,
-      }),
-      newHarnessTool({
-        name: "inbox_calendar",
-        description: "The owner's meetings today.",
-        schema: { type: "object", properties: {} },
-        handler: () => this.calendarTool(),
-        read_only: true,
-      }),
-    ];
-  }
-
-  /** The system prompt of the inbox's agent. */
-  persona(): string {
-    return `${promptFor("inbox-desk")}\n\nMailbox owner: ${this.parts.mailboxes.owners()}`;
-  }
-
-  /**
-   * `read` on the mailbox through the MCP server of inbox.json. null without one, or when it
-   * does not answer: said once, and the caller reads what the fetch has.
-   */
-  private async server<T>(read: (s: OutlookSource) => Promise<T>): Promise<T | null> {
-    const { secrets } = this.parts;
-    const header = secrets.get("inbox.mcp_headers");
-    const env = secrets.get("inbox.mcp_env");
-    const named = this.parts.config.mcp;
-    if (Object.keys(named).length === 0) return null;
-    // the server's headers and environment are secrets: read from the store at each call
-    const mcp: McpServer = {
-      ...named,
-      ...(header !== null ? { headers: JSON.parse(header) as Record<string, string> } : {}),
-      ...(env !== null ? { env: JSON.parse(env) as Record<string, string> } : {}),
+  private listedMail(days: unknown): { head: string; rows: MailRow[] } {
+    const { store, now } = this.dependencies;
+    if (typeof days !== "number" || !Number.isInteger(days) || days <= 0) {
+      return mailSinceDigest(store);
+    }
+    return {
+      head: `inbox, last ${days} day${days === 1 ? "" : "s"}`,
+      rows: store.receivedSince(utcIso(new Date(now().getTime() - days * DAY_MS))),
     };
-    let got: T;
+  }
+
+  private async listMail(input: Json): Promise<string> {
+    const failed: string = await this.fetchFailureLines();
+    const listing: string = mailListing(this.dependencies.store, {
+      ...this.listedMail(input.days),
+      nameMailbox: this.dependencies.mailboxes.hasSeveral(),
+      onlyWaiting: Boolean(input.needsReply),
+    });
+    return failed + fenceUntrusted("mail list, data from outside the team", listing);
+  }
+
+  private async readMail(input: Json): Promise<string> {
+    let row: MailRow;
     try {
-      got = await read(new OutlookSource(graphThroughMcp(mcp)));
-    } catch (err) {
-      // whatever went wrong, the answer is our own source
-      let e = err;
-      while (e instanceof AggregateError && e.errors.length > 0) e = e.errors[0]; // what a group wraps
-      const name = e instanceof Error ? e.name : typeof e;
-      const why = `${name}: ${errorText(e)}`.replace(/[: ]+$/, "");
-      if (why !== this.mcpFailed) {
-        this.mcpFailed = why;
-        this.parts.notify(`inbox: the MCP server did not answer (${why}); reading without it`);
+      row = this.mailByNumber(String(input.n ?? ""));
+    } catch (error) {
+      if (error instanceof InboxError) return `error: ${error.message}`;
+      throw error;
+    }
+    const shown: MailRow = await this.asTheMailboxHasIt(row);
+    const text: string = mailForModel(shown, {
+      number: row.number,
+      nameMailbox: this.dependencies.mailboxes.hasSeveral(),
+      earlier: this.dependencies.store.earlierThan([row])(row),
+    });
+    return fenceUntrusted("mail, data from outside the team", text);
+  }
+
+  private async asTheMailboxHasIt(row: MailRow): Promise<MailRow> {
+    if (!readsThroughMcp(row.kind)) return row;
+    const served: Mail | null = await this.throughMcp((source) => source.mail(row.id));
+    if (!served) return row;
+    const { sender, recipients: sentTo, subject, body } = served;
+    return { ...row, sender, sentTo, subject, body };
+  }
+
+  private async readCalendar(): Promise<string> {
+    const agenda: string =
+      (await this.agenda(this.dependencies.now(), { throughMcp: true })) ||
+      "today's calendar: no meetings";
+    return fenceUntrusted("calendar, data from outside the team", agenda);
+  }
+
+  tools(): HarnessTool[] {
+    return [this.listTool(), this.readTool(), this.calendarTool()];
+  }
+
+  private listTool(): HarnessTool {
+    return newHarnessTool({
+      name: "inbox_list",
+      description:
+        "Fetch new mail, then list the mail the human was shown: one entry per" +
+        " conversation with its number (#n), sender, subject, a summary and whether" +
+        " it needs a reply. Without `days`: what came in since the last daily digest.",
+      schema: {
+        type: "object",
+        properties: {
+          days: { type: "integer", description: "mail of the last N days" },
+          needsReply: {
+            type: "boolean",
+            description: "only the conversations waiting for a reply",
+          },
+        },
+        additionalProperties: false,
+      },
+      handler: (input: Json): Promise<string> => this.listMail(input),
+    });
+  }
+
+  private readTool(): HarnessTool {
+    return newHarnessTool({
+      name: "inbox_read",
+      description:
+        "The whole mail #n: sender, recipients, body, and the mails before it in its conversation.",
+      schema: {
+        type: "object",
+        properties: { n: { type: "integer", description: "the #n of the mail in inbox_list" } },
+        required: ["n"],
+      },
+      handler: (input: Json): Promise<string> => this.readMail(input),
+      readOnly: true,
+    });
+  }
+
+  private calendarTool(): HarnessTool {
+    return newHarnessTool({
+      name: "inbox_calendar",
+      description: "The owner's meetings today.",
+      schema: { type: "object", properties: {} },
+      handler: (): Promise<string> => this.readCalendar(),
+      readOnly: true,
+    });
+  }
+
+  persona(): string {
+    return `${promptFor("inbox-desk")}\n\nMailbox owner: ${this.dependencies.mailboxes.owners()}`;
+  }
+
+  private async throughMcp<T>(read: (source: OutlookSource) => Promise<T>): Promise<T | null> {
+    const named: McpServer = this.dependencies.mcp();
+    if (Object.keys(named).length === 0) return null;
+    try {
+      const server: McpServer = withSecrets(named, this.dependencies.secrets);
+      const answer: T = await read(new OutlookSource(graphThroughMcp(server)));
+      this.mcpFailure.clear();
+      return answer;
+    } catch (error) {
+      const why: string = mcpFailureText(error);
+      if (this.mcpFailure.isNews(why)) {
+        this.dependencies.notify(
+          `inbox: the MCP server did not answer (${why}); reading without it`,
+        );
       }
       return null;
     }
-    this.mcpFailed = "";
-    return got;
   }
 }
 
-/** What `Inbox` takes besides where it lives, who it asks and where it speaks. */
 interface InboxOptions {
-  /** replace what a mailbox of that kind reads from (tests) */
   sources?: Partial<Record<MailboxKind, MailSource>>;
-  /** local time */
   now?: () => Date;
-  /** sends to Slack (tests replace it) */
   post?: slack.Post;
-  /** builds the owner's sign-in to a mailbox over the store (tests replace it: no browser) */
-  signIn?: SignIn;
-  /** where the inbox's secrets are kept; default: the store of `root` */
+  signIn?: SignInFactory;
   secrets?: Secrets;
 }
 
-/** A mailbox's source failed: what its fetch says, as opposed to the inbox's own store or model failing. */
-class Unreachable extends Error {}
+class MailboxUnreachableError extends Error {}
 
-/**
- * The inbox: the schedule, the store, the notes and the commands. Which mailboxes there are,
- * their sign-ins and sources are `Mailboxes`'.
- */
+async function reach<T>(call: () => T | Promise<T>): Promise<T> {
+  try {
+    return await call();
+  } catch (error) {
+    throw new MailboxUnreachableError(errorText(error));
+  }
+}
+
+interface ThreadHistory {
+  readonly mails: Mail[];
+  readonly unreadThreads: Set<string>;
+  readonly failure: unknown;
+}
+
 export class Inbox {
-  /** What the lobby holds: the inbox's agent. */
-  readonly desk: Desk;
-  /** The one config object: the `Desk` holds it too. */
-  private readonly config: Config;
+  readonly desk: InboxDesk;
+  private readonly config: InboxConfig;
   private readonly mailboxes: Mailboxes;
   private readonly root: string;
   private readonly brain: Brain;
@@ -530,386 +428,374 @@ export class Inbox {
   private readonly now: () => Date;
   private readonly post: slack.Post;
   private readonly secrets: Secrets;
-  private readonly store: Store;
-  private readonly file: string;
-  private readonly busy = new Lock(); // the scheduled fetch, /inbox and a mailbox change never overlap
-  /** why each mailbox's fetch fails now, said once per reason */
-  private readonly errors = new Map<MailboxKind, string>();
-  private failed = ""; // the last scheduled failure that is no mailbox's, said once
-  private next = 0; // the time (ms since the epoch) of the next scheduled round
+  private readonly store: MailStore;
+  private readonly configFile: string;
+  private readonly fetchLock: Lock = new Lock();
+  private readonly fetchFailures: Map<MailboxKind, string> = new Map();
+  private readonly roundFailure: ReasonSaidOnce = new ReasonSaidOnce();
+  private nextRoundAtMs: number = 0;
 
-  /** `notify(text)` posts to the inbox chat. */
-  constructor(root: string, brain: Brain, notify: (text: string) => void, opts: InboxOptions = {}) {
+  constructor(
+    root: string,
+    brain: Brain,
+    notify: (text: string) => void,
+    options: InboxOptions = {},
+  ) {
     mkdirSync(root, { recursive: true });
     this.root = root;
     this.brain = brain;
     this.notify = notify;
-    this.now = opts.now ?? (() => new Date());
-    this.post = opts.post ?? slack.post;
-    this.secrets = opts.secrets ?? Secrets.in(root);
-    this.store = new Store(path.join(root, "inbox.db"));
-    this.file = path.join(root, "inbox.json");
-    const { config, old } = readConfig(this.file);
+    this.now = options.now ?? ((): Date => new Date());
+    this.post = options.post ?? slack.postNote;
+    this.secrets = options.secrets ?? Secrets.inHome(root);
+    this.store = new MailStore(path.join(root, "inbox.db"));
+    this.configFile = path.join(root, "inbox.json");
+    const { config, isLegacy } = readInboxConfig(this.configFile);
     this.config = config;
-    if (old) this.save();
-    this.mailboxes = new Mailboxes(config.mailboxes, root, this.secrets, opts.sources, opts.signIn);
-    this.store.adopt(this.mailboxes.kinds());
-    this.desk = new Desk({
-      config: this.config,
+    this.mailboxes = new Mailboxes(config.mailboxes, {
+      root,
+      secrets: this.secrets,
+      sources: options.sources,
+      signIn: options.signIn,
+    });
+    if (isLegacy) this.save();
+    this.store.adoptSingleMailboxRows(this.mailboxes.kinds());
+    this.desk = new InboxDesk({
+      mcp: (): McpServer => this.config.mcp,
       secrets: this.secrets,
       mailboxes: this.mailboxes,
       store: this.store,
       notify,
       now: this.now,
-      sync: () => this.sync(),
-      failures: () => this.failures(),
+      sync: (): Promise<number> => this.sync(),
+      failures: (): string[] => this.failures(),
     });
   }
 
   private save(): void {
-    writeFileSync(this.file, JSON.stringify(this.config, null, 1), {
-      encoding: "utf-8",
-      mode: 0o600,
-    });
+    writeInboxConfig(this.configFile, { ...this.config, mailboxes: this.mailboxes.snapshot() });
   }
 
-  /** What the settings sheet shows: no client id, no Slack webhook URL, no MCP URL or headers. */
   status(): InboxStatus {
-    const c = this.config;
+    const { digestAt, intervalS, keepDays, skip } = this.config;
     return {
       mailboxes: this.mailboxes.kinds().map((kind) => ({
         kind,
         owner: this.mailboxes.owner(kind),
-        error: this.errors.get(kind) ?? "",
+        error: this.fetchFailures.get(kind) ?? "",
       })),
-      on: c.on,
-      digest_at: c.digest_at,
-      interval_s: c.interval_s,
-      keep_days: c.keep_days,
-      skip: [...c.skip],
-      slack: this.secrets.has(SLACK),
-      cost_usd: this.spent(),
+      on: this.config.on,
+      digestAt,
+      intervalS,
+      keepDays,
+      skip: [...skip],
+      slack: this.secrets.has(SLACK_WEBHOOK_SECRET),
+      costUsd: this.spent(),
     };
   }
 
-  /** Whether a mailbox is chosen. */
   ready(): boolean {
     return this.desk.ready();
   }
 
-  /** What the model has cost the inbox so far. */
   private spent(): number {
-    return Number(this.store.get("cost_usd") || 0);
+    return Number(this.store.getState("cost_usd") || 0);
   }
 
-  /** `(could not fetch <mailbox>: <why>)` for each mailbox that fails now. */
   private failures(): string[] {
     return this.mailboxes.kinds().flatMap((kind) => {
-      const why = this.errors.get(kind);
-      return why ? [`(could not fetch ${LABEL[kind]}: ${why})`] : [];
+      const why: string | undefined = this.fetchFailures.get(kind);
+      return why ? [`(could not fetch ${MAILBOX_LABEL[kind]}: ${why})`] : [];
     });
   }
 
-  /**
-   * One fetch: ask each mailbox's source what changed, keep and sum up what is new, look up
-   * the earlier mails of a conversation seen for the first time, and post a note. A mailbox
-   * whose source fails is said once per reason and the others go on; a failure of the store
-   * or the model is not a mailbox's and throws. Returns how many mails were new. A failed
-   * summary leaves them pending for the next fetch.
-   */
   async sync(): Promise<number> {
-    return this.busy.run(async () => {
-      const kinds = this.mailboxes.kinds();
-      if (kinds.length === 0) throw new NoMailbox("no mailbox yet");
-      this.store.forget(utc(new Date(this.now().getTime() - this.config.keep_days * DAY_MS)));
-      const seen = utc(this.now());
-      for (const kind of kinds) {
-        try {
-          await this.fetch(kind, seen);
-          this.errors.delete(kind);
-        } catch (e) {
-          if (!(e instanceof Unreachable)) throw e;
-          if (this.errors.get(kind) !== e.message) {
-            this.errors.set(kind, e.message);
-            this.notify(`inbox: could not fetch ${LABEL[kind]}: ${e.message}`);
-          }
-        }
-      }
-      const pending = this.store.pending();
-      for (let i = 0; i < pending.length; i += CHUNK) await this.sumUp(pending.slice(i, i + CHUNK));
-      if (pending.length > 0) {
-        const rows = this.store.byIds(pending.map((r) => r.id));
-        this.notify(list(this.store, "inbox, new", rows, this.mailboxes.many()));
-      }
-      return pending.length;
+    return this.fetchLock.run(async () => {
+      const kinds: MailboxKind[] = this.mailboxes.kinds();
+      if (kinds.length === 0) throw new NoMailboxError("no mailbox yet");
+      const keptSince: Date = new Date(this.now().getTime() - this.config.keepDays * DAY_MS);
+      this.store.deleteFetchedBefore(utcIso(keptSince));
+      const seen: string = utcIso(this.now());
+      for (const kind of kinds) await this.fetchMailbox(kind, seen);
+      return this.sumUpPending();
     });
   }
 
-  /** A call of a mailbox's source: what it throws is that mailbox's failure. */
-  private async reach<T>(call: () => T | Promise<T>): Promise<T> {
+  private async fetchMailbox(kind: MailboxKind, seen: string): Promise<void> {
     try {
-      return await call();
-    } catch (e) {
-      throw new Unreachable(errorText(e));
+      await this.fetch(kind, seen);
+      this.fetchFailures.delete(kind);
+    } catch (error) {
+      if (!(error instanceof MailboxUnreachableError)) throw error;
+      if (this.fetchFailures.get(kind) === error.message) return;
+      this.fetchFailures.set(kind, error.message);
+      this.notify(`inbox: could not fetch ${MAILBOX_LABEL[kind]}: ${error.message}`);
     }
   }
 
-  /** One mailbox's part of a fetch: what changed since its cursor, and the history of new conversations. */
+  private async sumUpPending(): Promise<number> {
+    const pending: MailRow[] = this.store.pending();
+    for (let i: number = 0; i < pending.length; i += MAILS_PER_SUMMARY_CALL) {
+      await this.sumUp(pending.slice(i, i + MAILS_PER_SUMMARY_CALL));
+    }
+    if (pending.length > 0) {
+      const rows: MailRow[] = this.store.summedByIds(pending.map((row) => row.id));
+      this.notify(this.listing("inbox, new", rows));
+    }
+    return pending.length;
+  }
+
+  private listing(head: string, rows: MailRow[]): string {
+    return mailListing(this.store, { head, rows, nameMailbox: this.mailboxes.hasSeveral() });
+  }
+
   private async fetch(kind: MailboxKind, seen: string): Promise<void> {
-    const source = await this.reach(() => this.mailboxes.source(kind));
-    const since = this.store.get(`cursor:${kind}`); // the store's own errors are not the mailbox's
-    const [mails, cursor] = await this.reach(() => source.changes(since));
-    const known = this.store.threads(kind);
-    const fresh = this.store.add(
-      mails.filter((m) => this.wanted(m)),
-      seen,
-      true,
-      kind,
+    const source: MailSource = await reach(() => this.mailboxes.source(kind));
+    const since: string | null = this.store.getState(`cursor:${kind}`);
+    const { mails, cursor } = await reach(() => source.changes(since));
+    const wanted: Mail[] = mails.filter((mail) => this.isWanted(mail));
+    const history: ThreadHistory = await this.historyOfNewThreads(source, kind, wanted);
+    const arrival: Omit<MailArrival, "isPending"> = { seen, kind };
+    this.store.keepNew(
+      wanted.filter((mail) => !history.unreadThreads.has(mail.thread)),
+      { ...arrival, isPending: true },
     );
-    this.store.set(`cursor:${kind}`, cursor);
-    const first = new Map<string, string>(); // a conversation new to us -> when its first new mail arrived
-    for (const m of [...fresh].sort(newestFirst)) {
-      if (!known.has(m.thread)) first.set(m.thread, m.received);
-    }
-    for (const [thread, at] of [...first].slice(0, THREADS)) {
-      // Only what came before: a later mail must still arrive as new.
-      const history = await this.reach(() => source.thread(thread));
-      const before = history.filter((h) => h.received < at && this.wanted(h));
-      this.store.add(before, seen, false, kind);
-    }
+    this.store.keepNew(history.mails, { ...arrival, isPending: false });
+    if (history.failure) throw history.failure;
+    this.store.setState(`cursor:${kind}`, cursor);
   }
 
-  /** Not from a sender on the skip list. */
-  private wanted(m: Mail): boolean {
-    const who = fold(m.sender);
-    return !this.config.skip.some((s) => who.includes(s));
+  private async historyOfNewThreads(
+    source: MailSource,
+    kind: MailboxKind,
+    arrived: readonly Mail[],
+  ): Promise<ThreadHistory> {
+    const known: Set<string> = this.store.threads(kind);
+    const firstArrivals: Map<string, string> = new Map();
+    for (const mail of arrived.toSorted((left, right) =>
+      right.received.localeCompare(left.received),
+    )) {
+      if (!known.has(mail.thread)) firstArrivals.set(mail.thread, mail.received);
+    }
+    const mails: Mail[] = [];
+    const unreadThreads: Set<string> = new Set();
+    let failure: unknown = null;
+    for (const [thread, firstArrivedAt] of [...firstArrivals].slice(0, HISTORY_THREADS_PER_FETCH)) {
+      try {
+        const conversation: Mail[] = await reach(() => source.thread(thread));
+        mails.push(
+          ...conversation.filter((mail) => mail.received < firstArrivedAt && this.isWanted(mail)),
+        );
+      } catch (error) {
+        unreadThreads.add(thread);
+        failure ??= error;
+      }
+    }
+    return { mails, unreadThreads, failure };
   }
 
-  /**
-   * One model call over mail: no tools, no session and no repo settings, because mail is
-   * untrusted text.
-   */
-  private async ask(
-    persona: string,
-    mails: string,
-    schema: Json | null = null,
-  ): Promise<BrainResult> {
-    const result = await this.brain.run(
+  private isWanted(mail: Mail): boolean {
+    const sender: string = lowerCase(mail.sender);
+    return !this.config.skip.some((skipped) => sender.includes(skipped));
+  }
+
+  private async ask(mails: string): Promise<BrainResult> {
+    const result: BrainResult = await this.brain.run(
       newBrainRequest({
-        system_prompt: personaPrompt(persona),
+        systemPrompt: personaPrompt("inbox"),
         instruction: `Mailbox owner: ${this.mailboxes.owners()}\n\n${mails}`,
         cwd: this.root,
-        model: ALIASES.haiku,
-        effort: "low",
-        output_schema: schema,
-        max_calls: 2,
-        max_budget_usd: 0.2,
-        claude_code: false,
+        model: SUMMARY_MODEL,
+        effort: SUMMARY_EFFORT,
+        outputSchema: SUMMARY_SCHEMA,
+        maxCalls: SUMMARY_MAX_CALLS,
+        maxBudgetUsd: SUMMARY_BUDGET_USD,
+        claudeCode: false,
+        stateless: true,
       }),
     );
-    if (result.is_error) throw new InboxError(result.error || result.text);
-    const total = this.spent() + result.cost_usd;
-    this.store.set("cost_usd", fixed(total, 4));
+    if (result.isError) throw new InboxError(result.error || result.text);
+    this.store.setState("cost_usd", decimals(this.spent() + result.costUsd, COST_DECIMALS));
     return result;
   }
 
   private async sumUp(rows: MailRow[]): Promise<void> {
-    const many = this.mailboxes.many();
-    const mails = rows.map((r, i) => mailForModel(this.store, i + 1, r, many)).join("\n\n");
-    const result = await this.ask("inbox", mails, SCHEMA);
-    const answered = (result.structured as { mails?: Summary[] } | null)?.mails ?? [];
-    const got = new Map<number, Summary>(answered.map((x) => [x.n, x]));
-    rows.forEach((r, i) => {
-      // a mail the model skipped is not asked again
-      const x: Partial<Summary> = got.get(i + 1) ?? {};
-      this.store.done(r.id, x.summary || "(no summary)", Boolean(x.needs_reply), x.story ?? "");
+    const nameMailbox: boolean = this.mailboxes.hasSeveral();
+    const earlierOf: (mail: MailRow) => MailRow[] = this.store.earlierThan(rows);
+    const mails: string = rows
+      .map((row, index) =>
+        fenceUntrusted(
+          "mail, data from outside the team",
+          mailForModel(row, { number: index + 1, nameMailbox, earlier: earlierOf(row) }),
+        ),
+      )
+      .join("\n\n");
+    const result: BrainResult = await this.ask(mails);
+    const summaries: Map<number, ModelSummary> = summariesByNumber(result.structured);
+    this.store.saveSummaries(
+      rows.map((row, index) => {
+        const answered: ModelSummary | undefined = summaries.get(index + 1);
+        return {
+          id: row.id,
+          summary: answered?.summary || NO_SUMMARY,
+          needsReply: answered?.needsReply ?? false,
+          story: answered?.story ?? "",
+        };
+      }),
+    );
+  }
+
+  digest(): string {
+    const { head, rows } = mailSinceDigest(this.store);
+    return [this.listing(head, rows), ...this.failures()].join("\n");
+  }
+
+  async tick(): Promise<void> {
+    const fresh: number = await this.sync();
+    const now: Date = this.now();
+    if (this.isDigestDue(now)) await this.postDigest(now, fresh);
+  }
+
+  private isDigestDue(now: Date): boolean {
+    const kinds: MailboxKind[] = this.mailboxes.kinds();
+    const isBlind: boolean =
+      kinds.length > 0 && kinds.every((kind) => this.fetchFailures.has(kind));
+    return (
+      !isBlind &&
+      hourMinute(now) >= this.config.digestAt &&
+      this.store.getState("digest_day") !== isoDate(now)
+    );
+  }
+
+  private async postDigest(now: Date, fresh: number): Promise<void> {
+    const since: string = this.store.getState("digest_since") || "";
+    const agenda: string = await this.desk.agenda(now);
+    const mail: string =
+      this.store.countSeenSince(since) > fresh ? this.digest() : this.failures().join("\n");
+    this.store.setState("digest_day", isoDate(now));
+    this.store.setState("digest_since", utcIso(now));
+    const text: string = [agenda, mail].filter((part) => part).join("\n");
+    if (!text) return;
+    this.notify(`daily digest · ${text}`);
+    await this.slackNote(`daily digest · ${text}`);
+  }
+
+  private async slackNote(text: string): Promise<void> {
+    const webhook: string | null = this.secrets.get(SLACK_WEBHOOK_SECRET);
+    if (webhook === null) return;
+    await slack.deliver({
+      send: this.post,
+      url: webhook,
+      text,
+      onFailure: (why: string): void =>
+        this.notify(`inbox: the digest did not reach Slack: ${why}`),
     });
   }
 
-  /** What came in since the last daily digest, and the mailboxes that cannot be fetched. */
-  digest(): string {
-    const [head, rows] = sinceDigest(this.store);
-    return [list(this.store, head, rows, this.mailboxes.many()), ...this.failures()].join("\n");
-  }
-
-  /**
-   * One round of the schedule: fetch; then, once a day at the first round at or after
-   * `digest_at` (so a late start still gets it), post the digest: the day's meetings, the
-   * mail since the digest before and the mailboxes that cannot be fetched.
-   */
-  async tick(): Promise<void> {
-    const fresh = await this.sync();
-    const now = this.now();
-    const today = isoDate(now);
-    // not while no mailbox could be read: a digest of failure lines only would spend the day
-    const kinds = this.mailboxes.kinds();
-    const blind = kinds.length > 0 && kinds.every((k) => this.errors.has(k));
-    if (
-      !blind &&
-      hourMinute(now) >= this.config.digest_at &&
-      this.store.get("digest_day") !== today
-    ) {
-      const since = this.store.get("digest_since") || "";
-      const parts = [await this.desk.agenda(now)];
-      // The mail too, unless the note this very fetch posted already says all of it.
-      parts.push(
-        this.store.seenSince(since).length > fresh ? this.digest() : this.failures().join("\n"),
-      );
-      this.store.set("digest_day", today); // first: a failed post never brings a twin
-      this.store.set("digest_since", utc(now));
-      const text = parts.filter((p) => p).join("\n");
-      if (text) {
-        this.notify(`daily digest · ${text}`);
-        await this.slackNote(`daily digest · ${text}`);
-      }
-    }
-  }
-
-  /** The digest in Slack too, when inbox.json names a webhook. A failure is a note. */
-  private async slackNote(text: string): Promise<void> {
-    const hook = this.secrets.get(SLACK);
-    if (hook !== null) {
-      await slack.deliver(this.post, hook, text, (why) =>
-        this.notify(`inbox: the digest did not reach Slack: ${why}`),
-      );
-    }
-  }
-
-  /**
-   * Called by the server's clock every few seconds: one round of the schedule once
-   * `interval_s` has passed since the last. A failure that is no mailbox's (the model's
-   * summary) is said once, not every round.
-   */
   async round(): Promise<void> {
-    const t = this.now().getTime();
-    if (!(this.config.on && this.ready()) || t < this.next) return;
-    // ponytail: the schedule runs on the wall clock, so a backward jump delays the next round
-    // by the jump; a monotonic clock if that ever matters
-    this.next = t + this.config.interval_s * 1000;
+    const nowMs: number = this.now().getTime();
+    if (!(this.config.on && this.ready()) || nowMs < this.nextRoundAtMs) return;
+    this.nextRoundAtMs = nowMs + this.config.intervalS * MS_PER_SECOND;
     try {
       await this.tick();
-      this.failed = "";
-    } catch (e) {
-      // the schedule outlives one bad round
-      const why = errorText(e);
-      if (why !== this.failed) {
-        this.failed = why;
-        this.notify(`inbox: could not fetch: ${why}`);
-      }
+      this.roundFailure.clear();
+    } catch (error) {
+      const why: string = errorText(error);
+      if (this.roundFailure.isNews(why)) this.notify(`inbox: could not fetch: ${why}`);
     }
   }
 
-  /**
-   * Sets, replaces or (`config` null) removes a mailbox: what the old one left (mail, cursor,
-   * failure) must not mix with the new; the inbox's own cost and digest marks stay. Under the
-   * lock, so a fetch in flight ends in the old mailbox before it is swapped.
-   */
   private async change(kind: MailboxKind, config: MailboxConfig | null): Promise<void> {
-    await this.busy.run(async () => {
-      const gone = config ? this.mailboxes.set(kind, config) : this.mailboxes.remove(kind);
-      for (const k of gone) {
-        this.errors.delete(k);
-        this.store.clearBox(k);
+    await this.fetchLock.run(async () => {
+      const gone: MailboxKind[] = config
+        ? this.mailboxes.set(kind, config)
+        : this.mailboxes.remove(kind);
+      for (const other of gone) {
+        this.fetchFailures.delete(other);
+        this.store.clearMailbox(other);
       }
-      if (gone.includes("gmail")) this.secrets.drop(CLIENT_SECRET); // not the next Gmail mailbox's
+      if (gone.includes("gmail")) this.secrets.drop(GMAIL_CLIENT_SECRET);
       this.save();
     });
   }
 
-  /** A fetch on request: what came in since the last digest, and what the model has cost the inbox so far. */
   async fetchNow(): Promise<{ digest: string; spent: number }> {
     await this.sync();
     return { digest: this.digest(), spent: this.spent() };
   }
 
-  /** Switches to the mock mailbox, seeded with a few mails -> the folder whose JSON files are its mail. */
   async useMock(): Promise<string> {
-    await this.change("mock", { client_id: "", tenant_id: "", owner: MOCK_OWNER });
-    const mock = new MockSource(path.join(this.root, "inbox-mock"));
+    await this.change("mock", { clientId: "", tenantId: "", owner: MOCK_OWNER });
+    const mock: MockSource = new MockSource(path.join(this.root, "inbox-mock"));
     mock.seed(this.now());
     return mock.folder;
   }
 
-  /** Saves the Microsoft app of the Outlook mailbox; `login` signs in to it. */
   async connectOutlook(clientId: string, tenantId: string): Promise<void> {
-    await this.change("outlook", { client_id: clientId, tenant_id: tenantId, owner: "" });
+    await this.change("outlook", { clientId, tenantId, owner: "" });
   }
 
-  /** Saves the Google client of the Gmail mailbox (its secret goes to the store); `login` signs in to it. */
   async connectGmail(clientId: string, clientSecret: string): Promise<void> {
-    await this.change("gmail", { client_id: clientId, tenant_id: "", owner: "" });
-    this.secrets.set(CLIENT_SECRET, clientSecret);
+    await this.change("gmail", { clientId, tenantId: "", owner: "" });
+    this.secrets.set(GMAIL_CLIENT_SECRET, clientSecret);
   }
 
-  /** The real mailboxes set up. */
-  real(): Real[] {
+  realMailboxes(): RealMailboxKind[] {
     return this.mailboxes.real();
   }
 
-  /**
-   * Signs in to the real mailbox `kind` (the browser opens) -> who signed in and with which
-   * provider; null: the mailbox was replaced or removed meanwhile, and nothing is kept.
-   */
-  async login(kind: Real): Promise<{ who: string; provider: string } | null> {
-    const signed = await this.mailboxes.signIn(kind);
+  async login(kind: RealMailboxKind): Promise<{ who: string; provider: string } | null> {
+    const signed: { who: string; provider: string } | null = await this.mailboxes.signIn(kind);
     if (signed === null) return null;
-    this.errors.delete(kind); // it signed in: what the last fetch said is stale
+    this.fetchFailures.delete(kind);
     this.save();
     return signed;
   }
 
-  /** Removes the mailbox `kind` and forgets its mail and sign-in; false: there was none. */
   async remove(kind: MailboxKind): Promise<boolean> {
     if (!this.mailboxes.has(kind)) return false;
     await this.change(kind, null);
     return true;
   }
 
-  /** The scheduled fetch on or off. */
-  setScheduled(on: boolean): void {
-    this.config.on = on;
+  setScheduled(isScheduled: boolean): void {
+    this.config.on = isScheduled;
     this.save();
   }
 
-  /** Never store nor show senders containing `sender` -> the text as kept, and how many stored mails were forgotten. */
   skip(sender: string): { text: string; forgotten: number } {
-    const text = fold(sender);
+    const text: string = lowerCase(sender);
     this.config.skip = [...new Set([...this.config.skip, text])].sort();
     this.save();
-    const gone = this.store
-      .all()
-      .filter((r) => fold(r.sender).includes(text))
-      .map((r) => r.id);
-    this.store.drop(gone);
+    const gone: string[] = this.store
+      .senders()
+      .filter((mail) => lowerCase(mail.sender).includes(text))
+      .map((mail) => mail.id);
+    this.store.deleteMails(gone);
     return { text, forgotten: gone.length };
   }
 
   unskip(sender: string): void {
-    this.config.skip = this.config.skip.filter((s) => s !== fold(sender));
+    this.config.skip = this.config.skip.filter((skipped) => skipped !== lowerCase(sender));
     this.save();
   }
 
-  /** A mail is forgotten this many days after it was fetched. */
-  keepDays(days: number): void {
-    this.config.keep_days = days;
+  setKeepDays(days: number): void {
+    this.config.keepDays = days;
     this.save();
   }
 
-  /**
-   * Where the daily digest also goes: the Slack channel at `url`, or (null) the Inbox chat
-   * only. A test message goes first: a wrong URL is said now, not at the next digest.
-   */
   async slackTo(url: string | null): Promise<void> {
     if (url === null) {
-      this.secrets.drop(SLACK);
+      this.secrets.drop(SLACK_WEBHOOK_SECRET);
       return;
     }
-    const when = `daily digest (${this.config.digest_at})`;
-    const checked = await slack.connect(
-      this.post,
+    const when: string = `daily digest (${this.config.digestAt})`;
+    const checked: string = await slack.connect({
+      send: this.post,
       url,
-      `luxebots: the inbox's ${when} comes here.`,
-    );
-    this.secrets.set(SLACK, checked, { verified: true });
+      hello: `luxebots: the inbox's ${when} comes here.`,
+    });
+    this.secrets.set(SLACK_WEBHOOK_SECRET, checked, { verified: true });
   }
 }

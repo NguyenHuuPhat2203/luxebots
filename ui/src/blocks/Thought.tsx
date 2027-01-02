@@ -1,41 +1,52 @@
-import { memo, useState } from "react";
-import type { Thought } from "../blocks.ts";
-import { fmtDur, sameThought } from "../blocks.ts";
-import { useExpand } from "./Frame";
+import { memo, type ReactNode, useState } from "react";
+import { formatDuration, sameThought, type Thought } from "../blocks.ts";
+import Icon from "../components/Icon.tsx";
+import { useExpand } from "./expansion.tsx";
 
-/** The model's thinking. Live: its text in grey italics, as it comes. Done: one folded line, `Thought for 12s ›`, that a
- *  click (or Ctrl+O) opens into the text. One the provider hid says so and has nothing to open. */
-function ThoughtView({ t }: { t: Thought }) {
-  const all = useExpand(t.key).open;
-  const [mine, setMine] = useState(false);
-  const row = t.row.id;
-  if (t.redacted)
+const SHORTEST_SHOWN_MS = 1000;
+
+type ThoughtViewProps = { thought: Thought };
+
+function ThoughtView({ thought }: ThoughtViewProps): ReactNode {
+  const expandedByAll = useExpand(thought.key).open;
+  const [openedHere, setOpenedHere] = useState(false);
+  const row = thought.row.id;
+  if (thought.redacted)
     return (
       <div className="thought" data-row={row}>
-        <span className="th-head">Thought (hidden by the provider)</span>
+        <span className="thought-head">Thought (hidden by the provider)</span>
       </div>
     );
-  if (t.live)
+  if (thought.live)
     return (
       <div className="thought live" data-row={row}>
-        <div className="th-text">
-          {t.text}
+        <div className="thought-text">
+          {thought.text}
           <span className="cursor" aria-hidden />
         </div>
       </div>
     );
-  if (!t.text.trim()) return null;
-  const open = all || mine;
+  if (!thought.text.trim()) return null;
+  const open = expandedByAll || openedHere;
   return (
     <div className="thought" data-row={row}>
-      <button type="button" className="th-head" aria-expanded={open} onClick={() => setMine(!mine)}>
-        {t.ms === null ? "Thought" : `Thought for ${fmtDur(Math.max(1000, t.ms))}`}{" "}
-        <span className="th-arrow" aria-hidden>
-          ›
+      <button
+        type="button"
+        className="thought-head"
+        aria-expanded={open}
+        onClick={() => setOpenedHere(!openedHere)}
+      >
+        {thought.durationMs === null
+          ? "Thought"
+          : `Thought for ${formatDuration(Math.max(SHORTEST_SHOWN_MS, thought.durationMs))}`}
+        <span className="thought-arrow">
+          <Icon name="chevron-right" />
         </span>
       </button>
-      {open && <div className="th-text">{t.text}</div>}
+      {open && <div className="thought-text">{thought.text}</div>}
     </div>
   );
 }
-export default memo(ThoughtView, (a, b) => sameThought(a.t, b.t));
+export default memo(ThoughtView, (previous: ThoughtViewProps, next: ThoughtViewProps): boolean =>
+  sameThought(previous.thought, next.thought),
+);

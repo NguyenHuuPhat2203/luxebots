@@ -1,37 +1,49 @@
-/**
- * The retro: what keeps going wrong across a project's work, and the rule or check that
- * would stop it. It reads what humans rejected (at a feature's gates, or a chat's change) and
- * why, what reviewers found, which checks failed and what halted; a model groups the repeats
- * and proposes, for each, one line for the repo's CLAUDE.md or one check for its checks file.
- * Nothing is applied until the human picks a proposal: then the chat's developer makes
- * that one edit.
- */
-import { existsSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { personaPrompt } from "../agents/agents.ts";
+import type { ModelRecord } from "../agents/model_output.ts";
+import {
+  integerAt,
+  listAt,
+  mismatch,
+  recordListAt,
+  recordOf,
+  textAt,
+} from "../agents/model_output.ts";
 import type { Brain } from "../brains/brain.ts";
 import type { Changes, ChatChange } from "../chat/changes.ts";
-import { ALIASES, type Finding, newBrainRequest } from "../core/domain.ts";
-import { FILE } from "../core/flow.ts";
+import { type Finding, newBrainRequest } from "../core/domain.ts";
+import { CHECKS_FILE } from "../core/flow.ts";
 import type { Proposal, ProposalRow } from "../core/wire.ts";
-import type { Orchestrator } from "../orchestrator/service.ts";
+import type { Orchestrator } from "../orchestrator/orchestrator.ts";
 import { type Feature, State } from "../orchestrator/state.ts";
-import { fixed, ValueError } from "../std/compat.ts";
+import { InvalidValueError } from "../std/errors.ts";
+import { isFile, readText } from "../std/files.ts";
+import { decimals } from "../std/text.ts";
+import type { Json } from "../std/values.ts";
 
-export const USAGE = "usage: /retro (what keeps repeating, with a fix for each) | /retro apply <n>";
-const RULES = 6000; // characters of the repo's CLAUDE.md shown to the model
-const SCHEMA = {
+export const USAGE: string =
+  "usage: /retro (what keeps repeating, with a fix for each) | /retro apply <n>";
+const RULES_SHOWN_CHARS = 6000;
+const MAX_PATTERNS = 5;
+const MIN_EVENTS_TO_COMPARE = 2;
+const RETRO_MODEL = "haiku";
+const RETRO_EFFORT = "low";
+const RETRO_MAX_CALLS = 2;
+const RETRO_MAX_BUDGET_USD = 0.2;
+const COST_DECIMALS = 3;
+const PROPOSAL_KINDS: readonly Proposal["kind"][] = ["rule", "check"];
+const SCHEMA: Json = {
   type: "object",
   properties: {
     patterns: {
       type: "array",
-      maxItems: 5,
+      maxItems: MAX_PATTERNS,
       items: {
         type: "object",
         properties: {
           problem: { type: "string" },
           seen: { type: "integer" },
-          kind: { type: "string", enum: ["rule", "check"] },
+          kind: { type: "string", enum: PROPOSAL_KINDS },
           proposal: { type: "string" },
           evidence: { type: "array", items: { type: "integer" } },
         },
@@ -48,186 +60,239 @@ const APPLY: Record<Proposal["kind"], string> = {
     "Add it to the repo's CLAUDE.md (create the file if there is none) as one or two" +
     " lines, in the section where it belongs. Change nothing else.",
   check:
-    `Add it to ${FILE} as a check (\`[checks.<name>]\`, \`run = "<command>"\`,` +
+    `Add it to ${CHECKS_FILE} as a check (\`[checks.<name>]\`, \`run = "<command>"\`,` +
     " `timeout = <seconds>`; create the file if there is none), after confirming the command" +
     " exists and passes in this repo as it is now. Change nothing else.",
 };
 
-/** What each failed check of the rounds a change ran is called, once per round it failed in. */
-export function failedChecks(rec: ChatChange): Map<string, number> {
-  const out = new Map<string, number>();
-  for (const round of rec.rounds) {
-    for (const r of round.results) if (r.ok === false) out.set(r.name, (out.get(r.name) ?? 0) + 1);
+export function failedChecks(change: ChatChange): Map<string, number> {
+  const failed = new Map<string, number>();
+  for (const round of change.rounds) {
+    for (const check of round.results) {
+      if (check.ok === false) failed.set(check.name, (failed.get(check.name) ?? 0) + 1);
+    }
   }
-  return out;
+  return failed;
 }
 
-/** One thing that went wrong: its line, and the key of the memory fact of the human's decision it came from (null: no decision). */
-interface Trail {
+interface EvidenceLine {
   line: string;
   key: string | null;
 }
 
-/** What went wrong, in order: each line the feature's id (or `change #n`) first. */
-function trail(features: Feature[], changes: readonly ChatChange[]): Trail[] {
-  const out: Trail[] = [];
-  for (const f of features) {
-    f.decisions.forEach((d, n) => {
-      if (!d.approved && d.reason) {
-        out.push({
-          line: `${f.id} · a human rejected the ${d.gate} gate: ${d.reason}`,
-          key: `decision:${f.id}:${n}`,
-        });
-      }
-    });
-    const found = new Map<string, [string, Finding]>();
-    for (const [who, r] of f.reports) for (const x of r.findings) found.set(x.title, [who, x]);
-    for (const [who, x] of found.values()) {
-      out.push({ line: `${f.id} · ${who} found (P${x.priority}): ${x.title}`, key: null });
-    }
-    const failed = new Map<string, number>();
-    for (const name of f.check_failed) failed.set(name, (failed.get(name) ?? 0) + 1);
-    for (const [name, n] of failed) {
-      out.push({ line: `${f.id} · check \`${name}\` failed ${n}x on a coder's change`, key: null });
-    }
-    // a declined feature's reason is the done gate's rejection, listed above
-    if (f.state === State.HALTED) out.push({ line: `${f.id} · halted: ${f.halted}`, key: null });
-  }
-  for (const c of changes) {
-    const id = `change #${c.id}`;
-    if (c.state === "rejected" && c.reason) {
-      out.push({ line: `${id} · a human sent it back: ${c.reason}`, key: `chat-decision:${c.id}` });
-    }
-    for (const [name, n] of failedChecks(c)) {
-      out.push({
-        line: `${id} · check \`${name}\` failed ${n}x on the developer's change`,
-        key: null,
-      });
-    }
-  }
-  return out;
+function rejectionLines(feature: Feature): EvidenceLine[] {
+  return feature.decisions.flatMap((decision, index) => {
+    if (decision.approved || !decision.reason) return [];
+    const line = `${feature.id} · a human rejected the ${decision.gate} gate: ${decision.reason}`;
+    return [{ line, key: `decision:${feature.id}:${index}` }];
+  });
 }
 
-/** One line per thing that went wrong, the feature's id (or `change #n`) first. */
+function findingLines(feature: Feature): EvidenceLine[] {
+  const latestByTitle = new Map<string, { role: string; finding: Finding }>();
+  for (const [role, report] of feature.reports) {
+    for (const finding of report.findings) latestByTitle.set(finding.title, { role, finding });
+  }
+  return [...latestByTitle.values()].map(({ role, finding }) => ({
+    line: `${feature.id} · ${role} found (P${finding.priority}): ${finding.title}`,
+    key: null,
+  }));
+}
+
+function checkLines(feature: Feature): EvidenceLine[] {
+  const failed = new Map<string, number>();
+  for (const name of feature.checkFailed) failed.set(name, (failed.get(name) ?? 0) + 1);
+  return [...failed].map(([name, count]) => ({
+    line: `${feature.id} · check \`${name}\` failed ${count}x on a coder's change`,
+    key: null,
+  }));
+}
+
+function haltLines(feature: Feature): EvidenceLine[] {
+  if (feature.state !== State.HALTED) return [];
+  return [{ line: `${feature.id} · halted: ${feature.stopReason}`, key: null }];
+}
+
+function changeEvidence(change: ChatChange): EvidenceLine[] {
+  const label = `change #${change.id}`;
+  const lines: EvidenceLine[] = [];
+  if (change.state === "rejected" && change.reason) {
+    lines.push({
+      line: `${label} · a human sent it back: ${change.reason}`,
+      key: `chat-decision:${change.id}`,
+    });
+  }
+  for (const [name, count] of failedChecks(change)) {
+    lines.push({
+      line: `${label} · check \`${name}\` failed ${count}x on the developer's change`,
+      key: null,
+    });
+  }
+  return lines;
+}
+
+function trail(features: Feature[], changes: readonly ChatChange[]): EvidenceLine[] {
+  const featureLines = features.flatMap((feature) => [
+    ...rejectionLines(feature),
+    ...findingLines(feature),
+    ...checkLines(feature),
+    ...haltLines(feature),
+  ]);
+  return [...featureLines, ...changes.flatMap(changeEvidence)];
+}
+
 export function evidence(features: Feature[], changes: readonly ChatChange[] = []): string[] {
-  return trail(features, changes).map((t) => t.line);
+  return trail(features, changes).map((entry) => entry.line);
+}
+
+interface Pattern {
+  readonly proposal: Proposal;
+  readonly evidence: readonly unknown[];
+}
+
+function patternOf(record: ModelRecord): Pattern {
+  const kind = PROPOSAL_KINDS.find((known) => known === record.kind);
+  if (kind === undefined) throw mismatch("kind is neither rule nor check");
+  const proposal: Proposal = {
+    problem: textAt(record, "problem"),
+    seen: integerAt(record, "seen"),
+    kind,
+    proposal: textAt(record, "proposal"),
+  };
+  return { proposal, evidence: record.evidence === undefined ? [] : listAt(record, "evidence") };
+}
+
+function patternsOf(structured: unknown): Pattern[] {
+  if (structured === null || structured === undefined) return [];
+  return recordListAt(recordOf(structured, "the retro"), "patterns").map(patternOf);
+}
+
+function citedKeys(cited: readonly unknown[], seen: readonly EvidenceLine[]): string[] {
+  const keys = cited.flatMap((lineNumber) => seen[Number(lineNumber) - 1]?.key || []);
+  return [...new Set(keys)];
+}
+
+function reportText(head: string, proposals: readonly Proposal[]): string {
+  if (proposals.length === 0) return `${head}: nothing repeats`;
+  const lines = [`${head}, ${proposals.length} repeat:`];
+  proposals.forEach((proposal, index) => {
+    lines.push(`${index + 1}. [${proposal.kind} · seen ${proposal.seen}x] ${proposal.problem}`);
+    lines.push(`   → ${proposal.proposal}`);
+  });
+  lines.push("/retro apply <n>: the developer of this chat makes that one edit.");
+  return lines.join("\n");
+}
+
+type FeatureSource = Pick<Orchestrator, "features">;
+
+interface CitedProposal {
+  readonly proposal: Proposal;
+  readonly decisionKeys: readonly string[];
+}
+
+export function noSuchProposal(typed: string): InvalidValueError {
+  return new InvalidValueError(
+    `no proposal #${typed}: run /retro first, then pick one of its numbers`,
+  );
 }
 
 export class Retro {
-  private readonly orch: Orchestrator;
+  private readonly orchestrator: FeatureSource;
   private readonly brain: Brain;
   private readonly repo: string;
   private readonly changes: Changes;
-  /** of the last report, in this process only */
-  private kept: Proposal[] = [];
-  /** proposal n - 1 -> the memory keys of the decisions it cites (`enforced` retires them when its check is applied) */
-  private cites: string[][] = [];
+  private lastProposals: CitedProposal[] = [];
 
-  /** The last report's proposals. */
   get proposals(): readonly Proposal[] {
-    return this.kept;
+    return this.lastProposals.map((cited) => cited.proposal);
   }
 
-  constructor(orch: Orchestrator, brain: Brain, repo: string, changes: Changes) {
-    this.orch = orch;
+  constructor(orchestrator: FeatureSource, brain: Brain, repo: string, changes: Changes) {
+    this.orchestrator = orchestrator;
     this.brain = brain;
     this.repo = repo;
     this.changes = changes;
   }
 
-  /**
-   * Ask the model what repeats -> the report for the chat; its proposals are kept
-   * for `/retro apply <n>`.
-   */
   async report(): Promise<string> {
-    const features = this.orch.features();
+    const features = this.orchestrator.features();
     const changes = this.changes.all();
     const seen = trail(features, changes);
-    const lines = seen.map((t) => t.line);
-    const of = `${features.length} features and ${changes.length} changes`;
-    if (lines.length < 2) {
+    const scope = `${features.length} features and ${changes.length} changes`;
+    if (seen.length < MIN_EVENTS_TO_COMPARE) {
       return (
-        `retro: nothing to compare yet (${lines.length} event in ${of}).` +
+        `retro: nothing to compare yet (${seen.length} event in ${scope}).` +
         " It reads reject reasons, review findings, failed checks and halts."
       );
     }
-    const rules = path.join(this.repo, "CLAUDE.md");
-    const known =
-      existsSync(rules) && statSync(rules).isFile()
-        ? readFileSync(rules, "utf-8").slice(0, RULES)
-        : "(none)";
-    const result = await this.brain.run(
-      newBrainRequest({
-        system_prompt: personaPrompt("retro"),
-        instruction:
-          `Evidence (cite the line numbers each proposal comes from, in "evidence"):\n` +
-          `${lines.map((l, i) => `${i + 1}. ${l}`).join("\n")}\n\nCLAUDE.md:\n${known}`,
-        cwd: this.repo,
-        model: ALIASES.haiku,
-        effort: "low",
-        output_schema: SCHEMA,
-        max_calls: 2,
-        max_budget_usd: 0.2,
-        claude_code: false,
-      }),
-    );
-    if (result.is_error) throw new Error(result.error || result.text);
-    const patterns =
-      (result.structured as { patterns: (Proposal & { evidence: number[] })[] } | null)?.patterns ??
-      [];
-    this.kept = patterns;
-    this.cites = patterns.map((p) => [
-      ...new Set(
-        (p.evidence ?? []).flatMap((n) => {
-          const key = seen[n - 1]?.key;
-          return key ? [key] : [];
-        }),
-      ),
-    ]);
-    const head = `retro: ${lines.length} events in ${of} ($${fixed(result.cost_usd, 3)})`;
-    if (this.proposals.length === 0) return `${head}: nothing repeats`;
-    const out = [`${head}, ${this.proposals.length} repeat:`];
-    this.proposals.forEach((p, i) => {
-      out.push(`${i + 1}. [${p.kind} · seen ${p.seen}x] ${p.problem}`);
-      out.push(`   → ${p.proposal}`);
-    });
-    out.push("/retro apply <n>: the developer of this chat makes that one edit.");
-    return out.join("\n");
+    const result = await this.askModel(seen);
+    this.lastProposals = patternsOf(result.structured).map((pattern) => ({
+      proposal: pattern.proposal,
+      decisionKeys: citedKeys(pattern.evidence, seen),
+    }));
+    const cost = decimals(result.costUsd, COST_DECIMALS);
+    return reportText(`retro: ${seen.length} events in ${scope} ($${cost})`, this.proposals);
   }
 
-  /** The last report's proposals, numbered as `/retro apply <n>`. */
+  private knownRules(): string {
+    const file = path.join(this.repo, "CLAUDE.md");
+    return isFile(file) ? readText(file).slice(0, RULES_SHOWN_CHARS) : "(none)";
+  }
+
+  private async askModel(
+    seen: readonly EvidenceLine[],
+  ): Promise<Awaited<ReturnType<Brain["run"]>>> {
+    const numbered = seen.map((entry, index) => `${index + 1}. ${entry.line}`).join("\n");
+    const result = await this.brain.run(
+      newBrainRequest({
+        systemPrompt: personaPrompt("retro"),
+        instruction:
+          `Evidence (cite the line numbers each proposal comes from, in "evidence"):\n` +
+          `${numbered}\n\nCLAUDE.md:\n${this.knownRules()}`,
+        cwd: this.repo,
+        model: RETRO_MODEL,
+        effort: RETRO_EFFORT,
+        outputSchema: SCHEMA,
+        maxCalls: RETRO_MAX_CALLS,
+        maxBudgetUsd: RETRO_MAX_BUDGET_USD,
+        claudeCode: false,
+        stateless: true,
+      }),
+    );
+    if (result.isError) throw new Error(result.error || result.text);
+    return result;
+  }
+
   status(): ProposalRow[] {
-    return this.proposals.map((p, i) => ({
-      n: i + 1,
-      kind: p.kind,
-      problem: p.problem,
-      seen: p.seen,
-      proposal: p.proposal,
+    return this.proposals.map((proposal, index) => ({
+      number: index + 1,
+      kind: proposal.kind,
+      problem: proposal.problem,
+      seen: proposal.seen,
+      proposal: proposal.proposal,
     }));
   }
 
-  /** The memory keys of the decisions proposal #n cites. */
-  decisions(n: string): readonly string[] {
-    this.proposal(n);
-    return this.cites[Number(n) - 1];
+  decisions(number: number): readonly string[] {
+    return this.picked(number).decisionKeys;
   }
 
-  /** Proposal #n of the last report. */
-  proposal(n: string): Proposal {
-    // ponytail: ASCII digits only; Python's str.isdigit also takes other Unicode digits
-    if (!(/^[0-9]+$/.test(n) && Number(n) > 0 && Number(n) <= this.proposals.length)) {
-      throw new ValueError(`no proposal #${n}: run /retro first, then pick one of its numbers`);
-    }
-    return this.proposals[Number(n) - 1];
+  proposal(number: number): Proposal {
+    return this.picked(number).proposal;
   }
 
-  /** Proposal #n of the last report, as what the developer is asked to do. */
-  request(n: string): string {
-    const p = this.proposal(n);
+  private picked(number: number): CitedProposal {
+    const picked = this.lastProposals[number - 1];
+    if (picked === undefined) throw noSuchProposal(String(number));
+    return picked;
+  }
+
+  request(number: number): string {
+    const proposal = this.proposal(number);
     return (
       "The human picked this proposal from the retro (problems that kept" +
-      ` repeating in review, at the gates and in changes): ${p.problem}\n\n${APPLY[p.kind]}\n\n` +
-      `Proposal: ${p.proposal}`
+      ` repeating in review, at the gates and in changes): ${proposal.problem}\n\n${APPLY[proposal.kind]}\n\n` +
+      `Proposal: ${proposal.proposal}`
     );
   }
 }

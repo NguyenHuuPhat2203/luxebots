@@ -1,146 +1,178 @@
-import { useState } from "react";
-import type { GitAct, GitBody, GitRef } from "../../../src/core/wire.ts";
-import { count } from "../fmt.ts";
-import { branchLists, branchName } from "../graph.ts";
-import { ago } from "../shared.tsx";
+import {
+  type ChangeEvent,
+  type FormEvent,
+  type KeyboardEvent,
+  type ReactNode,
+  useState,
+} from "react";
+import type { GitAct, GitRef } from "../../../src/core/wire.ts";
+import { branchLists, branchName } from "../commit_graph.ts";
+import { count } from "../format.ts";
+import { timeAgo } from "../shared.tsx";
+import type { Git } from "../useGit.ts";
 import Icon from "./Icon.tsx";
 
-type Git = NonNullable<GitBody["git"]>;
-/** Where the new branch that is being named starts: a `ref` or a commit, and what it is called; null: none is. */
-export type Asked = { from: string; label: string } | null;
+export type NewBranchRequest = { from: string; label: string } | null;
 
-/** The branches: on this machine, then those only the remote has. A click on one shows what can be done with it. */
-export default function Branches(p: {
+type BranchesProps = {
   git: Git;
   titles: Record<string, string>;
   locked: boolean;
-  asked: Asked;
-  setAsked: (a: Asked) => void;
-  /** false: it was not done */
-  act: (a: GitAct) => Promise<boolean>;
+  newBranchRequest: NewBranchRequest;
+  setNewBranchRequest: (request: NewBranchRequest) => void;
+  act: (action: GitAct) => Promise<boolean>;
   onShow: (ref: string) => void;
   onTask: (channel: string) => void;
-}) {
-  const { git, act, asked, setAsked } = p;
-  const [q, setQ] = useState("");
-  const [open, setOpen] = useState(""); // the branch whose actions show
-  const { local, remote } = branchLists(git.refs, git.branch, q);
-  const here = git.refs.find((r) => r.kind === "branch" && r.name === git.branch);
-  const start = here ?? local[0];
-  const rows = (refs: readonly GitRef[]) => (
-    <ul className="gt-branches">
-      {refs.map((r) => (
+};
+
+export default function Branches({
+  git,
+  titles,
+  locked,
+  newBranchRequest,
+  setNewBranchRequest,
+  act,
+  onShow,
+  onTask,
+}: BranchesProps): ReactNode {
+  const [query, setQuery] = useState("");
+  const [expandedRef, setExpandedRef] = useState("");
+  const { local, remote } = branchLists(git.refs, git.branch, query);
+  const currentBranch = git.refs.find((ref) => ref.kind === "branch" && ref.name === git.branch);
+  const newBranchBase = currentBranch ?? local[0];
+  const branchRows = (refs: readonly GitRef[]): ReactNode => (
+    <ul className="git-branches">
+      {refs.map((ref) => (
         <Branch
-          key={r.ref}
-          r={r}
-          on={r.ref === here?.ref}
+          key={ref.ref}
+          gitRef={ref}
+          isCurrent={ref.ref === currentBranch?.ref}
           branch={git.branch}
-          title={r.task === undefined ? undefined : (p.titles[r.task] ?? "a task")}
-          open={open === r.ref}
-          onOpen={() => setOpen(open === r.ref ? "" : r.ref)}
-          still={p.locked || git.busy}
-          locked={p.locked}
+          title={ref.channel === undefined ? undefined : (titles[ref.channel] ?? "a task")}
+          isExpanded={expandedRef === ref.ref}
+          onToggle={(): void => setExpandedRef(expandedRef === ref.ref ? "" : ref.ref)}
+          locked={locked}
+          busy={git.busy}
           act={act}
-          onShow={() => p.onShow(r.ref)}
-          onTask={() => r.task !== undefined && p.onTask(r.task)}
+          onShow={(): void => onShow(ref.ref)}
+          onTask={(): void => {
+            if (ref.channel !== undefined) onTask(ref.channel);
+          }}
         />
       ))}
     </ul>
   );
   return (
-    <div className="gt-list">
-      <div className="gt-find">
+    <div className="git-list">
+      <div className="git-find">
         <input
           type="search"
           placeholder="Find a branch"
           aria-label="Find a branch"
-          value={q}
-          onChange={(e) => setQ(e.target.value)}
+          value={query}
+          onChange={(event: ChangeEvent<HTMLInputElement>): void => setQuery(event.target.value)}
         />
         <button
           type="button"
-          disabled={p.locked || !start}
-          onClick={() => start && setAsked({ from: start.ref, label: start.name })}
+          disabled={locked || !newBranchBase}
+          onClick={(): void => {
+            if (newBranchBase)
+              setNewBranchRequest({ from: newBranchBase.ref, label: newBranchBase.name });
+          }}
         >
           New branch
         </button>
       </div>
-      {asked && (
+      {newBranchRequest && (
         <NewBranch
-          key={asked.from}
-          at={asked}
+          key={newBranchRequest.from}
+          base={newBranchRequest}
           busy={git.busy}
-          locked={p.locked}
+          locked={locked}
           act={act}
-          onClose={() => setAsked(null)}
+          onClose={(): void => setNewBranchRequest(null)}
         />
       )}
       <h4>
         On this machine<small>{local.length}</small>
       </h4>
-      {local.length > 0 ? rows(local) : <p className="work-none">None by that name.</p>}
+      {local.length > 0 ? branchRows(local) : <p className="work-none">None by that name.</p>}
       {remote.length > 0 && (
         <>
           <h4>
             Only on the remote<small>{remote.length}</small>
           </h4>
-          {rows(remote)}
+          {branchRows(remote)}
         </>
       )}
     </div>
   );
 }
 
-function NewBranch(p: {
-  at: NonNullable<Asked>;
+type NewBranchProps = {
+  base: NonNullable<NewBranchRequest>;
   busy: boolean;
   locked: boolean;
-  act: (a: GitAct) => Promise<boolean>;
+  act: (action: GitAct) => Promise<boolean>;
   onClose: () => void;
-}) {
+};
+
+function focusWhenShown(element: HTMLInputElement | null): void {
+  element?.focus();
+}
+
+function NewBranch({ base, busy, locked, act, onClose }: NewBranchProps): ReactNode {
   const [name, setName] = useState("");
-  const [go, setGo] = useState(!p.busy);
-  const real = branchName(name);
+  const [switchAfterCreate, setSwitchAfterCreate] = useState(!busy);
+  const validName = branchName(name);
   return (
     <form
-      className="gt-new"
-      onSubmit={(e) => {
-        e.preventDefault();
-        if (real === "" || p.locked) return;
-        const made = p.act({ do: "create", name: real, from: p.at.from, go: go && !p.busy });
-        void made.then((ok) => ok && p.onClose());
+      className="git-new"
+      onSubmit={(event: FormEvent): void => {
+        event.preventDefault();
+        if (validName === "" || locked) return;
+        const created = act({
+          do: "create",
+          name: validName,
+          from: base.from,
+          go: switchAfterCreate && !busy,
+        });
+        void created.then((succeeded: boolean): void => {
+          if (succeeded) onClose();
+        });
       }}
-      onKeyDown={(e) => {
-        if (e.key !== "Escape") return;
-        e.preventDefault();
-        p.onClose();
+      onKeyDown={(event: KeyboardEvent): void => {
+        if (event.key !== "Escape") return;
+        event.preventDefault();
+        onClose();
       }}
     >
       <label>
-        New branch from {p.at.label}
+        New branch from {base.label}
         <input
-          // biome-ignore lint/a11y/noAutofocus: the human just asked for this form, to type the name
-          autoFocus
+          ref={focusWhenShown}
           placeholder="its name, for example fix-login"
           value={name}
-          onChange={(e) => setName(e.target.value)}
+          onChange={(event: ChangeEvent<HTMLInputElement>): void => setName(event.target.value)}
         />
       </label>
-      {real !== name && real !== "" && <small>It will be called {real}</small>}
+      {validName !== name && validName !== "" && <small>It will be called {validName}</small>}
       <label className="check">
         <input
           type="checkbox"
-          checked={go && !p.busy}
-          disabled={p.busy}
-          onChange={(e) => setGo(e.target.checked)}
+          checked={switchAfterCreate && !busy}
+          disabled={busy}
+          onChange={(event: ChangeEvent<HTMLInputElement>): void =>
+            setSwitchAfterCreate(event.target.checked)
+          }
         />
         Switch my folder to it
       </label>
-      <div className="gt-acts">
-        <button type="submit" className="primary" disabled={real === "" || p.locked}>
+      <div className="git-actions">
+        <button type="submit" className="primary" disabled={validName === "" || locked}>
           Create
         </button>
-        <button type="button" className="ghost" onClick={p.onClose}>
+        <button type="button" className="ghost" onClick={onClose}>
           Cancel
         </button>
       </div>
@@ -148,98 +180,121 @@ function NewBranch(p: {
   );
 }
 
-function Branch(p: {
-  r: GitRef;
-  /** the folder is on it */
-  on: boolean;
-  /** the branch the folder is on */
+type BranchProps = {
+  gitRef: GitRef;
+  isCurrent: boolean;
   branch: string | null;
-  /** the task whose copy of the code it is */
   title: string | undefined;
-  open: boolean;
-  onOpen: () => void;
-  /** the folder's files must stay as they are */
-  still: boolean;
+  isExpanded: boolean;
+  onToggle: () => void;
   locked: boolean;
-  act: (a: GitAct) => Promise<boolean>;
+  busy: boolean;
+  act: (action: GitAct) => Promise<boolean>;
   onShow: () => void;
   onTask: () => void;
-}) {
-  const { r, on, act } = p;
-  const { ahead = 0, behind = 0, name: follows = "" } = r.follows ?? {};
-  const local = r.kind === "branch";
-  const apart = r.elsewhere !== undefined; // open in another folder: git lets it be neither switched to nor deleted
-  const says = [
-    on ? "your folder is on it" : "",
-    p.title !== undefined ? `task: ${p.title}` : apart ? `open in ${r.elsewhere}` : "",
+};
+
+function taskOrFolder(title: string | undefined, elsewhere: string | undefined): string {
+  if (title !== undefined) return `task: ${title}`;
+  return elsewhere === undefined ? "" : `open in ${elsewhere}`;
+}
+
+function branchFacts({ gitRef, isCurrent, title }: BranchProps): string[] {
+  const { ahead = 0, behind = 0 } = gitRef.follows ?? {};
+  const age = timeAgo(gitRef.committedAt);
+  return [
+    isCurrent ? "your folder is on it" : "",
+    taskOrFolder(title, gitRef.elsewhere),
     ahead ? `${count(ahead, "commit")} to push` : "",
     behind ? `${count(behind, "commit")} to pull` : "",
-    ago(r.at) === "now" ? "just now" : `${ago(r.at)} ago`,
+    age === "now" ? "just now" : `${age} ago`,
   ].filter(Boolean);
+}
+
+function Branch(props: BranchProps): ReactNode {
+  const { gitRef, isCurrent, isExpanded, onToggle } = props;
+  const follows = gitRef.follows?.name ?? "";
   return (
-    <li className={on ? "on" : undefined}>
+    <li className={isCurrent ? "current" : undefined}>
       <button
         type="button"
-        className="gt-branch"
-        aria-expanded={p.open}
-        title={follows ? `${r.name}, follows ${follows}` : r.name}
-        onClick={p.onOpen}
+        className="git-branch"
+        aria-expanded={isExpanded}
+        title={follows ? `${gitRef.name}, follows ${follows}` : gitRef.name}
+        onClick={onToggle}
       >
-        <Icon name={local ? "git-branch" : "globe"} />
+        <Icon name={gitRef.kind === "branch" ? "git-branch" : "globe"} />
         <span>
-          <b>{r.name}</b>
-          <small>{says.join(" · ")}</small>
+          <b>{gitRef.name}</b>
+          <small>{branchFacts(props).join(" · ")}</small>
         </span>
-        <Icon name={p.open ? "chevron-down" : "chevron-right"} />
+        <Icon name={isExpanded ? "chevron-down" : "chevron-right"} />
       </button>
-      {p.open && (
-        <div className="gt-acts">
-          {p.title !== undefined && (
-            <button type="button" onClick={p.onTask}>
-              Open its task
-            </button>
-          )}
-          {!on && !apart && (
-            <button
-              type="button"
-              disabled={p.still}
-              title={
-                local
-                  ? "Your folder's files become this branch's"
-                  : "Makes the branch here, and your folder switches to it"
-              }
-              onClick={() => void act({ do: "switch", ref: r.ref })}
-            >
-              Switch to it
-            </button>
-          )}
-          <button type="button" onClick={p.onShow}>
-            Its history
-          </button>
-          {!on && p.branch !== null && (
-            <button
-              type="button"
-              disabled={p.still}
-              onClick={() => {
-                if (window.confirm(`Merge ${r.name} into ${p.branch}?`))
-                  void act({ do: "merge", ref: r.ref });
-              }}
-            >
-              Merge into {p.branch}
-            </button>
-          )}
-          {local && !on && !apart && (
-            <button
-              type="button"
-              className="danger"
-              disabled={p.locked}
-              onClick={() => void act({ do: "delete", ref: r.ref })}
-            >
-              Delete
-            </button>
-          )}
-        </div>
-      )}
+      {isExpanded && <BranchActions {...props} />}
     </li>
+  );
+}
+
+function BranchActions({
+  gitRef,
+  isCurrent,
+  branch,
+  title,
+  locked,
+  busy,
+  act,
+  onShow,
+  onTask,
+}: BranchProps): ReactNode {
+  const isLocal = gitRef.kind === "branch";
+  const isCheckedOutElsewhere = gitRef.elsewhere !== undefined;
+  const isFolderLocked = locked || busy;
+  return (
+    <div className="git-actions">
+      {title !== undefined && (
+        <button type="button" onClick={onTask}>
+          Open its task
+        </button>
+      )}
+      {!isCurrent && !isCheckedOutElsewhere && (
+        <button
+          type="button"
+          disabled={isFolderLocked}
+          title={
+            isLocal
+              ? "Your folder's files become this branch's"
+              : "Makes the branch here, and your folder switches to it"
+          }
+          onClick={(): void => void act({ do: "switch", ref: gitRef.ref })}
+        >
+          Switch to it
+        </button>
+      )}
+      <button type="button" onClick={onShow}>
+        Its history
+      </button>
+      {!isCurrent && branch !== null && (
+        <button
+          type="button"
+          disabled={isFolderLocked}
+          onClick={(): void => {
+            if (window.confirm(`Merge ${gitRef.name} into ${branch}?`))
+              void act({ do: "merge", ref: gitRef.ref });
+          }}
+        >
+          Merge into {branch}
+        </button>
+      )}
+      {isLocal && !isCurrent && !isCheckedOutElsewhere && (
+        <button
+          type="button"
+          className="danger"
+          disabled={locked}
+          onClick={(): void => void act({ do: "delete", ref: gitRef.ref })}
+        >
+          Delete
+        </button>
+      )}
+    </div>
   );
 }

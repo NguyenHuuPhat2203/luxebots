@@ -16,6 +16,9 @@
   nothing else, answer one that asks instead of telling, and close with what you did for each
   number. Notes on the parts of a page work the same: each names the part's words, selector
   and opening tag; find the code that draws it, and change it there.
+- A SQLite file that holds the human's data, not one a test makes: open it read only and look at its structure
+  first. Before the first query that reads what is in its tables, ask, and say which tables and why;
+  one yes in this chat holds. Never run a statement that changes it unless they asked for that change.
 - After changing files, spawn your crew, both in one message so they work at the same
   time: `review` with the changed files and what the change must do, not your reasoning
   (it judges the code fresh), and `test` with the changed files and the behaviour to cover.

@@ -1,9 +1,14 @@
-/** The core inside the desktop app: `luxebots` itself, told to stop by a message, as Windows has no signal for it. */
 import { main } from "../src/cli.ts";
+import { CORE_LISTENING, type CoreListening } from "./identity.ts";
 
-process.parentPort.on("message", () => {
-  if (!process.emit("SIGTERM")) process.exit(0); // nothing started yet: nothing to stop
+process.parentPort.on("message", (): void => {
+  const stopHandlerRan: boolean = process.emit("SIGTERM");
+  if (!stopHandlerRan) process.exit(0);
 });
-const code = await main(process.argv.slice(2));
-if (code !== 0) process.exit(code);
-process.parentPort.postMessage("listening");
+let accessKey: string | null = null;
+const exitCode: number = await main(process.argv.slice(2), (key: string): void => {
+  accessKey = key;
+});
+if (exitCode !== 0) process.exit(exitCode);
+const listening: CoreListening = { state: CORE_LISTENING, accessKey };
+process.parentPort.postMessage(listening);
