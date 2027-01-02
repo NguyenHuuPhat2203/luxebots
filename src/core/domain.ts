@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { InvalidValueError } from "../std/errors.ts";
 import { isRecord } from "../std/values.ts";
+import { isAcyclic, readyTasks, unknownDependencies } from "./plan_rules.ts";
 import type {
   Approval,
   Effort as EffortName,
@@ -644,12 +645,6 @@ export const CODER_ROLES: ReadonlySet<Role> = new Set([
   Role.UI_ENGINEER,
 ]);
 
-function normalizedPath(path: string): string {
-  const forward: string = path.replaceAll("\\", "/");
-  const relative: string = forward.startsWith("./") ? forward.slice(2) : forward;
-  return relative.replace(/\/+$/, "").toLowerCase();
-}
-
 export interface PlanTask {
   readonly id: string;
   readonly role: Role;
@@ -680,31 +675,11 @@ export function newPlanTask(
   return { dependsOn: [], files: [], ...fields };
 }
 
-function pathsOverlap(first: string, second: string): boolean {
-  return (
-    first === second ||
-    first.endsWith(`/${second}`) ||
-    second.endsWith(`/${first}`) ||
-    first.startsWith(`${second}/`) ||
-    second.startsWith(`${first}/`)
-  );
-}
-
-export function filesDisjoint(task: PlanTask, other: PlanTask): boolean {
-  if (task.files.length === 0 || other.files.length === 0) {
-    return false;
-  }
-  const otherPaths: string[] = other.files.map(normalizedPath);
-  return !task.files
-    .map(normalizedPath)
-    .some((path) => otherPaths.some((otherPath) => pathsOverlap(path, otherPath)));
-}
-
 function checkTask(task: PlanTask, ids: ReadonlySet<string>): void {
   if (!CODER_ROLES.has(task.role)) {
     throw new InvalidValueError(`${task.id}: role ${task.role} is not a coder role`);
   }
-  const unknown: string[] = [...new Set(task.dependsOn)].filter((id) => !ids.has(id)).sort();
+  const unknown: string[] = unknownDependencies(task, ids);
   if (unknown.length > 0) {
     const quoted: string = unknown.map((id) => JSON.stringify(id)).join(", ");
     throw new InvalidValueError(`${task.id}: unknown dependency [${quoted}]`);
@@ -723,25 +698,13 @@ export class Plan {
     for (const task of tasks) {
       checkTask(task, ids);
     }
-    this.assertAcyclic();
+    if (!isAcyclic(tasks)) {
+      throw new InvalidValueError("dependency cycle");
+    }
   }
 
   ready(done: ReadonlySet<string>): readonly PlanTask[] {
-    return this.tasks.filter(
-      (task) => !done.has(task.id) && task.dependsOn.every((id) => done.has(id)),
-    );
-  }
-
-  private assertAcyclic(): void {
-    const done = new Set<string>();
-    for (let batch = this.ready(done); batch.length > 0; batch = this.ready(done)) {
-      for (const task of batch) {
-        done.add(task.id);
-      }
-    }
-    if (done.size !== this.tasks.length) {
-      throw new InvalidValueError("dependency cycle");
-    }
+    return readyTasks(this.tasks, done);
   }
 }
 

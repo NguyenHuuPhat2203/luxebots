@@ -10,7 +10,6 @@ import {
   enumMember,
   type FeatureSpec,
   type Finding,
-  filesDisjoint,
   newPlanTask,
   Plan,
   type PlanTask,
@@ -29,6 +28,7 @@ import {
   type Step,
   selfPass,
 } from "../core/flow.ts";
+import { filesDisjoint } from "../core/plan_rules.ts";
 import type { GitProvider, MergeRequest, Question, SquadKind, TaskSummary } from "../core/wire.ts";
 import { prLabel, prRef } from "../integrations/git_contract.ts";
 import { errorText, InvalidValueError } from "../std/errors.ts";
