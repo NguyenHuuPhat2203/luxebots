@@ -281,6 +281,8 @@ export default function App(p: AppProps) {
     (machine: Machine) => {
       const revokedId = machine.device_id;
       if (revokedId === null) return;
+      const current = machinesRef.current.find((m) => m.id === machine.id);
+      if (!current || current.device_id !== revokedId) return;
       if (revokedDevicesRef.current.get(machine.id) === revokedId) return;
 
       const nextRevoked = new Map(revokedDevicesRef.current);
@@ -609,7 +611,9 @@ export default function App(p: AppProps) {
         setRevokedDevices(nextRevoked);
       }
       transportsRef.current.delete(saved.id);
-      setMachines(machineStore.list());
+      const nextMachines = machineStore.list();
+      machinesRef.current = nextMachines;
+      setMachines(nextMachines);
     },
     [machineStore, vault],
   );
@@ -636,7 +640,9 @@ export default function App(p: AppProps) {
         revokedDevicesRef.current = nextRevoked;
         setRevokedDevices(nextRevoked);
       }
-      setMachines(machineStore.list());
+      const nextMachines = machineStore.list();
+      machinesRef.current = nextMachines;
+      setMachines(nextMachines);
       if (routeMachineId === id) {
         navigate({ kind: "fleet" }, true);
       }

@@ -51,3 +51,18 @@ export function capturePairFromHash(hash: string): HashCapture {
 export function isDeviceRevokedMessage(error: string | null | undefined): boolean {
   return error === DEVICE_REVOKED_ERROR;
 }
+
+/** Format an unexpected exception during pairing into an actionable user-facing message. */
+export function formatPairingError(
+  err: unknown,
+  secureContext = typeof globalThis.crypto?.subtle !== "undefined" &&
+    (globalThis as { readonly isSecureContext?: boolean }).isSecureContext !== false,
+): string {
+  if (!secureContext) {
+    return "End-to-end pairing requires HTTPS (Web Crypto is unavailable in this browser context).";
+  }
+  if (err instanceof Error && err.message.trim() !== "") {
+    return err.message;
+  }
+  return "Pairing failed unexpectedly. Try again with a fresh pairing link.";
+}

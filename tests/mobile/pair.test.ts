@@ -3,6 +3,7 @@ import { test } from "node:test";
 import {
   capturePairFromHash,
   detectDeviceLabel,
+  formatPairingError,
   isDeviceRevokedMessage,
 } from "../../mobile/src/pair.ts";
 import { b64uEncode } from "../../src/std/e2e.ts";
@@ -71,4 +72,19 @@ test("test_isDeviceRevokedMessage_matches_revoked_transport_error", () => {
   assert.equal(isDeviceRevokedMessage("Pairing required"), false);
   assert.equal(isDeviceRevokedMessage("The server did not answer."), false);
   assert.equal(isDeviceRevokedMessage(null), false);
+});
+
+test("test_formatPairingError_handles_missing_web_crypto_and_unexpected_throws", () => {
+  assert.equal(
+    formatPairingError(new TypeError("Cannot read properties of undefined"), false),
+    "End-to-end pairing requires HTTPS (Web Crypto is unavailable in this browser context).",
+  );
+  assert.equal(
+    formatPairingError(new Error("IndexedDB quota exceeded"), true),
+    "IndexedDB quota exceeded",
+  );
+  assert.equal(
+    formatPairingError("non-error throw", true),
+    "Pairing failed unexpectedly. Try again with a fresh pairing link.",
+  );
 });

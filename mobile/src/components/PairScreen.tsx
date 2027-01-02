@@ -1,7 +1,7 @@
 import { type FormEvent, useEffect, useId, useRef, useState } from "react";
 import type { PairingPayload } from "../../../src/core/wire.ts";
 import type { KeyVault } from "../keystore.ts";
-import { detectDeviceLabel } from "../pair.ts";
+import { detectDeviceLabel, formatPairingError } from "../pair.ts";
 import { type CompletePairingResult, completePairing } from "../transport.ts";
 import Icon from "./Icon.tsx";
 
@@ -87,20 +87,27 @@ export default function PairScreen(p: PairScreenProps) {
     if (pairing || paired) return;
     setPairing(true);
     setError(null);
-    const result = await completePairing({
-      payload,
-      deviceName: deviceName.trim() || defaultDeviceLabel(),
-      vault: p.vault,
-    });
-    if (!mountedRef.current) return;
-    if (!result.ok) {
-      setError(result.error);
-      setPairing(false);
-      return;
+    try {
+      const result = await completePairing({
+        payload,
+        deviceName: deviceName.trim() || defaultDeviceLabel(),
+        vault: p.vault,
+      });
+      if (!mountedRef.current) return;
+      if (!result.ok) {
+        setError(result.error);
+        return;
+      }
+      setPaired(result);
+      p.onPaired(result);
+    } catch (err) {
+      if (!mountedRef.current) return;
+      setError(formatPairingError(err));
+    } finally {
+      if (mountedRef.current) {
+        setPairing(false);
+      }
     }
-    setPairing(false);
-    setPaired(result);
-    p.onPaired(result);
   };
 
   if (paired) {

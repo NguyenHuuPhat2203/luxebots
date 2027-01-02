@@ -116,7 +116,7 @@ function encodeDataCodewords(bytes: Uint8Array, spec: VersionSpec): Uint8Array {
     for (let i = len - 1; i >= 0; i--) bits.push((val >>> i) & 1);
   };
 
-  // Byte mode indicator (0100) + character count (8 bits for V1-V9, 16 bits for V10-V12)
+  // Byte mode indicator (0100) + character count (8 bits for V1-V9, 16 bits for V10-V18)
   pushBits(0b0100, 4);
   pushBits(bytes.length, spec.version <= 9 ? 8 : 16);
   for (const b of bytes) pushBits(b, 8);

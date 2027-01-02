@@ -18,10 +18,11 @@ Where a rule here contradicts `CLAUDE.md`, `CLAUDE.md` is right and this file is
 | Format and lint | `npm run lint` (Biome) | [tool] indent of 2 spaces, lines of 100 columns, the `recommended` rule set; fix with `npx biome check --write <file>` |
 | Tests | `npm test`, one file: `node --test --import ./tests/support/setup.ts tests/<file>.test.ts` | [tool] |
 | Web UI | `cd ui && npm run build` | [tool] `tsc --noEmit && vite build` into `ui/dist` |
+| Mobile PWA | `cd mobile && npm run build` | [tool] `tsc --noEmit && vite build` into `mobile/dist` |
 | Line endings | `.gitattributes` | [tool] every file is LF |
 
 - [rule] Node 24 runs the TypeScript directly; the server has no build step.
-- [rule] No package beyond those in `package.json`, `ui/package.json` and `desktop/package.json`. Ask the repo's owner before adding one.
+- [rule] No package beyond those in `package.json`, `ui/package.json`, `mobile/package.json` and `desktop/package.json`. Ask the repo's owner before adding one.
 - [rule] Never restart a running luxebots server without asking; never touch `.luxebots/claude` or `~/.claude`.
 
 ## 2. Architecture
@@ -130,7 +131,7 @@ Host: `github.com/NguyenHuuPhat2203/luxebots`, default branch `main`, no branch 
 - **`message`**: English, lower case, no full stop at the end. It states the behaviour after the change, not how it was made. It is as long as its meaning needs: the average in the history is 115 characters, and there is no limit of 72.
 - One commit is one whole change that passed `check`, `lint` and the tests.
 - [rule] Agents never commit on their own; a commit is made only when the repo's owner says so.
-- Never commit `.luxebots/`, `ui/dist/`, `workspaces/`, or a secret (`.gitignore` already lists them).
+- Never commit `.luxebots/`, `ui/dist/`, `mobile/dist/`, `workspaces/`, or a secret (`.gitignore` already lists them).
 
 Examples from the history:
 
