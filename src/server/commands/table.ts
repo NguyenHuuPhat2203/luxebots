@@ -139,8 +139,8 @@ export const COMMANDS: readonly CommandRow[] = [
   ],
   [
     "/autoresearch",
-    '<goal> --metric "<command>" [--lower|--higher] [--max N] [--budget <usd>] | status | stop | discard',
-    "the developer tries one change at a time in a git worktree; a change that improves the command's METRIC line is committed on autoresearch/<id>, the rest is put back",
+    '<goal> --metric "<command>" [--lower|--higher] [--max N] [--budget <usd>] [--baseline N] | status | stop | discard',
+    "the developer tries one change at a time in a git worktree; a change that improves the command's METRIC line by more than the baseline's own spread is committed on autoresearch/<id>, the rest is put back",
   ],
   ["/flow", "[<name> <request>]", "the repo's flows (steps and gates); start a feature on one"],
   ["/learn", "[<what>]", "the developer turns what this chat taught it into a repo skill"],

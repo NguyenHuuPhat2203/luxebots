@@ -9,7 +9,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import type { CheckResult } from "../src/core/flow.ts";
 import { CHECKS_FILE, checksText, Flow, HoldRules } from "../src/core/flow.ts";
 import * as checks from "../src/repo/checks.ts";
-import { fingerprint } from "../src/repo/repo.ts";
+import { fingerprint, workingTreeId } from "../src/repo/repo.ts";
 import { isAbort } from "../src/std/aio.ts";
 import { InvalidValueError } from "../src/std/errors.ts";
 import { temporaryFolder } from "./support/helpers.ts";
@@ -70,7 +70,7 @@ test("test_declared_checks_run_from_the_repo_report_how_they_ended_and_a_passed_
     const [failed] = await checks.runChecks(dir, { declared: declaredIn(dir) });
     assert.deepEqual(failed, { name: "tests", ok: false, output: "true" }, "cwd = the repo");
     const gone = checks.newChecks({
-      commands: new Map([["lint", { argv: ["no-such-program-xyz"], timeoutS: 5 }]]),
+      commands: new Map([["lint", { argv: ["no-such-program-xyz"], timeoutS: 5, newOnly: false }]]),
     });
     const [missing] = await checks.runChecks(dir, { declared: gone });
     assert.ok(missing.ok === null && missing.output.includes("not found"));
@@ -386,4 +386,120 @@ test("test_the_repos_app_runs_for_as_long_as_the_block_and_no_longer_and_an_abor
     );
     assert.ok(await within(15_000, () => !alive(pid)), "the app is still running");
   }
+});
+
+const TSC_LINE = "src/a.ts(12,5): error TS2322: Type 'string' is not assignable to type 'number'.";
+
+test("test_findings_are_the_lines_with_a_position_keyed_without_it", () => {
+  const SHAPES: [string, string][] = [
+    [TSC_LINE, "src/a.ts: error TS2322: Type 'string' is not assignable to type 'number'."],
+    [
+      "pkg/a.py:12: error: Incompatible types  [assignment]",
+      "pkg/a.py: error: Incompatible types [assignment]",
+    ],
+    [
+      "pkg/a.py:12:5: F401 [*] `os` imported but unused",
+      "pkg/a.py: F401 [*] `os` imported but unused",
+    ],
+    [
+      '/repo/pkg/a.py\n  /repo/pkg/a.py:12:5 - error: "x" is not defined (reportUndefinedVariable)',
+      '/repo/pkg/a.py\n/repo/pkg/a.py - error: "x" is not defined (reportUndefinedVariable)',
+    ],
+    [
+      "/repo/src/a.js\n  12:5  error  'x' is defined but never used  no-unused-vars",
+      "/repo/src/a.js\nerror 'x' is defined but never used no-unused-vars",
+    ],
+  ];
+  for (const [output, key] of SHAPES) {
+    assert.deepEqual(checks.findingsOf(output), [{ key, line: output.split("\n").at(-1) }], output);
+  }
+  assert.deepEqual(checks.findingsOf("Found 3 errors in 2 files.\n\n1 error, 0 warnings\n"), []);
+});
+
+test("test_new_findings_are_the_multiset_difference_by_key_in_the_order_they_came", () => {
+  const found = (...keys: string[]): checks.Finding[] =>
+    keys.map((key, index) => ({ key, line: `${key}:${index}` }));
+  const CASES: [string[], string[], string[]][] = [
+    [["a"], ["a"], []],
+    [["a"], ["a", "a"], ["a:1"]],
+    [["a", "a"], ["a"], []],
+    [["a"], ["c", "a", "b"], ["c:0", "b:2"]],
+    [[], ["b", "a"], ["b:0", "a:1"]],
+  ];
+  for (const [before, after, fresh] of CASES) {
+    assert.deepEqual(
+      checks.newFindings(found(...before), found(...after)).map(({ line }) => line),
+      fresh,
+    );
+  }
+});
+
+test("test_a_new_only_check_reports_what_is_new_since_the_run_on_the_trees_the_change_started_from", async () => {
+  const repo = temporaryFolder();
+  execFileSync("git", ["init", "-q"], { cwd: repo });
+  writeFileSync(
+    path.join(repo, "checker.js"),
+    `const lines = require("fs").readFileSync("errors.txt", "utf-8").split("\\n").filter(Boolean);
+for (const line of lines) { const [at, message] = line.split(" "); console.log("a.ts(" + at + ",1): error TS1: " + message); }
+process.exit(lines.length > 0 ? 1 : 0);`,
+  );
+  mkdirSync(path.join(repo, ".luxebots"));
+  const table = `[checks.types]\nrun = ${JSON.stringify([NODE, "checker.js"])}\nnew_only = true\n`;
+  writeFileSync(path.join(repo, CHECKS_FILE), table);
+  const run = async (errors: string, since?: string | null): Promise<CheckResult> => {
+    writeFileSync(path.join(repo, "errors.txt"), errors);
+    return (await checks.runChecks(repo, { declared: declaredIn(repo), since }))[0];
+  };
+
+  const first = await run("3 old\n");
+  assert.equal(first.ok, false);
+  assert.match(
+    first.output,
+    /^no earlier run on these same files[^\n]*\na\.ts\(3,1\): error TS1: old$/,
+  );
+  const start = await workingTreeId(repo);
+  const more = await run("3 old\n9 added\n", start);
+  assert.deepEqual(
+    [more.ok, more.output],
+    [false, "a.ts(9,1): error TS1: added\n(older findings, not listed: 1)"],
+  );
+  const moved = await run("7 old\n", start);
+  assert.deepEqual([moved.ok, moved.output], [true, "no new findings (older ones, not listed: 1)"]);
+  const further = await run("7 old\n8 added\n", start);
+  assert.equal(further.output, more.output.replace("(9,", "(8,"), "pinned to the start");
+  const clean = await run("", start);
+  assert.equal(clean.ok, true);
+});
+
+test("test_the_checks_proposed_for_a_folder_are_those_it_has_installed_and_load_as_new_only", () => {
+  const repo = temporaryFolder();
+  const put = (name: string, text = ""): void => {
+    mkdirSync(path.dirname(path.join(repo, name)), { recursive: true });
+    writeFileSync(path.join(repo, name), text);
+  };
+  assert.equal(checks.proposed(repo), null);
+  assert.equal(checks.suggested(repo), null, "a folder of no known kind");
+  put("tsconfig.json", '{"references": []}');
+  assert.match(checks.suggested(repo) ?? "", /typescript package/);
+  put("node_modules/.bin/tsc");
+  put("requirements.txt");
+  assert.match(checks.suggested(repo) ?? "", /^no checker .* have ruff \(lint\)/);
+  put(".venv/bin/mypy");
+  assert.equal(checks.proposed(repo), null, "neither marker holds");
+  put("tsconfig.json", "{}");
+  put("pyproject.toml", "[tool.mypy]\n");
+  put("venv/Scripts/pyright.exe");
+  put(".venv/Scripts/ruff.exe");
+  const declared = checks.parseChecks(checks.proposed(repo) ?? "");
+  assert.deepEqual(
+    [...declared.commands].map(([name, { argv, newOnly }]) => [name, argv.join(" "), newOnly]),
+    [
+      ["tsc", "node_modules/.bin/tsc --noEmit --pretty false", true],
+      ["pyright", "venv/Scripts/pyright", true],
+      ["mypy", ".venv/bin/mypy .", true],
+      ["ruff", ".venv/Scripts/ruff check --no-fix --output-format concise .", true],
+    ],
+  );
+  put(CHECKS_FILE, '[checks.types]\nrun = "tsc"\nnew_only = "yes"\n');
+  assert.throws(() => declaredIn(repo), /checks\.types\.new_only: true or false, not "yes"/);
 });

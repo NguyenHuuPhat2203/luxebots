@@ -27,6 +27,7 @@ import {
   repoConfigRefusal,
   repoMap,
   searchFiles,
+  workingTreeId,
 } from "../src/repo/repo.ts";
 import { temporaryFolder } from "./support/helpers.ts";
 
@@ -431,4 +432,27 @@ test("test_a_submodule_opened_as_the_project_keeps_its_reads", async () => {
   const repo = committedRepo(temporaryFolder());
   gitIn(repo, "-c", "protocol.file.allow=always", "submodule", "add", "-q", source, "mod");
   assert.equal(await repoConfigRefusal(path.join(repo, "mod")), null);
+});
+
+test("test_the_working_tree_id_follows_the_content_and_not_what_is_staged_or_committed", async () => {
+  assert.equal(await workingTreeId(temporaryFolder()), null);
+  const repo = temporaryFolder();
+  gitIn(repo, "init", "-q");
+  gitIn(repo, "config", "core.autocrlf", "true");
+  put(repo, "kept.txt", "one\r\n");
+  put(repo, "gone.txt", "two\n");
+  gitIn(repo, "add", "-A");
+  gitIn(repo, "commit", "-q", "-m", "one");
+  const clean = await workingTreeId(repo);
+  put(repo, "kept.txt", "changed\r\n");
+  const edited = await workingTreeId(repo);
+  assert.notEqual(edited, clean, "a tracked file changed");
+  put(repo, "tệp mới.txt", "new\r\n");
+  rmSync(path.join(repo, "gone.txt"));
+  const withNew = await workingTreeId(repo);
+  assert.notEqual(withNew, edited, "an untracked file appeared and one went");
+  gitIn(repo, "add", "-A");
+  assert.equal(await workingTreeId(repo), withNew, "staged");
+  gitIn(repo, "commit", "-q", "-m", "two");
+  assert.equal(await workingTreeId(repo), withNew, "committed");
 });

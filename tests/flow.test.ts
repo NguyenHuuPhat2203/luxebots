@@ -287,6 +287,8 @@ test("test_signals_hold_a_change_that_edits_tests_or_config_or_silences_a_check_
     "x = 1  # noqa",
     "y: int = f()  # type: ignore",
     "// eslint-disable-next-line",
+    "// biome-ignore lint/suspicious/noExplicitAny: x",
+    "// oxlint-disable-next-line",
     "// @ts-ignore",
     "// @ts-expect-error",
     "it.skip('a', () => {})",

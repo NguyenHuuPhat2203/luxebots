@@ -34,8 +34,9 @@ import type { RateLimit, SquadKind } from "../core/wire.ts";
 import { Caller, type Memory } from "../memory/index.ts";
 import { memoryTools } from "../memory/tools.ts";
 import { Browser, BrowserError, NOTE } from "../repo/browser.ts";
+import { setBounded } from "../repo/cache.ts";
 import * as checks from "../repo/checks.ts";
-import { repoMap } from "../repo/repo.ts";
+import { repoMap, workingTreeId } from "../repo/repo.ts";
 import { TaskUndo } from "../repo/undo.ts";
 import { isAbort, Lock, sleep as realSleep, Slots } from "../std/aio.ts";
 import { errorText, InvalidValueError } from "../std/errors.ts";
@@ -76,6 +77,7 @@ const QA_APP_NOTE =
 const UNDO_NOTHING_NOTE =
   "\n\n(Your rejected change is still in the files: change what it asks for.)";
 const BUDGET_LOOK_PERIOD_MS = 60_000;
+const MAX_TASK_STARTS = 64;
 const MS_PER_SECOND = 1000;
 const SECONDS_PER_MINUTE = 60;
 const SHELL_TOOLS: readonly string[] = ["Bash", "PowerShell"];
@@ -213,6 +215,7 @@ export interface ChecksRun {
   holder?: Holder | null;
   say?: (text: string) => Promise<void>;
   before?: checks.TakenFingerprint;
+  since?: string | null;
 }
 
 export interface AgentRunnerDependencies {
@@ -271,6 +274,7 @@ export class AgentRunner {
   private readonly dependencies: ResolvedDependencies;
   private readonly checking: Lock = new Lock();
   private readonly staging: Lock = new Lock();
+  private readonly taskStarts: Map<string, string | null> = new Map();
 
   constructor(dependencies: AgentRunnerDependencies) {
     this.dependencies = withDefaults(dependencies);
@@ -281,11 +285,11 @@ export class AgentRunner {
     declared: checks.Checks,
     run: ChecksRun = {},
   ): Promise<CheckResult[]> {
-    const { signal, report, holder = null, say, before } = run;
+    const { signal, report, holder = null, say, before, since } = run;
     const { conductor, now } = this.dependencies;
     const once = (taken?: checks.TakenFingerprint): Promise<CheckResult[]> =>
       this.checking.run(
-        () => checks.runChecks(repo, { declared, signal, report, before: taken }),
+        () => checks.runChecks(repo, { declared, signal, report, before: taken, since }),
         signal,
       );
     if (holder === null) return once(before);
@@ -335,7 +339,20 @@ export class AgentRunner {
       this.dependencies.onTrace?.(featureId, role, event, taskId);
     };
     const job = { featureId, action, holder, cwd: place.cwd, trace, signal };
-    return this.untilDone(job, await this.brief(featureId, action, place));
+    const brief = await this.brief(featureId, action, place);
+    await this.noteTaskStart(job);
+    return this.untilDone(job, brief);
+  }
+
+  private async noteTaskStart({ featureId, action, cwd }: AgentJob): Promise<void> {
+    const { role, taskId } = action;
+    const key = JSON.stringify([featureId, taskId]);
+    if (!CODER_ROLES.has(role) || this.taskStarts.has(key)) return;
+    const declared = declaredIn(cwd, this.dependencies.refusal);
+    if (declared instanceof InvalidValueError) return;
+    if (![...declared.commands.values()].some((command) => command.newOnly)) return;
+    const value = await workingTreeId(cwd);
+    setBounded(this.taskStarts, { key, value }, MAX_TASK_STARTS);
   }
 
   private async admit(
@@ -764,12 +781,15 @@ export class AgentRunner {
     const { featureId, holder } = job;
     const { notify, job: reportJob } = this.dependencies;
     await notify(featureId, `running checks: ${[...declared.commands.keys()].join(", ")}`);
+    const startKey = JSON.stringify([featureId, job.action.taskId]);
     const run: ChecksRun = {
+      since: this.taskStarts.get(startKey),
       report: (update: checks.JobUpdate): void => reportJob?.(featureId, update),
       holder,
       say: (text: string): Promise<void> => notify(featureId, text),
     };
     const results = await this.runChecks(repo, declared, run);
+    if (results.every((result) => result.ok !== false)) this.taskStarts.delete(startKey);
     return { results, isAutoApproved: declared.autoApproveChange };
   }
 

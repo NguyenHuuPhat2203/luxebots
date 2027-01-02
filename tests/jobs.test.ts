@@ -41,7 +41,7 @@ class Jobs extends FakeChatHumans {
 
 const declare = (code: string, limit = 30): checks.Checks =>
   checks.newChecks({
-    commands: new Map([["tests", { argv: [NODE, "-e", code], timeoutS: limit }]]),
+    commands: new Map([["tests", { argv: [NODE, "-e", code], timeoutS: limit, newOnly: false }]]),
   });
 
 const SLOW =
@@ -105,7 +105,9 @@ test("test_a_check_reports_running_updates_and_how_it_ended_and_one_that_passed_
 
     seen.length = 0;
     const gone = checks.newChecks({
-      commands: new Map([["lint", { argv: ["no-such-program-luxebots"], timeoutS: 5 }]]),
+      commands: new Map([
+        ["lint", { argv: ["no-such-program-luxebots"], timeoutS: 5, newOnly: false }],
+      ]),
     });
     await checks.runChecks(repo, { declared: gone, report });
     assert.equal(seen.at(-1)?.status, "failed");
