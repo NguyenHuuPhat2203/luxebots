@@ -230,14 +230,19 @@ async function trustListing(trust: Trust, shown: ShownListing, say: Say): Promis
     ? "this folder is trusted: what it holds counts (`/trust off` takes that back)."
     : "this folder is not trusted: what it holds is left out, and what executes waits for your OK. `/trust on` once you have read it.";
   const why = trust.isTrusted ? trust.refusal() : null;
+  const advice = trust.checkerAdvice;
   return reply(
     say,
     [
       state,
       ...(why !== null ? [`Its checks do not run: ${why}.`] : []),
+      ...(trust.isTrusted && trust.hasUnusedCheckers
+        ? ["The checkers listed below are not in use yet: `/trust on` uses them."]
+        : []),
       holds.length > 0
         ? `It holds:\n${holds.join("\n")}`
         : "It holds nothing an agent would read or run.",
+      ...(advice !== null ? [advice] : []),
     ].join("\n"),
   );
 }

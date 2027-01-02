@@ -4,11 +4,13 @@ import { CHECKS_FILE } from "../core/flow.ts";
 import { isDir, isFile, sha256Hex } from "../std/files.ts";
 import { isRecord, type Json } from "../std/values.ts";
 import { CachedJsonFile, readOnceSettled, type Stamped } from "./cache.ts";
+import { proposed, suggested } from "./checks.ts";
 
 interface Saved {
   readonly on: boolean;
   readonly checks: string;
   readonly also: string[];
+  readonly installedChecks: string;
 }
 
 const MAX_OTHER_CHECKOUT_HASHES = 20;
@@ -73,7 +75,26 @@ export class Trust {
   }
 
   private saved(): Saved {
-    return { on: false, checks: "", also: [], ...this.recordFile?.read({}) };
+    return { on: false, checks: "", also: [], installedChecks: "", ...this.recordFile?.read({}) };
+  }
+
+  private checkersHere(): string {
+    return isFile(this.inRepo(CHECKS_FILE)) ? "" : (proposed(this.repo) ?? "");
+  }
+
+  get installedChecks(): string {
+    return this.saved().installedChecks;
+  }
+
+  get hasUnusedCheckers(): boolean {
+    const here = this.checkersHere();
+    return here !== "" && here !== this.installedChecks;
+  }
+
+  get checkerAdvice(): string | null {
+    return isFile(this.inRepo(CHECKS_FILE)) || proposed(this.repo) !== null
+      ? null
+      : suggested(this.repo);
   }
 
   private save(record: Saved): void {
@@ -107,7 +128,8 @@ export class Trust {
   grant(listed?: string): boolean {
     const checks = this.checksHash(this.repo);
     if (listed !== undefined && listed !== this.listing().hash) return false;
-    this.save({ on: true, checks, also: this.saved().also });
+    const installedChecks = listed === undefined ? "" : this.checkersHere();
+    this.save({ on: true, checks, also: this.saved().also, installedChecks });
     return true;
   }
 
@@ -117,7 +139,7 @@ export class Trust {
   }
 
   revoke(): void {
-    this.save({ on: false, checks: "", also: [] });
+    this.save({ on: false, checks: "", also: [], installedChecks: "" });
   }
 
   pin(dir: string = this.repo): void {
@@ -170,6 +192,13 @@ export class Trust {
       ...this.folderLines(),
       ...this.hookedDefinitions(),
     ];
-    return [...lines, ...this.wholeFiles([CHECKS_FILE])];
+    const here = this.checkersHere();
+    const checkers =
+      here === ""
+        ? []
+        : [
+            `checkers installed here (no ${CHECKS_FILE}): each runs after every change and reports only what is new:\n${here.trimEnd()}`,
+          ];
+    return [...lines, ...this.wholeFiles([CHECKS_FILE]), ...checkers];
   }
 }

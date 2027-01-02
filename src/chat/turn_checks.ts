@@ -35,6 +35,7 @@ export interface Host {
   allowed(declared: checks.Checks, signal?: AbortSignal): Promise<string | null>;
   run(declared: checks.Checks, taken: TakenStart): Promise<CheckResult[]>;
   readonly refusal: checks.ChecksRefusal;
+  installed(): string;
   files(): readonly string[];
   checked(results: CheckResult[]): void;
 }
@@ -94,7 +95,10 @@ class TurnChecks {
       };
     }
     try {
-      const declared: checks.Checks = checks.load(this.cwd, { refusal: this.host.refusal });
+      const declared: checks.Checks = checks.load(this.cwd, {
+        refusal: this.host.refusal,
+        installed: this.host.installed(),
+      });
       return declared.commands.size === 0 ? null : { checks: declared };
     } catch (error) {
       if (!(error instanceof InvalidValueError)) throw error;

@@ -330,6 +330,33 @@ test("test_trust_lists_the_settings_whole_and_says_which_skills_and_agents_carry
   assert.doesNotMatch(shown, /plain\.md: carries hooks/);
 });
 
+test("test_trust_says_which_checker_a_folder_could_have_and_takes_the_installed_ones_when_turned_on", async () => {
+  freshHome();
+  const { project, repo } = toolCallerApp();
+  project.trust.revoke();
+  writeFileSync(path.join(repo, "tsconfig.json"), "{}");
+  assert.match(
+    await typed(project, "/trust"),
+    /\nno checker is installed in this folder.* typescript package/,
+  );
+  mkdirSync(path.join(repo, "node_modules", ".bin"), { recursive: true });
+  writeFileSync(path.join(repo, "node_modules", ".bin", "tsc"), "");
+  const shown = await typed(project, "/trust");
+  assert.match(shown, /- checkers installed here .*\n\[checks\.tsc\]\nrun = "node_modules/);
+  assert.doesNotMatch(shown, /no checker is installed|not in use yet/);
+  assert.match(await typed(project, "/trust on"), /^trusted: /);
+  assert.match(project.trust.installedChecks, /^\[checks\.tsc\]/);
+  mkdirSync(path.join(repo, ".venv", "bin"), { recursive: true });
+  writeFileSync(path.join(repo, ".venv", "bin", "ruff"), "");
+  assert.doesNotMatch(project.trust.installedChecks, /ruff/, "a later checker is not taken");
+  assert.match(
+    await typed(project, "/trust"),
+    /The checkers listed below are not in use yet: `\/trust on` uses them\.\n.*\n(.*\n)*\[checks\.ruff\]/,
+  );
+  assert.match(await typed(project, "/trust on"), /^trusted: /);
+  assert.match(project.trust.installedChecks, /\[checks\.ruff\]/);
+});
+
 test("test_a_grant_is_refused_when_what_it_would_grant_is_not_what_was_listed", () => {
   freshHome();
   const { repo, trust } = repoWith();

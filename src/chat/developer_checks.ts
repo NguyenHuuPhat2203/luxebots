@@ -11,7 +11,7 @@ import { type Host, type TakenStart, turnChecks } from "./turn_checks.ts";
 
 export interface DeveloperCheckDependencies {
   readonly orchestrator: Pick<Orchestrator, "runChecks">;
-  readonly trust: Pick<Trust, "refusal"> | null;
+  readonly trust: Pick<Trust, "refusal" | "installedChecks"> | null;
   readonly changes: Pick<Changes, "files" | "checked"> | null;
   readonly human: {
     notify(chat: string, text: string): Promise<void>;
@@ -45,7 +45,7 @@ export class DeveloperChecks {
 
   prepare(request: CheckRequest): StopCheck | null {
     const { task, signal } = request;
-    if (checks.fileOf(task.cwd) === null) return null;
+    if (checks.fileOf(task.cwd) === null && this.installed() === "") return null;
     let isFingerprintPending = true;
     let wroteWhilePending = false;
     const start = Promise.all([fingerprint(task.cwd), this.treeAtStart(task.cwd)]).finally(() => {
@@ -78,8 +78,15 @@ export class DeveloperChecks {
     return this.dependencies.trust?.refusal ?? checks.NEVER_REFUSED;
   }
 
+  private installed(): string {
+    return this.dependencies.trust?.installedChecks ?? "";
+  }
+
   private async treeAtStart(cwd: string): Promise<string | null> {
-    const declared = checks.loadOrNone(cwd, { refusal: this.refusal() });
+    const declared = checks.loadOrNone(cwd, {
+      refusal: this.refusal(),
+      installed: this.installed(),
+    });
     const isComparing = [...(declared?.commands.values() ?? [])].some((command) => command.newOnly);
     return isComparing ? workingTreeId(cwd) : null;
   }
@@ -89,6 +96,7 @@ export class DeveloperChecks {
     const chat = task.channel;
     return {
       refusal: this.refusal(),
+      installed: (): string => this.installed(),
       notify: (text: string): Promise<void> => human.notify(chat, text),
       allowed: (declared: checks.Checks, commandSignal?: AbortSignal): Promise<string | null> => {
         const lines = [...declared.commands].map(

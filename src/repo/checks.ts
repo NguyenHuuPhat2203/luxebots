@@ -393,14 +393,25 @@ export const NEVER_REFUSED: ChecksRefusal = () => null;
 
 export interface LoadOptions {
   readonly refusal: ChecksRefusal;
+  readonly installed?: string;
 }
 
 const MAX_PARSED_FILES = 64;
 const parsedFiles = new Map<string, Stamped<Checks>>();
 
-export function load(repo: string, { refusal }: LoadOptions): Checks {
+function installedIn(repo: string, granted: string): Checks {
+  const declared = parseChecks(granted);
+  const present = [...declared.commands].filter(
+    ([, { argv }]) => executableOf(repo, argv[0]) !== null,
+  );
+  return { ...declared, commands: new Map(present) };
+}
+
+export function load(repo: string, { refusal, installed = "" }: LoadOptions): Checks {
   const label = fileOf(repo);
-  if (label === null) return newChecks();
+  if (label === null) {
+    return installed === "" || refusal(repo) !== null ? newChecks() : installedIn(repo, installed);
+  }
   const refused = refusal(repo);
   if (refused !== null) throw new InvalidValueError(`${label}: ${refused}`);
   const file = path.join(repo, label);
@@ -495,6 +506,39 @@ export function proposed(repo: string): string | null {
     return [`[checks.${name}]\nrun = "${program}${options}"\nnew_only = true\n`];
   });
   return tables.length === 0 ? null : tables.join("\n");
+}
+
+interface Suggestion {
+  readonly markers: readonly string[];
+  readonly programs: readonly string[];
+  readonly advice: string;
+}
+
+const SUGGESTIONS: readonly Suggestion[] = [
+  {
+    markers: ["tsconfig.json"],
+    programs: ["node_modules/.bin/tsc"],
+    advice: "the typescript package, whose tsc checks the types",
+  },
+  {
+    markers: ["pyproject.toml", "requirements.txt", "setup.py"],
+    programs: ["ruff", "pyright", "mypy"].flatMap(inVirtualEnvironments),
+    advice: "ruff (lint) and pyright or mypy (types), in a .venv of this folder",
+  },
+];
+
+export function suggested(repo: string): string | null {
+  const advice = SUGGESTIONS.filter(
+    ({ markers, programs }) =>
+      markers.some((marker) => isFile(path.join(repo, marker))) &&
+      programs.every((program) => executableOf(repo, program) === null),
+  ).map((suggestion) => suggestion.advice);
+  if (advice.length === 0) return null;
+  return (
+    "no checker is installed in this folder, so nothing checks a change by itself. It could" +
+    ` have ${advice.join("; and ")}. Ask the developer to add it: /trust then lists it, and` +
+    " /trust on runs it after every change."
+  );
 }
 
 export function findingsOf(output: string): Finding[] {

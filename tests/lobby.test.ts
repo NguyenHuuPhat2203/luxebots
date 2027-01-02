@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { newRouterVerdict, type RoutingDecision } from "../src/agents/lobby_agents.ts";
@@ -34,7 +34,8 @@ import { DESK } from "../src/mail/inbox.ts";
 import { Orchestrator } from "../src/orchestrator/orchestrator.ts";
 import type { ChecksRun } from "../src/orchestrator/runner.ts";
 import { EventStore } from "../src/orchestrator/store.ts";
-import { type Checks, runChecks } from "../src/repo/checks.ts";
+import { type Checks, proposed, runChecks } from "../src/repo/checks.ts";
+import { Trust } from "../src/repo/trust.ts";
 import { Latch } from "../src/std/aio.ts";
 import { freshHome, lobbyDependencies, newLobby, temporaryFolder } from "./support/helpers.ts";
 import { LOW_EFFORT_ROUTE } from "./support/scripts.ts";
@@ -439,7 +440,11 @@ test("test_the_router_is_asked_only_when_its_answer_can_change_where_a_message_g
   assert.equal(brain.developed.at(-1)?.model, brain.developed.at(-2)?.model, "on the same model");
 });
 
-const checkedTurns = (refusal: () => string | null, said: string[]): DeveloperChecks =>
+const checkedTurns = (
+  refusal: () => string | null,
+  said: string[],
+  installedChecks: string = "",
+): DeveloperChecks =>
   new DeveloperChecks({
     orchestrator: {
       runChecks: (
@@ -449,7 +454,7 @@ const checkedTurns = (refusal: () => string | null, said: string[]): DeveloperCh
       ): Promise<CheckResult[]> =>
         runChecks(repo, { declared: declaredChecks, since: run.since, before: run.before }),
     },
-    trust: { refusal },
+    trust: { refusal, installedChecks },
     changes: null,
     human: {
       notify: async (_chat: string, text: string): Promise<void> => void said.push(text),
@@ -499,6 +504,55 @@ test("test_a_turn_is_sent_back_with_only_the_findings_its_own_change_added", asy
   }
 });
 
+test("test_a_trusted_folder_without_a_checks_file_runs_the_checkers_its_human_was_listed", async () => {
+  const repo = temporaryFolder();
+  execFileSync("git", ["init", "-q"], { cwd: repo });
+  const programs = path.join(repo, "node_modules", ".bin");
+  mkdirSync(programs, { recursive: true });
+  writeFileSync(path.join(repo, "tsconfig.json"), "{}");
+  writeFileSync(
+    path.join(programs, "tsc.cmd"),
+    "@echo src/app.ts(1,1): error TS1: bad\r\n@exit /b 1\r\n",
+  );
+  writeFileSync(
+    path.join(programs, "tsc"),
+    "#!/bin/sh\necho 'src/app.ts(1,1): error TS1: bad'\nexit 1\n",
+    { mode: 0o755 },
+  );
+  const trust = new Trust(path.join(temporaryFolder(), "trust.json"), repo);
+  const turnCheck = (): StopCheck | null =>
+    checkOf(checkedTurns(trust.refusal, [], trust.installedChecks), repo);
+  const listed = trust.listing();
+  assert.match(
+    listed.holds.join("\n"),
+    /checkers installed here .*\n\[checks\.tsc\]\nrun = "node_modules\/\.bin\/tsc --noEmit --pretty false"/,
+  );
+  trust.grant();
+  assert.equal(trust.installedChecks, "", "a grant that listed nothing uses no checker");
+  assert.equal(trust.hasUnusedCheckers, true);
+  assert.equal(turnCheck(), null);
+  assert.equal(trust.grant(listed.hash), true);
+  assert.equal(trust.hasUnusedCheckers, false);
+  const check = turnCheck();
+  await check?.settled();
+  writeFileSync(path.join(repo, "app.ts"), "first");
+  assert.match(
+    (await check?.beforeStop({ wroteFile: true })) ?? "",
+    /src\/app\.ts\(1,1\): error TS1: bad/,
+  );
+  rmSync(programs, { recursive: true });
+  const afterRemoval = turnCheck();
+  await afterRemoval?.settled();
+  writeFileSync(path.join(repo, "app.ts"), "second");
+  assert.equal(
+    await afterRemoval?.beforeStop({ wroteFile: true }),
+    null,
+    "a checker that is no longer installed is left out",
+  );
+  trust.revoke();
+  assert.equal(trust.installedChecks, "");
+});
+
 test("test_a_folder_without_checks_hears_once_which_it_could_declare_after_a_turn_that_left_a_change", async () => {
   const repo = temporaryFolder();
   mkdirSync(path.join(repo, "node_modules", ".bin"), { recursive: true });
@@ -512,7 +566,7 @@ test("test_a_folder_without_checks_hears_once_which_it_could_declare_after_a_tur
     canvas: null,
     conductor: { wake: (): void => {}, shared: () => [], elsewhere: () => [] },
     memory: { journalNotes: async (): Promise<void> => {} },
-    trust: { refusal: () => refused },
+    trust: { refusal: () => refused, installedChecks: "" },
     notify: async (_chat: string, text: string): Promise<void> => void said.push(text),
   });
   const turn = (): Promise<void> =>
@@ -535,7 +589,31 @@ test("test_a_folder_without_checks_hears_once_which_it_could_declare_after_a_tur
   await turn();
   await turn();
   assert.equal(said.length, 1);
-  assert.match(said[0], /^no checks are declared .*Found here: tsc\. .*:\n\n\[checks\.tsc\]\n/);
+  assert.match(
+    said[0],
+    /^checkers are installed in this folder that nothing runs yet: tsc\. .*:\n\n\[checks\.tsc\]\n/,
+  );
+  const toldIn = async (folder: string, installedChecks: string): Promise<string[]> => {
+    const lines: string[] = [];
+    const fresh = new TurnAftermath({
+      changes: { files: () => ["src/app.ts"], turnEnded: async () => [] },
+      canvas: null,
+      conductor: { wake: (): void => {}, shared: () => [], elsewhere: () => [] },
+      memory: { journalNotes: async (): Promise<void> => {} },
+      trust: { refusal: () => null, installedChecks },
+      notify: async (_chat: string, text: string): Promise<void> => void lines.push(text),
+    });
+    await fresh.settle({ chat: "web:1", cwd: folder, seat: null, ended: "done", data: null });
+    return lines;
+  };
+  assert.deepEqual(await toldIn(repo, proposed(repo) ?? ""), [], "its checkers are in use");
+  const withoutChecker = temporaryFolder();
+  writeFileSync(path.join(withoutChecker, "tsconfig.json"), "{}");
+  assert.match(
+    (await toldIn(withoutChecker, ""))[0],
+    /^no checker is installed in this folder.* typescript package/,
+  );
+  assert.deepEqual(await toldIn(temporaryFolder(), ""), [], "a folder of no known kind");
 
   const declaredRepo = temporaryFolder();
   mkdirSync(path.join(declaredRepo, "node_modules", ".bin"), { recursive: true });

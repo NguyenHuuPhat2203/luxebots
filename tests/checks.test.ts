@@ -478,8 +478,12 @@ test("test_the_checks_proposed_for_a_folder_are_those_it_has_installed_and_load_
     writeFileSync(path.join(repo, name), text);
   };
   assert.equal(checks.proposed(repo), null);
+  assert.equal(checks.suggested(repo), null, "a folder of no known kind");
   put("tsconfig.json", '{"references": []}');
+  assert.match(checks.suggested(repo) ?? "", /typescript package/);
   put("node_modules/.bin/tsc");
+  put("requirements.txt");
+  assert.match(checks.suggested(repo) ?? "", /^no checker .* have ruff \(lint\)/);
   put(".venv/bin/mypy");
   assert.equal(checks.proposed(repo), null, "neither marker holds");
   put("tsconfig.json", "{}");

@@ -13,15 +13,15 @@ export interface TurnAftermathDependencies {
   readonly canvas: Pick<Canvas, "collect"> | null;
   readonly conductor: Pick<Conductor, "wake" | "shared" | "elsewhere">;
   readonly memory: Pick<DeveloperMemory, "journalNotes">;
-  readonly trust: Pick<Trust, "refusal"> | null;
+  readonly trust: Pick<Trust, "refusal" | "installedChecks"> | null;
   readonly notify: (chat: string, text: string) => Promise<void>;
 }
 
 const checksProposal = (toml: string): string =>
-  "no checks are declared for this folder, so nothing checked this change. Found here: " +
-  `${[...checks.parseChecks(toml).commands.keys()].join(", ")}. To run them after every change,` +
-  " have this written to .luxebots/checks.toml (ask the developer; you approve that change once," +
-  ` and each reports only what is new since the last run on the same files):\n\n${toml}`;
+  "checkers are installed in this folder that nothing runs yet: " +
+  `${[...checks.parseChecks(toml).commands.keys()].join(", ")}. /trust lists them and /trust on` +
+  " runs them after every change, each reporting only what is new since the last run on the" +
+  ` same files (or declare them yourself in .luxebots/checks.toml):\n\n${toml}`;
 
 export interface FinishedTurn {
   readonly chat: string;
@@ -34,7 +34,7 @@ export interface FinishedTurn {
 export class TurnAftermath {
   private readonly dependencies: TurnAftermathDependencies;
   private readonly lastOverlapNotes = new Map<string, string[]>();
-  private hasProposedChecks: boolean = false;
+  private hasLookedForCheckers: boolean = false;
 
   constructor(dependencies: TurnAftermathDependencies) {
     this.dependencies = dependencies;
@@ -54,12 +54,13 @@ export class TurnAftermath {
 
   private async proposeChecks(chat: string, cwd: string): Promise<void> {
     const { trust, notify } = this.dependencies;
-    if (this.hasProposedChecks || checks.fileOf(cwd) !== null) return;
+    if (this.hasLookedForCheckers || checks.fileOf(cwd) !== null) return;
     if (trust !== null && trust.refusal(cwd) !== null) return;
+    this.hasLookedForCheckers = true;
     const toml: string | null = checks.proposed(cwd);
-    if (toml === null) return;
-    this.hasProposedChecks = true;
-    await notify(chat, checksProposal(toml));
+    if (toml === (trust?.installedChecks ?? "")) return;
+    const advice: string | null = toml === null ? checks.suggested(cwd) : checksProposal(toml);
+    if (advice !== null) await notify(chat, advice);
   }
 
   private async reportOverlaps(chat: string, cwd: string, files: readonly string[]): Promise<void> {
