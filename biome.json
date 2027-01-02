@@ -7,7 +7,9 @@
       "desktop/*.ts",
       "!tests/support/fixtures",
       "ui/src/**/*.ts",
-      "ui/src/**/*.tsx"
+      "ui/src/**/*.tsx",
+      "mobile/src/**/*.ts",
+      "mobile/src/**/*.tsx"
     ]
   },
   "formatter": {
@@ -51,7 +53,7 @@
   },
   "overrides": [
     {
-      "includes": ["ui/src/**/*.tsx"],
+      "includes": ["ui/src/**/*.tsx", "mobile/src/**/*.tsx"],
       "linter": {
         "rules": {
           "complexity": {

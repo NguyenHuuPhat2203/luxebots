@@ -11,6 +11,7 @@ import path from "node:path";
 import type { Brain } from "../brains/brain.ts";
 import { homeDir, projectDir, projectsOf, userProjectDir } from "../core/home.ts";
 import type { ProjectRow } from "../core/wire.ts";
+import { inFlight } from "../orchestrator/state.ts";
 import { errorText } from "../std/errors.ts";
 import { isDir, isFile, resolveReal } from "../std/files.ts";
 import { BadRequest, isReadMethod, PROJECT_HEADER, projectNamedBy, type Req } from "./http.ts";
@@ -261,7 +262,14 @@ export class Projects {
       .map((repo) => {
         const project: Project | undefined = this.built.get(Projects.key(user, repo));
         const waiting: number = project === undefined ? 0 : listSlips(project).length;
-        return { project: repo, waiting, removable: !this.remote && repo !== this.repo };
+        const runningFeatures: number = project?.orch.flowsOn
+          ? project.orch
+              .featureIds()
+              .filter((featureId) => inFlight(project.orch.feature(featureId)).length > 0).length
+          : 0;
+        const running: number =
+          project === undefined ? 0 : project.lobby.activeCount() + runningFeatures;
+        return { project: repo, waiting, running, removable: !this.remote && repo !== this.repo };
       });
   }
 

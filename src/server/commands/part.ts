@@ -2,7 +2,7 @@ import type { Toolkit } from "../../core/domain.ts";
 
 export type Say = (text: string) => Promise<void>;
 
-export type Via = "web" | "editor" | "app";
+export type Via = "web" | "editor" | "app" | "mobile";
 
 export interface Call {
   readonly chat: string;

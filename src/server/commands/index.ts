@@ -9,7 +9,7 @@ import {
   type Say,
   splitFirstWord,
 } from "./part.ts";
-import { ADMIN_COMMANDS, appBarred, HELP, TYPE_IN_WEB_UI } from "./table.ts";
+import { ADMIN_COMMANDS, appBarred, HELP, MOBILE_COMMANDS, TYPE_IN_WEB_UI } from "./table.ts";
 
 export class Commands {
   private readonly handlers: Map<string, CommandHandler> = new Map();
@@ -56,7 +56,9 @@ export class Commands {
     const source = chatSource(call.chat, this.apps.keys());
     const origin = call.via === "app" && source !== null ? this.apps.get(source) : undefined;
     const handler = this.handlers.get(name);
-    if (origin && appBarred(name, this.apps.keys())) {
+    if (call.via === "mobile" && !MOBILE_COMMANDS.includes(name)) {
+      await call.say(`${name}: ${TYPE_IN_WEB_UI} (command not allowed from mobile)`);
+    } else if (origin && appBarred(name, this.apps.keys())) {
       await call.say(`${name}: ${TYPE_IN_WEB_UI} (keys stay off ${origin.label})`);
     } else if (ADMIN_COMMANDS.includes(name) && !call.admin) {
       await call.say(`${name} is for this server's admin`);

@@ -239,6 +239,18 @@ const checkSlackWebhook: SecretCheck = prefixed(
   "a Slack incoming webhook",
 );
 
+const BASE64URL_32: RegExp = /^[A-Za-z0-9_-]{43}$/;
+
+const checkBase64url32: SecretCheck = async (value: string): Promise<void> => {
+  if (!BASE64URL_32.test(value)) {
+    throw new SecretError("a base64url-encoded 32-byte key is expected");
+  }
+  const decoded: Buffer = Buffer.from(value, "base64url");
+  if (decoded.byteLength !== DATA_KEY_BYTES || decoded.toString("base64url") !== value) {
+    throw new SecretError("a base64url-encoded 32-byte key is expected");
+  }
+};
+
 export const KNOWN: Readonly<Record<string, KnownSecret>> = {
   "anthropic.api_key": {
     label: "Anthropic API key",
@@ -340,6 +352,12 @@ export const KNOWN: Readonly<Record<string, KnownSecret>> = {
     label: "This computer's key",
     where: "luxebots, at its first start",
     check: checkAccessKey,
+  },
+  "mobile.device_key": {
+    label: "Mobile device E2E key",
+    where: "/mobile pair",
+    scoped: true,
+    check: checkBase64url32,
   },
 };
 

@@ -117,4 +117,8 @@ export class Turns {
   running(chat: string): boolean {
     return this.handles.has(chat);
   }
+
+  activeCount(): number {
+    return this.handles.size;
+  }
 }

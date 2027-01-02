@@ -539,7 +539,7 @@ test("test_a_new_task_goes_to_who_the_human_picked_and_its_project_says_how_many
     const rows = await (await fetch(`${server.url}/api/projects`)).json();
     assert.deepEqual(
       rows,
-      [{ project: project.repo, waiting: 1, removable: false }],
+      [{ project: project.repo, waiting: 1, running: 0, removable: false }],
       "a folder that is gone is not listed",
     );
   } finally {

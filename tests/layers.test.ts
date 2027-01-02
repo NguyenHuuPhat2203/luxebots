@@ -9,6 +9,7 @@ const LAYERS: Set<string>[] = [
   new Set([
     "agents/model_output",
     "chat/figure_formats",
+    "core/e2e",
     "core/secrets",
     "integrations/chat_transport",
     "integrations/git_contract",
@@ -41,6 +42,7 @@ const LAYERS: Set<string>[] = [
     "chat/change_store",
     "core/domain",
     "core/home",
+    "core/mobile",
     "core/users",
     "integrations/github_host",
     "integrations/gitlab_host",

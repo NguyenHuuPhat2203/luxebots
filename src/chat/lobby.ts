@@ -291,6 +291,10 @@ export class Lobby {
     return this.turns.running(chat);
   }
 
+  activeCount(): number {
+    return this.turns.activeCount();
+  }
+
   private folderOf(chat: string): string {
     return this.options.copies?.where(chat) ?? this.cwd;
   }

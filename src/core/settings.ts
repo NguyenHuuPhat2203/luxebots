@@ -23,6 +23,41 @@ export const APPROVAL_NOTE: Record<Approval, string> = {
   "always-ask": "the developer asks before it writes a file, runs a command or starts a subagent",
 };
 
+export interface RemoteConfig {
+  readonly on: boolean;
+  readonly origins: readonly string[];
+}
+
+const LOOPBACK_HOSTS: ReadonlySet<string> = new Set(["localhost", "127.0.0.1", "[::1]", "::1"]);
+
+export function validRemoteOrigin(raw: string): string | null {
+  const trimmed: string = raw.trim();
+  if (trimmed === "") return null;
+  if (trimmed === "*") return "*";
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return null;
+  }
+  if (parsed.username !== "" || parsed.password !== "" || parsed.origin === "null") return null;
+  if (parsed.protocol === "https:") return parsed.origin;
+  if (parsed.protocol === "http:" && LOOPBACK_HOSTS.has(parsed.hostname)) return parsed.origin;
+  return null;
+}
+
+function cleanOrigins(raw: readonly unknown[]): string[] {
+  return [
+    ...new Set(
+      raw.flatMap((entry: unknown): string[] => {
+        if (typeof entry !== "string") return [];
+        const valid: string | null = validRemoteOrigin(entry);
+        return valid === null ? [] : [valid];
+      }),
+    ),
+  ];
+}
+
 interface RoleModel {
   readonly model: string | null;
   readonly effort: Effort | null;
@@ -43,6 +78,7 @@ interface SettingsData {
   readonly cost?: { readonly usd: number };
   readonly daily?: { readonly usd: number };
   readonly parallel?: { readonly agents: number };
+  readonly remote?: { readonly on: boolean; readonly origins: readonly string[] };
 }
 
 interface CachedSettings {
@@ -50,7 +86,7 @@ interface CachedSettings {
   readonly data: SettingsData;
 }
 
-const LEGACY_SWITCH_NAMES: ReadonlySet<string> = new Set(["cache", "flows", "approval"]);
+const LEGACY_SWITCH_NAMES: ReadonlySet<string> = new Set(["cache", "flows", "approval", "remote"]);
 
 const LEGACY_EXEC_MODE: string = "write";
 
@@ -109,6 +145,14 @@ function parallelSection(contents: Json): SettingsData["parallel"] {
   return agents !== null && Number.isInteger(agents) ? { agents } : undefined;
 }
 
+function remoteSection(contents: Json): SettingsData["remote"] {
+  const remote: unknown = contents.remote;
+  if (!isRecord(remote)) return undefined;
+  const origins: string[] = Array.isArray(remote.origins) ? cleanOrigins(remote.origins) : [];
+  const enabled: boolean = remote.on === true;
+  return enabled || origins.length > 0 ? { on: enabled, origins } : undefined;
+}
+
 function parseSwitches(contents: Json): Omit<SettingsData, "roles"> {
   const ttl = textField(contents, "cache", "ttl");
   const model = textField(contents, "watchdog", "model");
@@ -119,6 +163,7 @@ function parseSwitches(contents: Json): Omit<SettingsData, "roles"> {
     watchdog: model === null ? undefined : { model },
     parallel: parallelSection(contents),
     challenge: challengeSection(contents),
+    remote: remoteSection(contents),
   };
 }
 
@@ -145,6 +190,11 @@ function limitLines(data: SettingsData): string[] {
   }
   if (data.parallel) {
     lines.push(`parallel: at most ${data.parallel.agents} of the agents work at once`);
+  }
+  if (data.remote?.on) {
+    const originsText: string =
+      data.remote.origins.length > 0 ? data.remote.origins.join(", ") : "no origins";
+    lines.push(`remote: on (${originsText})`);
   }
   return lines;
 }
@@ -250,6 +300,18 @@ export class Settings {
 
   setParallel(agents: number | null): void {
     this.save({ parallel: agents === null ? undefined : { agents } });
+  }
+
+  remote(): RemoteConfig {
+    const saved = this.load().remote;
+    return { on: saved?.on === true, origins: saved ? [...saved.origins] : [] };
+  }
+
+  setRemote(enabled: boolean, origins?: readonly string[]): void {
+    const current = this.load().remote;
+    const kept: readonly string[] =
+      origins === undefined ? (current?.origins ?? []) : cleanOrigins(origins);
+    this.save({ remote: enabled || kept.length > 0 ? { on: enabled, origins: kept } : undefined });
   }
 
   describe(): string {

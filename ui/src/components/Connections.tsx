@@ -4,6 +4,7 @@ import AppCard from "./AppCard.tsx";
 import GitCard from "./GitCard.tsx";
 import InboxCard from "./InboxCard.tsx";
 import McpCard from "./McpCard.tsx";
+import MobileCard from "./MobileCard.tsx";
 import SecretsCard from "./SecretsCard.tsx";
 
 type ConnectionsProps = {
@@ -24,6 +25,7 @@ export default function Connections({
       ))}
       <InboxCard fetchInbox={fetchInbox} />
       <GitCard />
+      <MobileCard />
       <McpCard />
       <SecretsCard />
     </div>

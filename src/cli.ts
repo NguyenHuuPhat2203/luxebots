@@ -10,6 +10,7 @@ import { homeDir, sealHome } from "./core/home.ts";
 import { VERSION } from "./core/release.ts";
 import { type KeyState, openSecretKey, PLAIN_STORE, Secrets } from "./core/secrets.ts";
 import { type Migrated, migrateSecrets, scrubPlainCopies } from "./core/secrets_migration.ts";
+import { Settings, validRemoteOrigin } from "./core/settings.ts";
 import { Users } from "./core/users.ts";
 import type { SecretRow } from "./core/wire.ts";
 import type * as Composition from "./server/compose.ts";
@@ -47,15 +48,23 @@ function composition(): typeof Composition {
   return loadedComposition;
 }
 
+const DEFAULT_HOST: string = "127.0.0.1";
+
 const USAGE: string =
-  "usage: luxebots [-h] [--version] [--port PORT] {serve,user,secret,chat} ...\n" +
-  "       luxebots serve [--port PORT] [--open]\n" +
+  "usage: luxebots [-h] [--version] [--port PORT] [--host ADDR] [--remote ORIGIN]... {serve,user,secret,chat} ...\n" +
+  "       luxebots serve [--port PORT] [--host ADDR] [--open]\n" +
   "       luxebots user {add,remove,list} [name] [--admin]\n" +
   "       luxebots secret {list,set,drop} [name] [--no-check]\n" +
   "       luxebots chat [--port PORT] [--continue] [--model MODEL] [--effort EFFORT] [-p TEXT]";
 
+export function formatHost(host: string): string {
+  return host.includes(":") && !host.startsWith("[") ? `[${host}]` : host;
+}
+
 const OPTIONS = {
   port: { type: "string" },
+  host: { type: "string" },
+  remote: { type: "string", multiple: true },
   admin: { type: "boolean", default: false },
   continue: { type: "boolean", default: false },
   model: { type: "string" },
@@ -257,19 +266,28 @@ async function endApp(app: App, server: Server): Promise<void> {
   await app.stop();
 }
 
-async function listeningServer(app: App, port: number): Promise<Server> {
+async function listeningServer(
+  app: App,
+  port: number,
+  host: string = DEFAULT_HOST,
+): Promise<Server> {
   const server: Server = createServer(app.handler);
   const listening = Promise.withResolvers<void>();
   server.once("error", listening.reject);
-  server.listen(port, "127.0.0.1", listening.resolve);
+  server.listen(port, host, listening.resolve);
   await listening.promise;
   server.off("error", listening.reject);
   server.on("error", (error) => console.error(error));
   return server;
 }
 
-async function bind(app: App, port: number, kind: ServerRecord["kind"]): Promise<Server> {
-  const server: Server = await listeningServer(app, port);
+async function bind(
+  app: App,
+  port: number,
+  kind: ServerRecord["kind"],
+  host: string = DEFAULT_HOST,
+): Promise<Server> {
+  const server: Server = await listeningServer(app, port, host);
   const address = server.address();
   const { pid } = process;
   const boundPort: number = typeof address === "object" && address ? address.port : port;
@@ -312,8 +330,8 @@ function onSignals(stop: () => Promise<void>, code: number): () => void {
   };
 }
 
-async function listen(app: App, port: number): Promise<Server> {
-  const server: Server = await bind(app, port, "server");
+async function listen(app: App, port: number, host: string = DEFAULT_HOST): Promise<Server> {
+  const server: Server = await bind(app, port, "server", host);
   onSignals(async () => {
     await shutdown(server, () => app.stop());
     dropRecord(process.pid);
@@ -626,6 +644,7 @@ async function chatCommand({ values, port, secrets }: Invocation): Promise<numbe
 
 interface ServeOptions {
   readonly port: number;
+  readonly host: string;
   readonly isPageOpened: boolean;
 }
 
@@ -654,30 +673,66 @@ interface Served {
 }
 
 async function serve(served: Served, options: ServeOptions): Promise<number> {
-  const { port, isPageOpened } = options;
+  const { port, host, isPageOpened } = options;
   const live: ServerRecord | null = await liveRecord();
   if (live) return joinRunning(live, options);
   const [secrets] = await Promise.all([served.secrets(), loadComposition()]);
   const parts: Parts = served.parts(secrets);
   const { app } = compose(parts);
+  const shownHost: string = formatHost(host);
+  const browserHost: string = host === "0.0.0.0" || host === "::" ? DEFAULT_HOST : host;
   const what: string = parts.personal
     ? `repo ${resolveReal(parts.personal.repo)}`
     : "company server";
-  console.log(`${what}\nhome ${homeDir()}\nhttp://127.0.0.1:${port}`);
+  console.log(`${what}\nhome ${homeDir()}\nhttp://${shownHost}:${port}`);
+  if (parts.personal !== null) {
+    const active = composition().effectiveRemote(
+      new Settings(path.join(homeDir(), "settings.json")).remote(),
+      parts.remoteOrigins ?? [],
+    );
+    if (active.on) {
+      console.error(
+        `luxebots: remote mobile access is ON for origins [${active.origins.join(", ")}] ` +
+          "(E2E encrypted on /api/mobile/*; local routes remain loopback-only)",
+      );
+    }
+  }
   try {
-    await listen(app, port);
+    await listen(app, port, host);
   } catch (error) {
     return reportListenFailure(error, port);
   }
   parts.luxebots?.();
   void parts.auth.cli.view();
   void parts.auth.loggedIn().catch((error: unknown) => console.error(error));
-  if (isPageOpened) openBrowser(`http://127.0.0.1:${port}`);
+  if (isPageOpened) openBrowser(`http://${formatHost(browserHost)}:${port}`);
   return 0;
+}
+
+function hostOf(value: string | undefined): string {
+  if (value === undefined) return DEFAULT_HOST;
+  const trimmed: string = value.trim();
+  if (trimmed === "") throw new UsageError("argument --host: cannot be empty");
+  return trimmed;
+}
+
+function remoteOriginsOf(rawOrigins: readonly string[] | undefined): string[] {
+  const origins: string[] = [];
+  for (const raw of rawOrigins ?? []) {
+    const valid: string | null = validRemoteOrigin(raw);
+    if (valid === null) {
+      throw new UsageError(
+        `argument --remote: invalid origin '${raw}' (use https://..., http://localhost[:port], http://127.0.0.1[:port], http://[::1][:port], or *)`,
+      );
+    }
+    origins.push(valid);
+  }
+  return origins;
 }
 
 const serveOptionsOf = ({ port, values }: Invocation): ServeOptions => ({
   port,
+  host: hostOf(values.host),
   isPageOpened: values.open,
 });
 
@@ -688,10 +743,11 @@ function servePersonal(invocation: Invocation): Promise<number> {
       "--open is for luxebots serve: on this computer luxebots opens in its app",
     );
   }
+  const remoteOrigins: string[] = remoteOriginsOf(values.remote);
   const parts = (opened: Secrets): Parts => {
     const access: LocalAccess = LocalAccess.inStore(opened);
     announce(access.key);
-    return { ...composition().personalParts(opened, editorToolsFromEnv()), access };
+    return { ...composition().personalParts(opened, editorToolsFromEnv()), access, remoteOrigins };
   };
   return serve({ secrets, parts }, serveOptionsOf(invocation));
 }

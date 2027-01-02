@@ -45,7 +45,7 @@ function NewTaskButton({ isFolded, isNewTask, onNew }: NewTaskButtonProps): Reac
 const withOpenProject = (rows: ProjectRow[], openRepo: string): ProjectRow[] =>
   rows.some((row) => row.project === openRepo) || !openRepo
     ? rows
-    : [{ project: openRepo, waiting: 0, removable: false }, ...rows];
+    : [{ project: openRepo, waiting: 0, running: 0, removable: false }, ...rows];
 
 export default function ProjectRail(props: ProjectRailProps): ReactNode {
   const {

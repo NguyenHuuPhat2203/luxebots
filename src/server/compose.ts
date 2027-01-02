@@ -11,9 +11,10 @@ import type { Toolkit } from "../core/domain.ts";
 import { GitConfig } from "../core/git_config.ts";
 import { homeDir } from "../core/home.ts";
 import { McpConfig } from "../core/mcp.ts";
+import { MobileDevices } from "../core/mobile.ts";
 import { luxebotsView, ownRelease } from "../core/release.ts";
 import { Secrets } from "../core/secrets.ts";
-import { DEFAULT_PARALLEL, Settings } from "../core/settings.ts";
+import { DEFAULT_PARALLEL, type RemoteConfig, Settings } from "../core/settings.ts";
 import type { Users } from "../core/users.ts";
 import type { LuxebotsView } from "../core/wire.ts";
 import { INBOX_CHAT, Inbox } from "../mail/inbox.ts";
@@ -26,6 +27,7 @@ import { SlackChat } from "./chat_apps/slack_chat.ts";
 import { TelegramChat } from "./chat_apps/telegram_chat.ts";
 import { EditorEndpoint } from "./editor/endpoint.ts";
 import { type EditorTools, NO_TOOLS } from "./editor/tools.ts";
+import type { RemotePolicy } from "./http.ts";
 import { LocalAccess } from "./local_access.ts";
 import type { Project, Shared } from "./project.ts";
 import { Projects } from "./projects.ts";
@@ -39,6 +41,7 @@ export interface Personal {
   readonly bots: ((hub: Hub) => Bridge[]) | null;
   readonly git: GitConfig | null;
   readonly mcp: McpConfig | null;
+  readonly mobile?: MobileDevices | null;
 }
 
 export interface Parts {
@@ -52,6 +55,7 @@ export interface Parts {
   readonly access?: LocalAccess;
   readonly luxebots?: () => LuxebotsView;
   readonly models?: ClaudeModels;
+  readonly remoteOrigins?: readonly string[];
 }
 
 export interface Composed {
@@ -59,7 +63,12 @@ export interface Composed {
   readonly projects: Projects;
 }
 
-export type ComposeOptions = Pick<AppOptions, "period" | "light">;
+export type ComposeOptions = Pick<AppOptions, "period" | "light" | "remote">;
+
+export function effectiveRemote(saved: RemoteConfig, extra: readonly string[]): RemoteConfig {
+  if (extra.length === 0) return saved;
+  return { on: true, origins: [...new Set([...(saved.on ? saved.origins : []), ...extra])] };
+}
 
 interface Install {
   readonly nothing: Toolkit | null;
@@ -136,6 +145,16 @@ function hubOf({ projects, install, auth }: HubDependencies): Hub {
   };
 }
 
+function remotePolicyOf(
+  parts: Parts,
+  options: ComposeOptions,
+  settings: Settings,
+): RemotePolicy | undefined {
+  if (parts.users !== null) return undefined;
+  const extraOrigins: readonly string[] = parts.remoteOrigins ?? [];
+  return options.remote ?? ((): RemoteConfig => effectiveRemote(settings.remote(), extraOrigins));
+}
+
 export function compose(parts: Parts, options: ComposeOptions = {}): Composed {
   const { auth, users, personal, editorTools } = parts;
   const secrets: Secrets = parts.secrets ?? Secrets.inHome(homeDir());
@@ -153,11 +172,14 @@ export function compose(parts: Parts, options: ComposeOptions = {}): Composed {
     null;
   const apps = new Map<string, Bridge>();
   const luxebots: () => LuxebotsView = parts.luxebots ?? ((): LuxebotsView => luxebotsView());
+  const remotePolicy: RemotePolicy | undefined = remotePolicyOf(parts, options, settings);
   const shared: Shared = {
     auth,
     inbox,
     git: personal?.git ?? null,
     mcp: personal?.mcp ?? null,
+    mobile: personal?.mobile ?? null,
+    remotePolicy,
     secrets,
     apps,
     nothing: install.nothing,
@@ -179,7 +201,10 @@ export function compose(parts: Parts, options: ComposeOptions = {}): Composed {
   );
   if (personal) projects.projectOf("", "");
   const context = { ...shared, projects };
-  return { app: createApp(context, editor, { ...install.appAccess, ...options }), projects };
+  return {
+    app: createApp(context, editor, { ...install.appAccess, ...options, remote: remotePolicy }),
+    projects,
+  };
 }
 
 interface Identity {
@@ -258,7 +283,7 @@ export function chatParts({ secrets, access, repo, editorTools }: ChatPartsOptio
     auth,
     brain,
     users: null,
-    personal: { repo, inbox: null, bots: null, git: null, mcp },
+    personal: { repo, inbox: null, bots: null, git: null, mcp, mobile: null },
     editorTools,
     secrets,
     access,
@@ -280,6 +305,7 @@ export function personalParts(secrets: Secrets, editorTools: EditorTools | undef
     ],
     git: new GitConfig(path.join(root, "git.json"), { secrets }),
     mcp,
+    mobile: new MobileDevices({ file: path.join(root, "mobile.json"), secrets }),
   };
   return {
     auth,

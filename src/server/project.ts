@@ -32,6 +32,7 @@ import { gateKey } from "../core/flow.ts";
 import type { GitConfig } from "../core/git_config.ts";
 import { homeDir, memoryDir, projectDir } from "../core/home.ts";
 import type { McpConfig } from "../core/mcp.ts";
+import type { MobileDevices } from "../core/mobile.ts";
 import { NotesJournal } from "../core/notes_journal.ts";
 import type { Secrets } from "../core/secrets.ts";
 import { Settings } from "../core/settings.ts";
@@ -84,12 +85,14 @@ import { inboxCommands, routineCommands } from "./commands/inbox.ts";
 import { Commands } from "./commands/index.ts";
 import { mcpCommands } from "./commands/mcp.ts";
 import { memoryCommands } from "./commands/memory.ts";
+import { mobileCommands } from "./commands/mobile.ts";
 import { type Develop, retroCommands } from "./commands/retro.ts";
 import { secretCommands } from "./commands/secrets.ts";
 import { contextCommands, type SteerChat } from "./commands/session.ts";
 import { setupCommands } from "./commands/setup.ts";
 import { subagentCommands } from "./commands/subagent.ts";
 import { updateCommands } from "./commands/update.ts";
+import type { RemotePolicy } from "./http.ts";
 import { isLogged, SLIP } from "./lines.ts";
 import { Subagents, type Tell } from "./subagents.ts";
 
@@ -382,6 +385,8 @@ export interface Shared {
   readonly inbox: Inbox | null;
   readonly git: GitConfig | null;
   readonly mcp: McpConfig | null;
+  readonly mobile?: MobileDevices | null;
+  readonly remotePolicy?: RemotePolicy;
   readonly secrets: Secrets;
   readonly apps: ReadonlyMap<string, ChatBridge<string | number>>;
   readonly editorKit: (chat: string) => Toolkit | null;
@@ -961,6 +966,7 @@ function commandsOf({ project, shared, place, onFlowsOn }: CommandContext): Comm
       inboxCommands(shared.inbox, apps, () => project.log.clear(INBOX_CHAT)),
       gitCommands(place.git, project.orch),
       mcpCommands(place.mcp, project.roster),
+      mobileCommands(shared.mobile ?? null, shared.remotePolicy),
       routineCommands(project.routines),
       retroCommands(project.orch, project.retro, project.changes, project.memory, develop),
       autoresearchCommands(project.autoresearch),

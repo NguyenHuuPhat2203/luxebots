@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { ServerResponse } from "node:http";
+import { hostname } from "node:os";
 import { SINGLE_AGENT_TRAITS } from "../../agents/lobby_agents.ts";
 import { ForkRefused } from "../../chat/context.ts";
 import { type Attachment, AUTO, asEffort, asImageType, PDF } from "../../core/domain.ts";
@@ -266,7 +267,7 @@ async function runSlashCommand(
     chat: message.chat,
     kit: nothing,
     admin: request.user.admin,
-    via: "web",
+    via: request.via ?? "web",
     origin: host === "" ? undefined : `${request.scheme}://${host}`,
   });
   sendJson(response, { ok: true });
@@ -385,6 +386,7 @@ async function status(
     isTeamEnabled: project.orch.flowsOn,
     approval: project.settings.approval(),
     canUseCopies: copies,
+    host: hostname(),
   };
   sendJson(response, body);
 }

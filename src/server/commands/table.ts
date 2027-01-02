@@ -33,12 +33,14 @@ export const COMMANDS: readonly CommandRow[] = [
     "/settings",
     "[<role> <model> [effort] | <role> default | cache 1h|5m|default | flows on|off |" +
       " approval yolo|exec|always-ask | watchdog on [model]|off | challenge on|off |" +
-      " cost <usd>|default | daily <usd>|off | parallel <n>|default]",
+      " cost <usd>|default | daily <usd>|off | parallel <n>|default |" +
+      " remote on <origin...>|off]",
     "per-role model and effort (roles, the developer's review and test subagents; <model> an" +
       " alias, anthropic/<name>, or openai[/<name>] or google[/<name>] for a role that only reads);" +
       " cache: how long conversations stay cached; watchdog: a cheap reviewer that steers the" +
       " developer's turn as it runs; challenge: a written report is challenged; cost: what a feature may cost before it halts; daily: what" +
-      " all agents together may cost in a day; parallel: how many agents work at once",
+      " all agents together may cost in a day; parallel: how many agents work at once;" +
+      " remote: opt-in mobile web access for allowed browser origins",
   ],
   [
     "/secret",
@@ -155,6 +157,11 @@ export const COMMANDS: readonly CommandRow[] = [
     "[<file|feature|topic|#id> | forget <id> [why] | keep <id> | rm <id|file.md> | apply <n> | export]",
     "facts the team recorded (with sources) and the auto memory's files; export for Obsidian",
   ],
+  [
+    "/mobile",
+    "[url <https://...> | pair [origin] | revoke <id> | rename <id> <name>]",
+    "paired mobile devices, this computer's public HTTPS URL, and 5-minute QR pairing",
+  ],
   appRow("telegram", "chat from Telegram: a bot you make with @BotFather"),
   appRow("discord", "chat from Discord DMs: a bot you make in the Discord developer portal"),
   appRow(
@@ -173,9 +180,32 @@ export const ADMIN_COMMANDS: readonly string[] = [
   "/settings",
   "/agents",
   "/secret",
+  "/mobile",
   "/slack",
   "/subagent",
   "/autoresearch",
+];
+
+export const MOBILE_COMMANDS: readonly string[] = [
+  "/help",
+  "/new",
+  "/clear",
+  "/compact",
+  "/steer",
+  "/btw",
+  "/flow",
+  "/approve",
+  "/reject",
+  "/retry",
+  "/fix",
+  "/cancel",
+  "/delete",
+  "/urgent",
+  "/subagent",
+  "/search",
+  "/learn",
+  "/retro",
+  "/stats",
 ];
 
 export const TYPE_IN_WEB_UI: string = "type it in the web UI";
@@ -247,5 +277,5 @@ export function secretRefusal(said: string, via: Via): string | null {
 }
 
 export function appBarred(cmd: string, apps: Iterable<string>): boolean {
-  return cmd === "/logout" || [...apps].some((name) => cmd === `/${name}`);
+  return cmd === "/logout" || cmd === "/mobile" || [...apps].some((name) => cmd === `/${name}`);
 }

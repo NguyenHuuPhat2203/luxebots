@@ -27,6 +27,7 @@ import { Steering } from "../../src/chat/steering.ts";
 import { Watchdog } from "../../src/chat/watchdog.ts";
 import { compose, type Personal } from "../../src/cli.ts";
 import { homeDir } from "../../src/core/home.ts";
+import { MobileDevices } from "../../src/core/mobile.ts";
 import { Secrets } from "../../src/core/secrets.ts";
 import { Settings } from "../../src/core/settings.ts";
 import { UiLog } from "../../src/core/uilog.ts";
@@ -291,6 +292,7 @@ export interface PersonalApp {
   projects: Projects;
   project: Project;
   repo: string;
+  mobile: MobileDevices | null;
 }
 
 export const OWNER_KEY: string = "the-key-of-the-computer-the-tests-run-on-0";
@@ -298,7 +300,7 @@ export const OWNER_KEY: string = "the-key-of-the-computer-the-tests-run-on-0";
 export function personalApp(
   dir: string,
   brain: Brain,
-  options: Partial<Pick<Personal, "inbox" | "bots" | "git" | "mcp">> & {
+  options: Partial<Pick<Personal, "inbox" | "bots" | "git" | "mcp" | "mobile">> & {
     auth?: ClaudeAuth;
     secrets?: Secrets;
     repo?: string;
@@ -313,12 +315,18 @@ export function personalApp(
   flowsOn();
   const repo = options.repo ?? path.join(dir, "repo");
   mkdirSync(repo, { recursive: true });
-  const personal = {
+  const secrets = options.secrets ?? Secrets.inHome(homeDir());
+  const mobile =
+    options.mobile !== undefined
+      ? options.mobile
+      : new MobileDevices({ file: path.join(homeDir(), "mobile.json"), secrets });
+  const personal: Personal = {
     repo,
     inbox: options.inbox ?? null,
     bots: options.bots ?? null,
     git: options.git ?? null,
     mcp: options.mcp ?? null,
+    mobile,
   };
   const { app, projects } = compose(
     {
@@ -327,7 +335,7 @@ export function personalApp(
       users: null,
       personal,
       editorTools: options.editorTools,
-      secrets: options.secrets,
+      secrets,
       access: new LocalAccess(OWNER_KEY),
       models: new ClaudeModels(auth, { ask: async () => options.models ?? [] }),
     },
@@ -338,7 +346,7 @@ export function personalApp(
   approveWithoutAsking(project.settings);
   const keyed: App = options.sendsNoKey ? app : sendingTheKey(app);
   const served: App = options.sendsRequestsAsWritten ? keyed : behindAPage(keyed, projects);
-  return { app: served, projects, project, repo };
+  return { app: served, projects, project, repo, mobile };
 }
 
 function sendingTheKey(app: App): App {

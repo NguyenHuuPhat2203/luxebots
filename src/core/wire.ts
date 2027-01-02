@@ -104,6 +104,7 @@ export interface StatusBody {
   isTeamEnabled: boolean;
   approval: Approval;
   canUseCopies: boolean;
+  host: string;
 }
 
 export interface CopyView {
@@ -119,6 +120,7 @@ export type CopyTo = "folder" | "pr" | "mix";
 export interface ProjectRow {
   project: string;
   waiting: number;
+  running: number;
   removable: boolean;
 }
 
@@ -217,6 +219,11 @@ export interface McpStatus {
   limit: number;
 }
 
+export interface RemoteStatus {
+  on: boolean;
+  origins: string[];
+}
+
 export interface ModelChoice {
   id: string;
   alias: string;
@@ -279,6 +286,7 @@ export interface SettingsStatus {
   daily: number | null;
   spentToday: number;
   parallel: number | null;
+  remote: RemoteStatus;
 }
 
 export type MailboxKind = "outlook" | "gmail" | "mock";
@@ -914,4 +922,85 @@ export interface AreaReply<S = unknown> {
   reply: string;
   ok: boolean;
   status: S;
+}
+
+export interface MobileDeviceView {
+  id: string;
+  name: string;
+  sas: string;
+  created_at: number;
+  last_seen_at: number | null;
+}
+
+export interface MobileStatus {
+  public_url: string | null;
+  devices: MobileDeviceView[];
+  pairing_active: boolean;
+  pairing_expires_at: number | null;
+}
+
+export interface PairingPayload {
+  version: 1;
+  url: string;
+  name: string;
+  token: string;
+  pub: string;
+}
+
+export interface PairingStartBody {
+  ticket_id: string;
+  expires_at: number;
+  qr_svg: string;
+  pair_url: string;
+}
+
+export interface PairingFinishBody {
+  version: 1;
+  token: string;
+  pub: string;
+  device_name: string;
+}
+
+export interface E2eEnvelope {
+  version: 1;
+  device_id: string;
+  seq: number;
+  timestamp: number;
+  nonce: string;
+  ciphertext: string;
+}
+
+export interface PairingFinishReply {
+  version: 1;
+  device_id: string;
+  host: string;
+  sas: string;
+  confirm: E2eEnvelope;
+}
+
+export interface E2eRpcRequest {
+  method: "GET" | "POST" | "DELETE";
+  path: string;
+  repo?: string;
+  body?: unknown;
+}
+
+export interface E2eRpcResponse {
+  status: number;
+  content_type: string;
+  body?: unknown;
+  body_b64?: string;
+  text?: string;
+}
+
+export interface E2eStreamOpen {
+  repo: string;
+  stream_id: string;
+}
+
+export interface E2eStreamFrame {
+  version: 1;
+  seq: number;
+  nonce: string;
+  ciphertext: string;
 }

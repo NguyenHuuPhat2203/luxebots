@@ -53,3 +53,18 @@ export function routineLine(kind: Kind, when: When, model: string, what: string)
     KINDS_WITHOUT_TEXT.has(kind) ? "" : what.trim(),
   );
 }
+
+export function remoteLine(enabled: boolean, origins: readonly string[]): string {
+  if (!enabled) return "/settings remote off";
+  const cleaned: string[] = origins.map((origin) => origin.trim()).filter(Boolean);
+  return commandLine("/settings", "remote", "on", ...cleaned);
+}
+
+export function mobileUrlLine(url: string): string {
+  const trimmed: string = url.trim();
+  return trimmed === "" ? "/mobile url clear" : commandLine("/mobile", "url", trimmed);
+}
+
+export function mobileRenameLine(id: string, name: string): string {
+  return commandLine("/mobile", "rename", id.trim(), name.trim());
+}

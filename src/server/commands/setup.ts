@@ -15,6 +15,7 @@ import {
   APPROVAL_NOTE,
   DEFAULT_PARALLEL,
   type Settings,
+  validRemoteOrigin,
   WATCHDOG_MODEL,
 } from "../../core/settings.ts";
 import type { SettingsStatus } from "../../core/wire.ts";
@@ -202,6 +203,44 @@ function setRole(request: SettingsRequest): Promise<boolean> {
   return describeSettings(request);
 }
 
+const REMOTE_USAGE: string =
+  "usage: /settings remote on <origin...> | off (allow mobile web access from https://..., " +
+  "http://localhost[:port], http://127.0.0.1[:port], http://[::1][:port], or *)";
+
+function setRemote({ settings, words, say }: SettingsRequest): Promise<boolean> {
+  const mode: string = words[1] ?? "";
+  if (mode === "off") {
+    settings.setRemote(false);
+    return describeSettings({
+      settings,
+      words,
+      say,
+      onFlowsTurnedOn: async (): Promise<void> => {},
+    });
+  }
+  if (mode !== "on") return refuse(say, REMOTE_USAGE);
+  const rawOrigins: readonly string[] = words.slice(2);
+  if (rawOrigins.length === 0) {
+    const existing = settings.remote().origins;
+    if (existing.length === 0) return refuse(say, REMOTE_USAGE);
+    settings.setRemote(true);
+    return describeSettings({
+      settings,
+      words,
+      say,
+      onFlowsTurnedOn: async (): Promise<void> => {},
+    });
+  }
+  const normalized: string[] = [];
+  for (const raw of rawOrigins) {
+    const valid: string | null = validRemoteOrigin(raw);
+    if (valid === null) return refuse(say, `invalid origin ${raw}: ${REMOTE_USAGE}`);
+    normalized.push(valid);
+  }
+  settings.setRemote(true, normalized);
+  return describeSettings({ settings, words, say, onFlowsTurnedOn: async (): Promise<void> => {} });
+}
+
 const SETTINGS_HANDLERS: Readonly<Record<string, SettingsHandler>> = {
   cache: setCache,
   flows: setFlows,
@@ -211,6 +250,7 @@ const SETTINGS_HANDLERS: Readonly<Record<string, SettingsHandler>> = {
   cost: setCostLimit,
   daily: setDailyLimit,
   parallel: setParallel,
+  remote: setRemote,
 };
 
 function settingsHandler(first: string | undefined): SettingsHandler {
@@ -317,5 +357,6 @@ export function settingsStatus(settings: Settings, spentToday: number): Settings
     daily: settings.dailyLimit(),
     spentToday,
     parallel: settings.parallel(),
+    remote: { on: settings.remote().on, origins: [...settings.remote().origins] },
   };
 }

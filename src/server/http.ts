@@ -2,10 +2,12 @@ import { once } from "node:events";
 import { createReadStream, statSync } from "node:fs";
 import type { IncomingHttpHeaders, IncomingMessage, ServerResponse } from "node:http";
 import path from "node:path";
-import { pipeline } from "node:stream";
+import { pipeline, Writable } from "node:stream";
 import { LOCAL_USER, type User } from "../core/users.ts";
 import { isAbort } from "../std/aio.ts";
+import { errorText } from "../std/errors.ts";
 import type { Json } from "../std/values.ts";
+import type { Via } from "./commands/part.ts";
 import { MAX_ATTACHMENTS, MAX_PDF_BYTES } from "./images.ts";
 
 type Handler = (request: IncomingMessage, response: ServerResponse) => void | Promise<void>;
@@ -142,6 +144,84 @@ export function OwnHostOnly(next: Handler): Handler {
   };
 }
 
+export function LocalOnly(next: Handler): Handler {
+  const direct: Handler = OwnHostOnly(SameOrigin(next));
+  return (request: IncomingMessage, response: ServerResponse): void | Promise<void> => {
+    if (
+      request.headers["x-forwarded-for"] !== undefined ||
+      request.headers["x-forwarded-host"] !== undefined
+    ) {
+      return sendJson(response, { error: "this route is local only" }, 403);
+    }
+    return direct(request, response);
+  };
+}
+
+const REMOTE_MOBILE_PATH: RegExp = /^\/api\/mobile\/(?:pair\/finish|rpc|stream)$/;
+
+function strictPathname(url: string | undefined): string | null {
+  const raw: string = url ?? "/";
+  const queryStart: number = raw.indexOf("?");
+  const pathname: string = queryStart < 0 ? raw : raw.slice(0, queryStart);
+  try {
+    return decodeURIComponent(pathname);
+  } catch {
+    return null;
+  }
+}
+
+export type RemotePolicy = () => { readonly on: boolean; readonly origins: readonly string[] };
+
+function isSameOriginLoopback(request: IncomingMessage, origin: string): boolean {
+  const host: string | undefined = request.headers.host;
+  return (
+    host !== undefined && OWN_HOST.test(host) && netloc(origin).toLowerCase() === host.toLowerCase()
+  );
+}
+
+function setMobileCorsHeaders(response: ServerResponse, origin: string): void {
+  response.setHeader("access-control-allow-origin", origin);
+  response.setHeader("access-control-allow-methods", "POST, OPTIONS");
+  response.setHeader("access-control-allow-headers", "content-type");
+  response.setHeader("access-control-max-age", "86400");
+  response.setHeader("vary", "Origin");
+}
+
+function readRemotePolicy(policy: RemotePolicy): ReturnType<RemotePolicy> | null {
+  try {
+    return policy();
+  } catch (error) {
+    console.error(`luxebots: remote policy failed, failing closed: ${errorText(error)}`);
+    return null;
+  }
+}
+
+export function RemoteGate(policy: RemotePolicy, next: Handler): Handler {
+  const localOnly: Handler = LocalOnly(next);
+  return (request: IncomingMessage, response: ServerResponse): void | Promise<void> => {
+    const pathname: string | null = strictPathname(request.url);
+    if (pathname === null || !REMOTE_MOBILE_PATH.test(pathname)) {
+      return localOnly(request, response);
+    }
+    const current = readRemotePolicy(policy);
+    if (current === null || !current.on) return localOnly(request, response);
+    const origin: string | undefined = request.headers.origin;
+    if (origin === undefined || isSameOriginLoopback(request, origin)) {
+      return next(request, response);
+    }
+    if (!current.origins.includes("*") && !current.origins.includes(origin)) {
+      return sendJson(response, { error: "origin not allowed" }, 403);
+    }
+    setMobileCorsHeaders(response, origin);
+    if (request.method === "OPTIONS") {
+      response.writeHead(204);
+      response.end();
+      return;
+    }
+    return next(request, response);
+  };
+}
+
 export function field(body: Json, name: string): string {
   const value: unknown = body[name];
   return typeof value === "string" ? value : "";
@@ -259,7 +339,112 @@ async function dispatch(
   sendPlain(response, 405, "Method Not Allowed", { allow: allow.join(", ") });
 }
 
+export interface LocalRequest {
+  readonly method: string;
+  readonly url: string;
+  readonly repo?: string;
+  readonly body?: unknown;
+  readonly via?: Via;
+}
+
+export interface LocalResponse {
+  readonly status: number;
+  readonly contentType: string;
+  readonly body: Buffer;
+}
+
+function chunkToBuffer(chunk: Buffer | Uint8Array | string, encoding: BufferEncoding): Buffer {
+  if (Buffer.isBuffer(chunk)) return chunk;
+  if (typeof chunk === "string") return Buffer.from(chunk, encoding);
+  return Buffer.from(chunk);
+}
+
+class MemoryResponse extends Writable {
+  statusCode: number = 200;
+  headersSent: boolean = false;
+  private readonly storedHeaders = new Map<string, string>();
+  private readonly chunks: Buffer[] = [];
+
+  setHeader(name: string, value: string | number | readonly string[]): this {
+    this.storedHeaders.set(
+      name.toLowerCase(),
+      Array.isArray(value) ? value.join(", ") : String(value),
+    );
+    return this;
+  }
+
+  getHeader(name: string): string | undefined {
+    return this.storedHeaders.get(name.toLowerCase());
+  }
+
+  writeHead(
+    status: number,
+    reasonOrHeaders?: string | Record<string, string | number | readonly string[]>,
+    maybeHeaders?: Record<string, string | number | readonly string[]>,
+  ): this {
+    this.statusCode = status;
+    this.headersSent = true;
+    const bag = typeof reasonOrHeaders === "string" ? maybeHeaders : reasonOrHeaders;
+    if (bag) {
+      for (const [key, value] of Object.entries(bag)) this.setHeader(key, value);
+    }
+    return this;
+  }
+
+  override _write(
+    chunk: Buffer | Uint8Array | string,
+    encoding: BufferEncoding,
+    callback: (error?: Error | null) => void,
+  ): void {
+    this.headersSent = true;
+    const bytes: Buffer = chunkToBuffer(chunk, encoding);
+    this.chunks.push(bytes);
+    callback();
+  }
+
+  result(): LocalResponse {
+    return {
+      status: this.statusCode,
+      contentType: this.storedHeaders.get("content-type") ?? "",
+      body: Buffer.concat(this.chunks),
+    };
+  }
+}
+
+export async function dispatchLocal(
+  routes: readonly HttpRoute[],
+  input: LocalRequest,
+): Promise<LocalResponse> {
+  const headers: IncomingHttpHeaders = { host: "127.0.0.1" };
+  if (input.repo !== undefined) {
+    headers[PROJECT_HEADER] = encodeURIComponent(input.repo);
+  }
+  const raw = {
+    method: input.method,
+    url: input.url,
+    headers,
+    socket: { remoteAddress: "127.0.0.1" },
+  } as unknown as IncomingMessage;
+  const request: Req = new Req(raw, { hasBody: input.body !== undefined, value: input.body });
+  request.user = LOCAL_USER;
+  request.via = input.via;
+  const response: MemoryResponse = new MemoryResponse();
+  const done: Promise<unknown> = once(response, "finish");
+  try {
+    await dispatch(routes, request, response as unknown as ServerResponse);
+  } catch (error) {
+    sendFailure(response as unknown as ServerResponse, error);
+  }
+  if (!response.writableFinished) await done;
+  return response.result();
+}
+
 const LOOPBACK_ADDRESSES: readonly string[] = ["127.0.0.1", "::1", "::ffff:127.0.0.1"];
+
+interface PreloadedBody {
+  readonly hasBody: boolean;
+  readonly value: unknown;
+}
 
 export class Req {
   readonly raw: IncomingMessage;
@@ -268,9 +453,12 @@ export class Req {
   readonly query: URLSearchParams;
   params: Record<string, string> = {};
   user: User = LOCAL_USER;
+  via?: Via;
+  private readonly preloaded: PreloadedBody | undefined;
 
-  constructor(raw: IncomingMessage) {
+  constructor(raw: IncomingMessage, preloaded?: PreloadedBody) {
     this.raw = raw;
+    this.preloaded = preloaded;
     this.method = raw.method ?? "GET";
     const url: string = raw.url ?? "/";
     const queryStart: number = url.indexOf("?");
@@ -318,6 +506,13 @@ export class Req {
   }
 
   async json(): Promise<Json> {
+    if (this.preloaded !== undefined) {
+      const value: unknown = this.preloaded.hasBody ? this.preloaded.value : {};
+      if (value === null || typeof value !== "object" || Array.isArray(value)) {
+        throw new BadRequest("the body must be a JSON object");
+      }
+      return value as Json;
+    }
     const bytes: Buffer = await this.body(bodyMaxBytesOf(this.path));
     let body: unknown;
     try {

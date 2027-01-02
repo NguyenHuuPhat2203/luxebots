@@ -1,6 +1,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { routineLine, settingsLine, type When, whenLine } from "../../ui/src/command_lines.ts";
+import {
+  mobileRenameLine,
+  mobileUrlLine,
+  remoteLine,
+  routineLine,
+  settingsLine,
+  type When,
+  whenLine,
+} from "../../ui/src/command_lines.ts";
 
 const daily: When = { every: "daily", day: "mon", time: "09:30", count: "30", unit: "m" };
 
@@ -40,4 +48,15 @@ test("test_Settings_forms_send_the_lines_a_person_would_type", () => {
     routineLine("custom", { ...daily, every: "weekly" }, "haiku", "a\nb"),
     "/routine add weekly mon 09:30 haiku a\nb",
   );
+  assert.equal(remoteLine(false, ["https://mobile.example.com"]), "/settings remote off");
+  assert.equal(
+    remoteLine(true, [" https://mobile.example.com ", ""]),
+    "/settings remote on https://mobile.example.com",
+  );
+  assert.equal(mobileUrlLine("  "), "/mobile url clear");
+  assert.equal(
+    mobileUrlLine(" https://pc.example.ts.net "),
+    "/mobile url https://pc.example.ts.net",
+  );
+  assert.equal(mobileRenameLine(" dev_1 ", " My Phone "), "/mobile rename dev_1 My Phone");
 });

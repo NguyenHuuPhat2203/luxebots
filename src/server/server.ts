@@ -7,7 +7,9 @@ import {
   authed,
   BadRequest,
   type HttpRoute,
-  OwnHostOnly,
+  LocalOnly,
+  RemoteGate,
+  type RemotePolicy,
   type Req,
   router,
   SameOrigin,
@@ -25,6 +27,7 @@ import { featureRoutes } from "./routes/features.ts";
 import { machineRoutes } from "./routes/machine.ts";
 import { memoryRoutes } from "./routes/memory.ts";
 import { metricRoutes } from "./routes/metrics.ts";
+import { mobileLocalRoutes, mobileRemoteRoutes } from "./routes/mobile.ts";
 import { repoRoutes } from "./routes/repo.ts";
 import { sessionRoutes } from "./routes/session.ts";
 import { settingsRoutes } from "./routes/settings.ts";
@@ -44,6 +47,7 @@ export interface AppOptions {
   readonly keyholders: Users | LocalAccess;
   readonly period?: number;
   readonly light?: boolean;
+  readonly remote?: RemotePolicy;
 }
 
 function secretsRefresher(secrets: AppContext["secrets"]): () => void {
@@ -122,7 +126,12 @@ function companyRoutes(users: Users, guarded: readonly HttpRoute[]): HttpRoute[]
   ];
 }
 
-function personalRoutes(access: LocalAccess, guarded: readonly HttpRoute[]): HttpRoute[] {
+function personalRoutes(
+  context: AppContext,
+  access: LocalAccess,
+  guarded: readonly HttpRoute[],
+  remotePolicy: RemotePolicy,
+): HttpRoute[] {
   async function hello(request: Req, response: ServerResponse): Promise<void> {
     const proof: string | null = access.proofOf({
       port: request.raw.socket.localPort ?? 0,
@@ -138,18 +147,23 @@ function personalRoutes(access: LocalAccess, guarded: readonly HttpRoute[]): Htt
 
   return [
     [["GET"], /^\/api\/hello$/, hello],
+    ...mobileRemoteRoutes(context, guarded),
     ...authed({ keyholders: access, refusal: KEYLESS_REFUSAL }, [
       ...staticRoutes(),
       ...sessionRoutes(null),
       [["GET"], /^\/api\/local-key$/, ownKey],
+      ...mobileLocalRoutes(context, remotePolicy),
       ...guarded,
     ]),
   ];
 }
 
+const REMOTE_OFF: RemotePolicy = () => ({ on: false, origins: [] });
+
 export function createApp(context: AppContext, editor: EditorEndpoint, options: AppOptions): App {
-  const { keyholders, period = CLOCK_PERIOD_S, light = false } = options;
+  const { keyholders, period = CLOCK_PERIOD_S, light = false, remote } = options;
   const users: Users | null = keyholders instanceof Users ? keyholders : null;
+  const remotePolicy: RemotePolicy = remote ?? context.remotePolicy ?? REMOTE_OFF;
   const lifespan: AbortController = new AbortController();
   let tasks: Promise<unknown>[] = [];
 
@@ -163,6 +177,8 @@ export function createApp(context: AppContext, editor: EditorEndpoint, options: 
 
   async function stop(): Promise<void> {
     lifespan.abort();
+    context.mobile?.closeAllStreams();
+    context.mobile?.flushReplayFloors();
     await Promise.allSettled([...tasks, context.projects.stop()]);
     await context.projects.stop();
   }
@@ -171,7 +187,12 @@ export function createApp(context: AppContext, editor: EditorEndpoint, options: 
   const routes: HttpRoute[] =
     keyholders instanceof Users
       ? companyRoutes(keyholders, guarded)
-      : personalRoutes(keyholders, guarded);
-  const handler = SameOrigin(router(routes));
-  return { handler: users === null ? OwnHostOnly(handler) : handler, start, stop };
+      : personalRoutes(context, keyholders, guarded, remotePolicy);
+  const routed = router(routes);
+  const personalHandler =
+    remote !== undefined || context.remotePolicy !== undefined
+      ? RemoteGate(remotePolicy, routed)
+      : LocalOnly(routed);
+  const handler = users !== null ? SameOrigin(routed) : personalHandler;
+  return { handler, start, stop };
 }

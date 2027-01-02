@@ -1,0 +1,152 @@
+/* luxebots mobile design tokens: warm dark stone shell by default, [data-theme="light"] optional.
+   Gold (#ffcb47) marks human actions and attention only. Green (#6fce8f) marks running agents,
+   passing checks, and diff additions. Yellow folded-corner paper (#fff2c6) stays yellow in dark
+   mode as the single high-contrast physical element. Zero violet anywhere. */
+
+:root {
+  color-scheme: dark;
+
+  /* Shell & surfaces */
+  --bg: #161513;
+  --surface: #242320;
+  --surface-2: #2b2a26;
+  --raised: #353330;
+  --raised-2: #474440;
+  --border: rgba(255, 246, 225, 0.1);
+  --border2: rgba(255, 246, 225, 0.22);
+  --scrim: rgba(10, 9, 8, 0.72);
+
+  /* Ink */
+  --fg: #f7f3eb;
+  --prose: #dfdacf;
+  --muted: #b3ada1;
+  --dim: #979186;
+
+  /* Human accent (strictly human actions & Needs you attention) */
+  --accent: #ffcb47;
+  --accent-fg: #2a1e00;
+  --accent-ink: #ffcb47;
+
+  /* Decision slip paper (stays warm yellow with dark ink in both themes) */
+  --paper: #fff2c6;
+  --paper-2: #ffe9a3;
+  --paper-ink: #2b2206;
+  --paper-muted: #6a5820;
+  --paper-line: #e6c45e;
+
+  /* Semantic states */
+  --success: #6fce8f;
+  --warning: #f0b445;
+  --danger: #ff8b7f;
+  --danger-ink: #a8262c;
+
+  /* Role hues (no violet) */
+  --blue: #74b0ff;
+  --lime: #a3e635;
+  --green: #63d08c;
+  --pink: #ff8fc0;
+  --cyan: #4fd1dc;
+  --orange: #ffa262;
+
+  /* Diff & code surfaces (kept dark and legible even when embedded in a yellow slip) */
+  --diff-bg: #191815;
+  --diff-surface: #22211e;
+  --diff-fg: #f0ece3;
+  --diff-muted: #9e988d;
+  --diff-border: rgba(255, 246, 225, 0.1);
+  --diff-stat-add: #6fce8f;
+  --diff-stat-del: #ff8b7f;
+  --add-bg: rgba(94, 196, 128, 0.16);
+  --add-fg: #c4eccf;
+  --del-bg: rgba(255, 120, 105, 0.15);
+  --del-fg: #ffd0ca;
+
+  /* Tints & overlays */
+  --pill-bg: rgba(255, 246, 225, 0.06);
+  --chip-bg: rgba(255, 246, 225, 0.08);
+  --code-bg: rgba(255, 246, 225, 0.06);
+  --shadow: 0 1px 2px rgba(0, 0, 0, 0.3);
+  --pop: 0 14px 40px rgba(0, 0, 0, 0.5);
+
+  /* Radii */
+  --r-xs: 6px;
+  --r-sm: 9px;
+  --r-md: 12px;
+  --r-lg: 14px;
+  --r-xl: 20px;
+
+  /* Spacing */
+  --s-1: 4px;
+  --s-2: 8px;
+  --s-3: 12px;
+  --s-4: 16px;
+  --s-5: 24px;
+  --s-6: 32px;
+
+  /* Mobile ergonomics & safe areas */
+  --touch-min: 44px;
+  --btn-h: 44px;
+  --header-h: 52px;
+  --app-max: 640px;
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-left: env(safe-area-inset-left, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
+
+  /* Typography */
+  --t-title: 18px;
+  --t-prose: 16px;
+  --t-ui: 15px;
+  --t-label: 14px;
+  --t-meta: 13px;
+  --t-mono: 13px;
+  --t-icon: 20px;
+  --sans: "Be Vietnam Pro", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: "JetBrains Mono", ui-monospace, "Cascadia Code", Consolas, monospace;
+
+  /* Motion (responsive & state-confirming only) */
+  --m-in: 120ms;
+  --m-out: 180ms;
+  --m-press: 90ms;
+  --m-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+[data-theme="light"] {
+  color-scheme: light;
+
+  --bg: #e2ddd1;
+  --surface: #fffdf8;
+  --surface-2: #f8f5ed;
+  --raised: #eee9dd;
+  --raised-2: #dcd5c5;
+  --border: rgba(60, 45, 10, 0.12);
+  --border2: rgba(60, 45, 10, 0.26);
+  --scrim: rgba(31, 27, 20, 0.45);
+
+  --fg: #1f1b14;
+  --prose: #383329;
+  --muted: #5f594c;
+  --dim: #6e685b;
+
+  --accent: #ffc531;
+  --accent-fg: #2b1d00;
+  --accent-ink: #805900;
+
+  --success: #1b7f42;
+  --warning: #a36500;
+  --danger: #c23a2c;
+  --danger-ink: #a8262c;
+
+  --blue: #2472e0;
+  --lime: #4d7c0f;
+  --green: #1b7f42;
+  --pink: #d83a82;
+  --cyan: #0a8fa1;
+  --orange: #dd6410;
+
+  --pill-bg: rgba(60, 45, 10, 0.055);
+  --chip-bg: rgba(60, 45, 10, 0.07);
+  --code-bg: rgba(60, 45, 10, 0.055);
+  --shadow: 0 1px 2px rgba(60, 45, 10, 0.06);
+  --pop: 0 14px 40px rgba(60, 45, 10, 0.18);
+}
