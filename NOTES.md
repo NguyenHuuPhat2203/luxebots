@@ -104,6 +104,16 @@ The results, finding by finding, are in `docs/research/2026-12-31-security-revie
 
 - `npm audit` (2027-01-01) still names `tar`, `minimatch` and `semver` through `electron-builder` in `desktop/` (build time only): the fix npm offers is an older `electron-builder` or a `tar` of the next major, neither taken. The root and `ui/` report nothing since `vite`, `cross-spawn` and `hono` were upgraded and `ui/package.json` overrides `dompurify` to 3.5, which is the copy `mermaid` draws with. `monaco-editor` 0.58.0 does not use that package: it carries its own copy of `dompurify` 3.4.17 in its source (`esm/vs/base/browser/dompurify/`), which no override reaches and `npm audit` no longer shows; it never turns on `SAFE_FOR_TEMPLATES`, the option the advisory is about. Drop the override once `monaco-editor` asks for 3.5 or later.
 
+## Plan graph (2027-01-02): left open
+
+- A box of the graph has no Stop: Stop stays on the agent's row.
+- A drag does not scroll the graph at its edge.
+- The link handle is not in the tab order; the Runs after checkboxes are the keyboard way.
+- A task can go only to the three coder roles. Custom agents and read-only roles as task owners are agreed and come next.
+- A human cannot add or change a task after the plan is approved, and one failed task still halts the feature. Both are agreed, for later.
+- A Single's helpers (`CREW`: review, test) cannot be chosen or added yet. Agreed, for later.
+- The drag, the arrow's Remove and the narrow layout were tried in Chromium only, by hand, with a scripted model.
+
 ## Three verdicts and only-new checks (2027-01-02): left open
 
 What `docs/research/2027-01-02-verification.md` proposed is built only in its first steps (R1 and the checker of idea 10).

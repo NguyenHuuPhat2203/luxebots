@@ -285,7 +285,17 @@ test("test_the_slips_of_a_project_wait_in_the_chats_they_name_and_are_listed_for
   }
   aSlipWaitsInTheChatItNamesAndAGateInTheChatItsFeatureAnswersTo();
   function withNoSlipAChatStandsAsItsFeatureDoesOneAtWorkBeforeOneThatEndedAfterIt(): void {
-    const tasks = [{ id: "t1", role: "ui-engineer", dependsOn: [], status: "running" as const }];
+    const tasks = [
+      {
+        id: "t1",
+        role: "ui-engineer",
+        dependsOn: [],
+        status: "running" as const,
+        instruction: "",
+        files: [],
+        model: "default",
+      },
+    ];
     const stands = standings(
       [],
       [

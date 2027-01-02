@@ -417,7 +417,7 @@ npm start                    <span class="c"># the app's window, on this checkou
     <ul>
       <li><strong>Waiting for you</strong>: every slip waiting in the project. Click a row to open its chat and bring the slip up.</li>
       <li><strong>Working</strong>: the agents at work in the open chat. Each row has <strong>Stop</strong>, and on a subagent <strong>Steer</strong>, as described in <a href="#transcript">Reading the transcript</a>. Then the chat's checklist (<strong>Progress N/M</strong>) and its <strong>Jobs</strong>.</li>
-      <li><strong>Stopped</strong>: features that halted, with <strong>Retry</strong> and <strong>Cancel</strong>. <strong>Features</strong>: those on their way, with <strong>Make urgent</strong>. <strong>Merge / Pull Requests</strong>: those that ship.</li>
+      <li><strong>Stopped</strong>: features that halted, with <strong>Retry</strong> and <strong>Cancel</strong>. <strong>Features</strong>: those on their way, with <strong>Make urgent</strong>. <strong>Merge / Pull Requests</strong>: those that ship. Each shows its <a href="#plan-graph">plan</a> once it has tasks.</li>
       <li><strong>Worked here</strong>: agents that ended or were stopped, with <strong>Revive</strong>. <strong>Resting</strong>: the rest of the team, ready.</li>
       <li><strong>Metrics</strong>: the <a href="#metrics">metrics you endorsed</a>, each with what it means and its last value, and a button that drops one after asking.</li>
     </ul>
@@ -740,7 +740,7 @@ npm start                    <span class="c"># the app's window, on this checkou
 
 <div class="slip">
   <h3>Gate slip (gate)</h3>
-  <p>Only when the <a href="#feature">feature flow</a> is on. A <a href="#research">research squad</a>'s method review has three answers of its own. The answers: <strong>Approve</strong> and <strong>Ask for changes</strong> (words are required; <strong>Reject</strong> in the chat apps, VS Code and the terminal). For a spec or plan, <strong>Details</strong> opens the whole text and the <strong>Edit</strong> button lets you edit the JSON first, then choose <strong>Approve edited</strong>.</p>
+  <p>Only when the <a href="#feature">feature flow</a> is on. A <a href="#research">research squad</a>'s method review has three answers of its own. The answers: <strong>Approve</strong> and <strong>Ask for changes</strong> (words are required; <strong>Reject</strong> in the chat apps, VS Code and the terminal). For a spec or plan, <strong>Details</strong> opens the whole text. For a spec, the <strong>Edit</strong> button lets you edit the JSON first, then choose <strong>Approve edited</strong>. A plan is <a href="#plan-graph">edited on its graph</a>.</p>
 </div>
 
 <p>You can also type a command, anywhere (only the Ask mode of <a href="#vscode">VS Code</a> cannot Reject a change and does not answer gates):</p>
@@ -832,9 +832,17 @@ max_files = 10</code></pre>
 <ul>
   <li><strong>Steps</strong>: spec (business-analyst), plan (tech-lead), code (the coders), qa, security.</li>
   <li><strong>Gates</strong>: spec, plan, change, bugs, done.</li>
-  <li><strong>Models in the plan</strong>: the tech-lead may put a mechanical task on <code>haiku</code> or a hard one on <code>opus</code>. The plan slip shows <code>model:</code> on those tasks, and <strong>Edit</strong> changes it (<code>default</code> = the feature's own model). A model you set for the role with <code>/settings</code> wins.</li>
+  <li><strong>Models in the plan</strong>: the tech-lead may put a mechanical task on <code>haiku</code> or a hard one on <code>opus</code>. On the plan slip, click a task to see its model and change it (<code>default</code> = the feature's own model). A model you set for the role with <code>/settings</code> wins.</li>
   <li><strong>Tasks waiting their turn</strong>: a plan task that lists its files waits while one of those files belongs to a change that is not yet approved (of a chat or of another task), or when the git history shows it often changes together with a file that other work is editing. The feature says what it waits for (<code>task t2 of feature … waits: …</code>), then <code>… starts</code> when it is allowed to begin.</li>
 </ul>
+<h3 id="plan-graph">The plan as a graph</h3>
+<p>On the web page, the plan slip draws the plan: one box for each task, with its agent, id, role and what to do. Tasks in one column do not wait for each other, and an arrow points from a task to each task that runs after it. A dashed line joins two tasks that do not wait for each other but change the same file, so they take turns.</p>
+<ul>
+  <li>Click a box to change the task: its id (kept when you press <kbd>Enter</kbd> or leave the field), agent (one of the three coders), model, what it runs after, files and what to do. <strong>Add task</strong> and <strong>Delete task</strong> add and remove tasks. A task that names no file never runs at the same time as another.</li>
+  <li>To make one task run after another, drag from the handle at the right edge of the first box onto the second, or tick it under <strong>Runs after</strong> (the way with the keyboard). A link that would make tasks wait for each other in a circle is refused. Remove an arrow with its <strong>Remove</strong> control or the checkbox.</li>
+  <li>After a change you choose <strong>Approve edited</strong>. A plan with a problem (a task with no id or nothing to do, two tasks with one id, a link to a task that is not there, a circle, no task) cannot be approved, and the slip says so.</li>
+</ul>
+<p>In the Team tab, each feature with tasks shows <strong>Plan: N of M done</strong> (open while the feature is being worked on). The graph there shows which tasks are running, waiting for you, done or not started; click a box to read that task. It cannot be edited there, and <strong>Stop</strong> stays on the agent's row.</p>
 <h3>Answering a gate</h3>
 <ul>
   <li>Each gate is a slip. Answer on the slip, or type <code>/approve &lt;feature&gt;</code>, <code>/reject &lt;feature&gt; &lt;reason&gt;</code>.</li>

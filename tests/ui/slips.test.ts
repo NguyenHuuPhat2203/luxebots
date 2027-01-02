@@ -430,7 +430,17 @@ test("test_a_slip_is_titled_offers_its_choices_and_answers_by_its_kind", () => {
     };
     assert.deepEqual(criteriaOf(spec), ["It adds up"]);
     assert.deepEqual([planOf(spec), criteriaOf(plan), planOf(gate("F", "plan"))], [[], [], []]);
-    const tasks = [{ id: "t1", role: "ui-engineer", dependsOn: [], status: "gate" as const }];
+    const tasks = [
+      {
+        id: "t1",
+        role: "ui-engineer",
+        dependsOn: [],
+        status: "gate" as const,
+        instruction: "",
+        files: [],
+        model: "default",
+      },
+    ];
     const part = { ...gate("F", "change"), taskId: "t1" } as SlipMessage;
     assert.equal(
       slipRole(part, [feature("F", { tasks })]),

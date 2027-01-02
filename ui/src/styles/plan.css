@@ -1,0 +1,75 @@
+.plan { --plan-box: var(--surface); --plan-field: var(--surface-2); --plan-line: var(--border2); --plan-muted: var(--muted); --plan-pick: var(--accent-ink); --plan-ink: var(--fg); --plan-danger: var(--danger); color: var(--plan-ink); }
+.ask .plan { --plan-box: var(--paper); --plan-field: var(--paper-2); --plan-line: color-mix(in srgb, var(--paper-ink) 38%, transparent); --plan-muted: var(--paper-muted); --plan-pick: var(--paper-ink); --plan-ink: var(--paper-ink); --plan-danger: var(--danger-ink); }
+.ask .plan :focus-visible { outline-color: var(--paper-ink); }
+
+.plan.plan-editor { display: block; container-type: inline-size; margin-top: var(--s-2); }
+.slip-dock .ask > .plan.plan-editor { flex: 0 1 auto; min-height: 3em; overflow-y: auto; }
+.slip-dock:has(.plan-editor) { max-height: 82%; }
+.plan-editor .plan-editor-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s-3); align-items: start; }
+.plan-editor .plan-editor-main { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s-2); justify-items: start; }
+@container (min-width: 720px) { .plan-editor .plan-editor-body:has(> .plan-form) { grid-template-columns: minmax(0, 1fr) 280px; } }
+
+.plan.plan-graph { display: block; width: 100%; min-width: 0; max-height: 340px; overflow: auto; }
+.plan-graph .plan-canvas { display: block; position: relative; }
+.plan-graph .plan-canvas.dragging { cursor: grabbing; user-select: none; }
+.plan-graph svg { display: block; position: absolute; inset: 0; fill: none; }
+.plan-graph .plan-line { stroke: var(--plan-line); stroke-width: 1.5; }
+.plan-graph .plan-head { fill: var(--plan-line); }
+.plan-graph .plan-hit { stroke: transparent; stroke-width: 12; pointer-events: stroke; }
+.plan-graph .plan-arrow .plan-hit { cursor: pointer; }
+.plan-graph .plan-arrow.picked .plan-line { stroke: var(--plan-pick); stroke-width: 2.5; }
+.plan-graph .plan-arrow.picked .plan-head { fill: var(--plan-pick); }
+.plan-graph .plan-turn .plan-line { stroke-dasharray: 5 4; }
+.plan-graph .plan-pull { stroke: var(--plan-pick); stroke-width: 2; stroke-dasharray: 4 3; pointer-events: none; }
+
+.plan-graph .plan-node { display: block; position: absolute; transition: opacity var(--m-out) var(--m-ease); }
+.plan-graph .plan-node > .plan-box, .plan-graph .plan-node > .plan-box:hover:not(:disabled) { display: flex; align-items: center; gap: var(--s-2); width: 100%; height: 100%; padding: 0 var(--s-3) 0 var(--s-2); text-align: left; background: var(--plan-box); color: var(--plan-ink); border: 1px solid var(--plan-line); border-radius: var(--r-md); box-shadow: none; }
+.plan-graph .plan-node > .plan-box:hover:not(:disabled) { border-color: var(--plan-ink); }
+.plan-graph .plan-box-words { display: grid; flex: 1; min-width: 0; gap: var(--s-1); }
+.plan-graph .plan-box-head { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.plan-graph .plan-box-head b { max-width: 60%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 600 var(--t-meta) var(--mono); }
+.plan.plan-graph .plan-box small { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--plan-muted); font: 400 var(--t-meta) var(--sans); }
+.plan-graph .plan-box-head .icon { flex: none; }
+.plan-graph .plan-box-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 400 var(--t-label)/1.3 var(--sans); }
+.plan-graph .plan-node.running > .plan-box { border: 1.5px dashed var(--success); }
+.plan-graph .plan-node.running .icon { color: var(--success); }
+.plan-graph .plan-node.gate > .plan-box { border: 1.5px solid var(--accent); background: color-mix(in srgb, var(--accent) 10%, var(--plan-box)); }
+.plan-graph .plan-node.done > .plan-box { border-color: var(--success); background: color-mix(in srgb, var(--success) 9%, var(--plan-box)); }
+.plan-graph .plan-node.pending { opacity: .65; }
+.plan-graph .plan-node > .plan-box[aria-pressed=true] { outline: 2px solid var(--plan-pick); outline-offset: 1px; }
+.plan-graph .plan-node > .plan-box:focus-visible { outline: 3px solid var(--plan-pick); outline-offset: 2px; }
+.plan-graph .plan-node.dimmed { opacity: .35; }
+.plan-graph .plan-node.target > .plan-box { border: 2px solid var(--plan-pick); }
+
+.plan-graph .plan-node > .plan-handle, .plan-graph .plan-node > .plan-handle:hover:not(:disabled) { position: absolute; top: 12px; right: -10px; display: grid; place-items: center; width: 20px; height: 40px; padding: 0; font-size: var(--t-icon); background: var(--plan-box); color: var(--plan-ink); border: 1px solid var(--plan-line); border-radius: var(--r-xs); box-shadow: none; cursor: grab; touch-action: none; }
+.plan-graph .plan-node > .plan-handle:hover:not(:disabled) { border-color: var(--plan-ink); }
+
+.plan-graph .plan-canvas > .plan-unlink, .plan-graph .plan-canvas > .plan-unlink:hover:not(:disabled) { position: absolute; display: grid; place-items: center; width: 24px; height: 24px; margin: -12px 0 0 -12px; padding: 0; font-size: 16px; background: transparent; color: var(--plan-ink); border-radius: 50%; box-shadow: none; }
+.plan-graph .plan-canvas > .plan-unlink:hover:not(:disabled), .plan-graph .plan-canvas > .plan-unlink:focus-visible { box-shadow: inset 0 0 0 1.5px var(--plan-ink); }
+.plan-graph .plan-canvas > .plan-unlink.picked, .plan-graph .plan-canvas > .plan-unlink.picked:hover:not(:disabled) { background: var(--plan-box); box-shadow: inset 0 0 0 1.5px var(--plan-pick); }
+.plan-graph .plan-canvas.dragging > .plan-unlink { pointer-events: none; }
+
+.plan.plan-form { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s-2); align-content: start; min-width: 0; font: var(--t-label)/1.45 var(--sans); }
+.plan-form label, .plan-form fieldset { display: grid; gap: var(--s-1); min-width: 0; margin: 0; padding: 0; border: 0; }
+.plan-form label > span, .plan-form legend, .plan-form dt { padding: 0; color: var(--plan-muted); font-size: var(--t-meta); }
+.plan.plan-form label small { color: var(--plan-danger); }
+.plan.plan-form input:not([type=checkbox]), .plan.plan-form select, .plan.plan-form textarea { width: 100%; min-width: 0; background: var(--plan-field); color: var(--plan-ink); border-color: var(--plan-line); }
+.plan.plan-form textarea { padding: var(--s-2) var(--s-3); resize: vertical; }
+.ask .plan.plan-form :is(input, select, textarea):focus-visible { outline: 2px solid var(--paper-ink); box-shadow: none; }
+.plan.plan-form .plan-files { font: var(--t-mono)/1.5 var(--mono); }
+.plan.plan-form fieldset { display: flex; flex-wrap: wrap; column-gap: var(--s-3); }
+.plan.plan-form label.plan-check { display: flex; align-items: center; gap: 6px; min-height: 32px; font: var(--t-meta) var(--mono); }
+.ask .plan input[type=checkbox] { accent-color: var(--paper-ink); }
+.plan-form dl { display: grid; gap: 2px; margin: 0; }
+.plan-form dd { margin: 0 0 var(--s-2); overflow-wrap: anywhere; white-space: pre-wrap; }
+
+.plan .plan-action { display: inline-flex; align-items: center; justify-self: start; gap: 6px; }
+.plan .plan-action .icon { font-size: var(--t-icon); }
+
+.plan .plan-problems { display: grid; gap: var(--s-1); margin: 0; padding: 0; list-style: none; color: var(--plan-danger); font-size: var(--t-label); }
+.plan .plan-problems:empty { display: none; }
+.plan.plan-form .plan-problems li { display: block; padding: 0; }
+
+@media (prefers-reduced-motion: reduce) {
+  .plan-graph .plan-node { transition: none; }
+}

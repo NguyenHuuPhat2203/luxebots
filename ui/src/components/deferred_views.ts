@@ -54,6 +54,13 @@ export const PdfFile: Deferred<Parameters<typeof import("./PdfFile.tsx").default
 export const PictureFile: Deferred<Parameters<typeof import("./PictureFile.tsx").default>[0]> =
   deferred(async () => (await import("./PictureFile.tsx")).default);
 
+export const PlanEditor: Deferred<Parameters<typeof import("./PlanEditor.tsx").default>[0]> =
+  deferred(async () => (await import("./PlanEditor.tsx")).default);
+
+export const PlanRun: Deferred<Parameters<typeof import("./PlanRun.tsx").default>[0]> = deferred(
+  async () => (await import("./PlanRun.tsx")).default,
+);
+
 const PANE_VIEWS: Partial<Record<PaneId, { preload: () => Promise<void> }>> = {
   files: FilesPane,
   canvas: CanvasPane,

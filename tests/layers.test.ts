@@ -5,7 +5,7 @@ import { test } from "node:test";
 
 const PACKAGES = new Set(["std", "memory", "orchestrator", "server"]);
 const LAYERS: Set<string>[] = [
-  new Set(["core/defaults", "core/wire", "repo/file_kinds", "std"]),
+  new Set(["core/defaults", "core/plan_rules", "core/wire", "repo/file_kinds", "std"]),
   new Set([
     "agents/model_output",
     "chat/figure_formats",
@@ -190,22 +190,25 @@ test("test_an_inner_layer_never_imports_an_outer_one", () => {
   assert.ok(broken.length === 0, broken.join("\n"));
 });
 
-test("test_the_page_shares_only_the_wire_types_with_the_server_and_those_import_nothing", () => {
+test("test_the_page_shares_only_the_wire_types_and_the_plan_rules_with_the_server_and_those_import_nothing", () => {
+  const shared: readonly string[] = ["core/wire", "core/plan_rules"];
   const page: string = path.resolve(import.meta.dirname, "..", "ui", "src");
   const strays: string[] = typeScriptFiles(page, [".ts", ".tsx"]).flatMap((file) =>
     [...importedModules(file, readFileSync(file, "utf8"))]
-      .filter((name) => name !== "core/wire")
+      .filter((name) => !shared.includes(name))
       .map(
         (name) =>
-          `ui/src/${path.relative(page, file).split(path.sep).join("/")} imports ${name}: the page is built without the server's packages, so what both share goes into core/wire.ts`,
+          `ui/src/${path.relative(page, file).split(path.sep).join("/")} imports ${name}: the page is built without the server's packages, so what both share goes into core/wire.ts or core/plan_rules.ts`,
       ),
   );
   assert.deepEqual(strays, []);
-  const wire: string = readFileSync(path.join(SRC, "core", "wire.ts"), "utf8");
-  assert.deepEqual(
-    [...wire.matchAll(IMPORT)].map((match) => match[0]),
-    [],
-  );
+  for (const name of shared) {
+    const source: string = readFileSync(path.join(SRC, `${name}.ts`), "utf8");
+    assert.deepEqual(
+      [...source.matchAll(IMPORT)].map((match) => match[0]),
+      [],
+    );
+  }
 });
 
 test("test_cli_ts_is_in_the_ui_layer_it_may_import_ui_and_every_inner_layer_and_inner_modules_may_not_import_it", () => {

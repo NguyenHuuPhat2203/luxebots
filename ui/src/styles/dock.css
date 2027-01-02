@@ -34,11 +34,14 @@
 .work .card-list { padding: 0 10px; font-size: var(--t-ui); }
 .work .card-list li { padding: 7px 0; }
 .work .card-list small { font-size: 13.5px; }
-.work .card-list div { align-items: center; margin-top: 4px; }
-.work .card-list div:empty { display: none; }
-.work .card-list button { height: 34px; padding: 0 11px; font-size: var(--t-label); }
+.work .card-list li > div { align-items: center; margin-top: 4px; }
+.work .card-list li > div:empty { display: none; }
+.work .card-list li > div > button { height: 34px; padding: 0 11px; font-size: var(--t-label); }
 .work .card-list a { color: var(--fg); }
 .work .progress, .work .jobs { margin: 0 6px; }
+.work .plan-run { min-width: 0; }
+.work .plan-run > summary { cursor: pointer; color: var(--muted); font-size: var(--t-label); }
+.work .plan-run > :not(summary) { margin-top: var(--s-2); }
 .crew { margin: 0; padding: 0; list-style: none; }
 .person { display: flex; align-items: center; gap: var(--s-1); padding-right: 10px; border-radius: 10px; }
 .person > :first-child { flex: 1; min-width: 0; display: grid; grid-template-columns: 42px minmax(0, 1fr); align-items: center; gap: 0 12px; height: auto; padding: 7px 10px; background: transparent; font: 400 var(--t-ui)/1.45 var(--sans); text-align: left; }
